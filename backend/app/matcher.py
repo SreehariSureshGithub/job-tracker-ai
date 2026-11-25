@@ -61,7 +61,19 @@ def norm_text(s: str | None) -> str:
 
 
 def norm_company(name: str | None) -> str:
-    return " ".join(w for w in norm_text(name).split() if w not in _LEGAL_WORDS)
+    """'Brine (client: US agentic AI company)' -> 'brine'. Notes in brackets are context, not part of the name: left in,
+    they make domain matching too eager (any *abudhabi* domain matched 'stafflink.ae (recruiter; client in Abu Dhabi)')."""
+    base = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", name or "")
+    return " ".join(w for w in norm_text(base).split() if w not in _LEGAL_WORDS)
+
+
+# Job boards hide the employer behind these; two "Confidential" applications are not the same company, and a
+# rejection "at Confidential" must never be matched to one of them by name.
+_PLACEHOLDER_COMPANY = re.compile(r"^(confidential|confidentiel|undisclosed|stealth|anonymous|private|hidden|recruiter)\b")
+
+
+def is_placeholder_company(normalised: str) -> bool:
+    return not normalised or bool(_PLACEHOLDER_COMPANY.match(normalised))
 
 
 def split_from(from_header: str | None) -> tuple[str, str]:
@@ -122,7 +134,7 @@ def build_index(apps: list[dict[str, Any]]) -> Index:
             if d and d not in GENERIC_MAIL_DOMAINS and not is_platform_sender(d):
                 idx.by_contact_domain.setdefault(d, []).append(code)
         c = norm_company(a.get("company"))
-        if c:
+        if c and not is_placeholder_company(c):  # threads and contacts still match placeholder-company applications
             idx.by_company.setdefault(c, []).append(code)
     idx.companies = sorted(idx.by_company, key=len, reverse=True)
     return idx

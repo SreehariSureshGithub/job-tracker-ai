@@ -208,7 +208,9 @@ class GmailSource:
                 def cb(rid, resp, exc):
                     if exc is None:
                         out[resp["id"]] = resp
-                    elif isinstance(exc, HttpError) and _is_rate_limit(exc):
+                    elif isinstance(exc, HttpError) and (
+                        _is_rate_limit(exc) or getattr(exc.resp, "status", 0) in (500, 502, 503, 504)
+                    ):
                         retry_ids.append(rid)
                     elif isinstance(exc, HttpError) and getattr(exc.resp, "status", 0) == 404:
                         pass

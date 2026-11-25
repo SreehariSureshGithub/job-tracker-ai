@@ -91,7 +91,10 @@ def process_outbound(
     own_address: str | None,
     counters,
     drafts_seen: set[tuple[str, str]],
+    touched: set[str],
 ) -> None:
+    """Store one sent mail and link it. Follow-ups are NOT counted here: `touched` collects the applications whose
+    sent mail changed, and `finalize_follow_ups` counts them once at the end of the run, from complete data."""
     own = (own_address or "").lower()
     recipients = [a for a in addresses(meta.to_header) if a != own]
     match = match_outbound(idx, meta.thread_id, recipients, meta.subject, body)
@@ -122,20 +125,7 @@ def process_outbound(
 
     if app is not None:
         counters.bump("sent_matched")
-        found = follow_ups(app, [*store.app_emails(app["app_code"], app.get("gmail_thread_ids") or []), row])
-        changes = follow_up_changes(app, found)
-        if changes and app.get("status_locked"):
-            counters.bump("followups_skipped_locked")  # a locked row is never touched by automation
-        elif changes:
-            applied = store.update_app(app["app_code"], changes, app["updated_at"])
-            if applied is None:
-                counters.bump("conflicts")
-                review.append(("conflict", app["app_code"], {**base, "proposed_changes": changes},
-                               "The application was changed while syncing, so the follow-up update was not applied."))
-            else:
-                idx.apps[app["app_code"]] = applied
-                counters.bump("applications_updated")
-                counters.bump("followups_updated")
+        touched.add(app["app_code"])
     elif match.ambiguous:
         pass  # several applications fit: stored unlinked, never guessed, no draft either
     elif recipients and looks_like_application(meta.subject, body, attachments):
@@ -151,3 +141,35 @@ def process_outbound(
     for type_, code, payload, reason in review:
         if store.create_review_item(type_, app_code=code, gmail_message_id=meta.id, payload=payload, reason=reason):
             counters.bump("review_items")
+
+
+def finalize_follow_ups(store, idx: Index, codes: set[str], counters) -> None:
+    """Count follow-ups for each application in `codes`, from ALL stored mail (both directions), and write
+    max(stored, derived). Done once at the end of a clean run so that the order the mail was fetched in (a backfill
+    pulls old sent mail before old replies, say) cannot make a follow-up look like it came before the company replied;
+    the stored value is never lowered, so a wrong early count would otherwise stick."""
+    for code in sorted(codes):
+        app = idx.apps.get(code)
+        if app is None:
+            continue
+        found = follow_ups(app, store.app_emails(code, app.get("gmail_thread_ids") or []))
+        changes = follow_up_changes(app, found)
+        if not changes:
+            continue
+        if app.get("status_locked"):
+            counters.bump("followups_skipped_locked")  # a locked row is never touched by automation
+            continue
+        applied = store.update_app(code, changes, app["updated_at"])
+        if applied is None:
+            counters.bump("conflicts")
+            latest = found[-1]["gmail_message_id"]
+            if store.create_review_item(
+                "conflict", app_code=code, gmail_message_id=latest,
+                payload={"proposed_changes": changes, "direction": "out"},
+                reason="The application was changed while syncing, so the follow-up update was not applied.",
+            ):
+                counters.bump("review_items")
+        else:
+            idx.apps[code] = applied
+            counters.bump("applications_updated")
+            counters.bump("followups_updated")

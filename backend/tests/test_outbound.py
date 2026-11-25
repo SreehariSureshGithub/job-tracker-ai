@@ -78,7 +78,7 @@ def test_follow_ups_are_counted_in_order():
     store, _ = go([GLOBEX()], [APPLIED, followup("s1", 14), followup("s2", 18), followup("s3", 25)])
     a = store.apps["APP-001"]
     assert (a["follow_up_count"], a["last_follow_up_date"]) == (3, "2026-11-25")
-    assert [u[1]["follow_up_count"] for u in store.updates] == [1, 2, 3]  # 1st, 2nd, 3rd
+    assert len(store.updates) == 1  # counted once, at the end of the run, from complete data
 
 
 def test_the_application_email_itself_is_not_a_follow_up_and_a_same_day_resend_is_not_either():
@@ -160,10 +160,10 @@ def test_resyncing_never_double_counts():
     assert len(store.updates) == n and store.apps["APP-001"]["follow_up_count"] == 1
 
 
-def test_a_follow_up_arriving_in_a_later_sync_adds_one_more_without_recounting():
+def test_a_follow_up_arriving_in_a_later_sync_adds_one_more_without_recounting():  # noqa: D103
     store = FakeStore([GLOBEX()])
     run(store, FakeSource([APPLIED, followup("s1", 14)]))
-    run(store, FakeSource([APPLIED, followup("s1", 14), followup("s2", 20)]))
+    run(store, FakeSource([followup("s2", 25)]))  # the second sync only sees mail since the first (NOW is 25 Nov 09:00 UTC)
     assert store.apps["APP-001"]["follow_up_count"] == 2
 
 
@@ -171,11 +171,11 @@ def test_drafts_and_scheduled_mail_are_ignored_until_actually_sent():
     store, _ = go([GLOBEX()], [
         APPLIED,
         sent("d1", "t0", "hr@globex.example", "Following up", at="2026-11-20T08:00:00+00:00", labels=("DRAFT",)),
-        sent("q1", "t0", "hr@globex.example", "Following up", at="2026-11-21T08:00:00+00:00", labels=("SCHEDULED",)),
+        sent("q1", "t0", "hr@globex.example", "Following up", at="2026-11-25T08:30:00+00:00", labels=("SCHEDULED",)),
     ])
     assert set(store.emails) == {"s0"} and store.updates == []
     # ...and once the scheduled one is actually sent (the label changes), it counts
-    run(store, FakeSource([APPLIED, sent("q1", "t0", "hr@globex.example", "Following up", at="2026-11-21T08:00:00+00:00")]))
+    run(store, FakeSource([sent("q1", "t0", "hr@globex.example", "Following up", at="2026-11-25T08:30:00+00:00")]))
     assert store.apps["APP-001"]["follow_up_count"] == 1
 
 

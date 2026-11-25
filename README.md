@@ -65,11 +65,62 @@ Sent mail has its own path (`backend/app/outbound.py`), separate from incoming r
 `direction = 'out'`, never counts as a reply, never changes a status or reply summary, and never reaches the AI.
 A follow-up is a message you sent in the original application's thread (the thread of the first mail you sent
 there, which is the application), on a later day than the application, before anyone else has written in that thread.
-Mail in other threads, or after the company replied, is never a follow-up. They are counted in order. The count is
+Mail in other threads, after the company replied, or forwarded ("Fwd:" / "FW:") is never a follow-up. They are counted in order. The count is
 derived from the stored sent mail and written as `max(stored, derived)`, so a re-sync or a scheduled task that already
 recorded the same follow-up never double counts, and a lower derived value never lowers the stored one. Drafts and
 scheduled mail are ignored until actually sent. An application e-mail you sent that matches nothing becomes a `new_application` review
 draft (company from the recipient domain, role from the subject).
+
+## AI fallback (build step 6)
+
+Rules classify most mail for free. Gemini is asked only about incoming mail the rules are unsure about (confidence
+below 0.8, or two competing strong classes), never about sent mail, and never required: with no key, no quota, a wrong
+model or an outage the sync still finishes, rule-based status updates still apply, and the unsure mail waits as
+`pending` (shown as "Pending") until AI is available. Pending mail from earlier syncs is picked up first on the next
+sync with quota.
+
+- **What is sent** (`backend/app/prompting.py`): the sender's domain (never the address), the subject and at most
+  ~2,000 characters of the cleaned body, with e-mail addresses, phone numbers, known names (yours, the sender's,
+  recipients'), greeting names and signature blocks removed. Best effort, not a guarantee: set `OWN_NAME` in
+  `backend/.env` to always strip your name, and run `python -m scripts.ai_preview` to see exactly what would be sent
+  and a leak check (it calls nothing and uses no quota).
+- **Prompt** is versioned in `backend/prompts/` (current: `classify_v2.md`); the version is logged in `ai_usage.purpose`.
+  v2 spells out that acknowledgements, account / candidate-profile invitations, match scores and platform marketing are
+  never a "Recruiter Reply" (v1 let the AI promote three such mails to Under Review). The
+  e-mail text is treated as data (the prompt says to ignore instructions inside it) and the answer must validate against
+  a strict schema (fixed class list, confidence 0-1) or it is discarded after one retry. A hostile e-mail can still
+  mislead the classification, so AI-driven status changes go through the same coexistence rules as rule-driven ones
+  (never touches locked rows, never regresses a status, asks before overwriting an advanced one).
+- **A "Recruiter Reply" needs a person** (`backend/app/senders.py`): it only moves an application when the sender looks
+  human (a personal name or a personal address, not noreply / info / shortlist / careers / system mailboxes). Job-board
+  relays of a person's message ("New Message from <Company>", "<Name> sent you a message") count as a person. Otherwise
+  the e-mail is stored with its summary and the application is left alone. Rejections, interviews and assessments from
+  ATS mailers still count as before.
+- **One call per e-mail, written immediately**: AI answers are requested one e-mail at a time in date order and each is
+  written before the next call, so an interrupted sync never pays twice for the same e-mail. When quota is low, the
+  most important e-mails are chosen first (see priority below); progress updates per e-mail.
+- **Rate limiter** (`ai_limiter.py`, `ai.py`): per-minute calls in memory (the sync pauses, shows "resuming in 0:42"
+  and resumes), per-day calls counted from `ai_usage` with the day ending at midnight America/Los_Angeles. HTTP 429:
+  retry up to 3 times with exponential backoff (Gemini's own delay when given), then treated as the daily limit. 5xx:
+  retried with backoff. 401/403/404 (bad key, model not available to your key): stop at once. Every HTTP request is
+  logged to `ai_usage`. Priority when quota is low: unmatched job-related replies, then replies on tracked
+  applications, then everything else.
+- **Config** (`backend/.env`): `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.5-flash-lite`: high free-tier
+  limits and enough for classification; model names retire, `gemini-2.5-flash` no longer works for new keys),
+  `GEMINI_THINKING_LEVEL` (default `minimal`; the older `thinkingBudget: 0` is rejected by Flash-Lite with HTTP 400 and
+  full Flash spends ~350 thinking tokens per e-mail without it; blank sends no thinking setting),
+  `GEMINI_RPM_LIMIT` and `GEMINI_RPD_LIMIT` (set about 20% below the limits AI Studio shows for your project and model;
+  0 turns AI off). Settings shows today's usage ("47 / 200 today, resets in 6 h"), a 7-day chart and the last AI error.
+- Free-tier data can be used by Google to improve its products; that is the trade-off accepted for the free tier.
+
+**One-time sent-mail backfill.** Sent mail used to be skipped, and the incremental window (since the last sync) never
+reaches back to it. Until it has completed once, a sync also lists all sent mail from the earliest `date_applied`
+(already-stored mail is skipped) and, after a clean run, records `sent_backfill_done` in `sync_state` so it never
+repeats. A rate-limited or failed run does not record it and simply resumes next time. Follow-ups are counted once at the
+end of a clean run from all stored mail of an application, never while mail is still arriving: the stored count is never
+lowered, so a count made from half-fetched data (a follow-up that looks like it came before the company replied only
+because the reply had not been fetched yet) would otherwise stay wrong forever. After an unclean run the affected
+applications are remembered (`followups_dirty`) and counted by the next clean one.
 
 Preview what a sync would do without writing anything (reads Gmail and Supabase, prints counts only):
 

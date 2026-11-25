@@ -8,12 +8,13 @@ A follow-up is a message YOU sent
 - before anyone else has written in that thread. The first incoming message in the thread, of any kind (a reply, an
   automatic reply, a delivery failure), closes the window: later sent mail is a conversation, not a follow-up.
 
-Mail in other threads is never a follow-up, however it is addressed. They are counted in order (1st, 2nd, ...).
+Mail in other threads is never a follow-up, however it is addressed, and neither is a forward ("Fwd:" / "FW:"). They are counted in order (1st, 2nd, ...).
 
 The count is DERIVED from the stored mail, never incremented, so a re-sync (or a scheduled task that already recorded
 the same follow-up in Supabase) cannot double count: the write is `follow_up_count = max(stored, derived)` and
 `last_follow_up_date = max(stored, latest follow-up)`. A derived value lower than the stored one is ignored.
 """
+import re
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -21,6 +22,7 @@ from zoneinfo import ZoneInfo
 from .constants import DISPLAY_TZ
 
 _TZ = ZoneInfo(DISPLAY_TZ)
+_FORWARD = re.compile(r"^\s*(fwd?|fw)\s*:", re.I)  # "Fwd:", "FW:": passing the mail on, not nudging the employer
 
 
 def _dt(v: Any) -> datetime:
@@ -37,7 +39,7 @@ def follow_ups(app: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str
     tracked = set(app.get("gmail_thread_ids") or [])
     sent: dict[str, dict[str, Any]] = {}
     for r in rows:
-        if r.get("direction") == "out" and r["gmail_thread_id"] in tracked:
+        if r.get("direction") == "out" and r["gmail_thread_id"] in tracked and not _FORWARD.match(r.get("subject") or ""):
             sent.setdefault(r["gmail_message_id"], r)
     ordered = sorted(sent.values(), key=lambda r: _dt(r["received_at"]))
     if not ordered:

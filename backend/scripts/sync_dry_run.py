@@ -27,6 +27,7 @@ class DryRunStore(sync.SupabaseStore):
         self.replay, self.assume_cleaned = replay, assume_cleaned
         self.would_update: list[tuple[str, dict, list[str], dict]] = []  # (code, changes, appended threads, before)
         self.would_email: list[dict] = []
+        self.would_email_updates: list[tuple[str, dict]] = []
         self.would_review: list[tuple[str, str | None, dict]] = []
         self.apps: list[dict] = []
         self.orig_apps: dict[str, dict] = {}
@@ -59,6 +60,9 @@ class DryRunStore(sync.SupabaseStore):
     def insert_email(self, row):
         self.would_email.append(row)
         return True
+
+    def update_email(self, message_id, fields):  # NEVER write in a preview (the real store would)
+        self.would_email_updates.append((message_id, fields))
 
     def create_review_item(self, type_, *, app_code, gmail_message_id, payload, reason):
         self.would_review.append((type_, app_code, payload))
@@ -104,10 +108,12 @@ def main() -> int:
     print("incoming:", len(incoming), dict(Counter(e["classification"] for e in incoming)))
     print("incoming linked to an application:", sum(1 for e in incoming if e["app_code"]), "| Irrelevant linked:",
           sum(1 for e in incoming if e["app_code"] and e["classification"] == "Irrelevant"))
+    print("sent mail planned this run:", len(out), "(the one-time backfill is", "needed" if store.get_state(sync.KEY_SENT_BACKFILL) is None else "already done", ")")
     print("sent:", len(out), "| matched to an application:", sum(1 for e in out if e["app_code"]),
           "| summary_source:", dict(Counter(e["summary_source"] for e in out)), "| classification set:",
           sum(1 for e in out if e["classification"]))
     print("review items:", dict(Counter(t for t, _, _ in store.would_review)))
+    print("pending backlog rows that would be closed as junk without AI:", len(store.would_email_updates))
 
     # ---- 7. follow-up values that would change, existing vs new -------------------------------------------------
     first_before: dict[str, dict] = {}
@@ -127,7 +133,7 @@ def main() -> int:
     cmp = Counter()
     lower, only_stored = [], []
     for code, a in store.orig_apps.items():
-        found = follow_ups(a, [e for e in rows if e["app_code"] == code])
+        found = follow_ups(a, store.app_emails(code, a["gmail_thread_ids"]))  # stored + planned
         n, stored = len(found), int(a.get("follow_up_count") or 0)
         if n == 0 and stored == 0:
             continue

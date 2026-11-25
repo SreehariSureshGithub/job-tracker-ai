@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
@@ -7,7 +8,8 @@ from fastapi.responses import StreamingResponse
 from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
-from .. import gmail, sync
+from .. import emails_repo, gmail, sync
+from ..ai import AiService
 from ..auth import require_user
 from ..config import get_settings
 from ..db import get_client
@@ -32,8 +34,16 @@ def _events() -> Iterator[str]:
     except (HttpError, TransportError) as e:
         yield _sse({"type": "error", "reconnect_required": False, "message": f"Gmail unreachable: {type(e).__name__}"})
         return
+    settings = get_settings()
+    lead = re.match(r"[A-Za-z]{3,}", settings.allowed_email.split("@")[0])  # a leading first name: "sam" from sam.personal123@
+    names = [settings.own_name, lead.group(0) if lead else ""]
     try:
-        for ev in sync.run_sync(sync.SupabaseStore(client), source, own_address=own):
+        names.append(emails_repo.own_display_name(client) or "")
+    except Exception:
+        pass
+    ai = AiService.from_settings(client, settings, names)  # AI problems never fail the sync (see ai.py)
+    try:
+        for ev in sync.run_sync(sync.SupabaseStore(client), source, own_address=own, ai=ai):
             yield _sse(ev)
     except gmail.ReconnectRequired as e:
         yield _sse({"type": "error", "reconnect_required": True, "message": str(e)})

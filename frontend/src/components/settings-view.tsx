@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 
+import { AiUsageCard } from "@/components/ai-usage-card";
 import { useSignOut, useUser } from "@/components/auth-gate";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -103,7 +104,8 @@ export function SettingsView() {
         </Button>
       </section>
       <GmailCard />
-      <p className="text-sm text-muted-foreground">AI usage, thresholds, demo mode and CSV export arrive in later steps.</p>
+      <AiUsageCard />
+      <p className="text-sm text-muted-foreground">Thresholds, demo mode and CSV export arrive in later steps.</p>
     </div>
   );
 }

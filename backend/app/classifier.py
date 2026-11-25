@@ -86,6 +86,11 @@ _RULES: dict[str, list[tuple[str, float]]] = {
         (r"application (has been )?received", 0.90),
         (r"your application (has been |was )?(successfully )?submitted", 0.88),
         ("thank you for your interest in", 0.82),
+        # system mail about the application that is not a person replying (real cases the AI misread)
+        (r"(candidate|applicant) (profile|portal|account)", 0.85),
+        (r"set (up )?your password", 0.85),
+        (r"activate (your )?(account|access|profile)", 0.85),
+        ("match score", 0.85),
         (r"we will (review|be in touch|contact you)", 0.60),
     ],
     "Application Confirmation": [

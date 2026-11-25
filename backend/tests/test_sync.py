@@ -15,6 +15,7 @@ class FakeStore:
         self.apps = {a["app_code"]: dict(a) for a in apps}
         self.state: dict[str, Any] = dict(state or {})
         self.emails: dict[str, dict] = {}
+        self.email_updates: list[tuple[str, dict]] = []
         self.review: list[dict] = []
         self.updates: list[tuple[str, dict, str]] = []
         self.actors = actors or {}
@@ -62,6 +63,16 @@ class FakeStore:
     def schema_ready(self):
         return True
 
+    def pending_emails(self, limit):
+        return [dict(e) for e in self.emails.values() if e["summary_source"] == "pending" and (e.get("direction") or "in") == "in"][:limit]
+
+    def update_email(self, message_id, fields):
+        self.emails[message_id].update(fields)
+        self.email_updates.append((message_id, dict(fields)))
+
+    def count_pending(self):
+        return sum(1 for e in self.emails.values() if e["summary_source"] == "pending")
+
     def app_emails(self, app_code, thread_ids):
         return [e for e in self.emails.values() if e["app_code"] == app_code or e["gmail_thread_id"] in thread_ids]
 
@@ -78,10 +89,16 @@ class FakeSource:
         return "hist-1"
 
     def list_refs(self, query):
+        """Honours the two query terms the sync relies on: after:<epoch> and in:sent. Newest first, like Gmail."""
+        import re as _re
+
         self.queries.append(query)
-        # Gmail lists newest first
-        ms = sorted((m for m, *_ in self.mails.values()), key=lambda m: m.received_at, reverse=True)
-        return [MailRef(m.id, m.thread_id) for m in ms]
+        m = _re.search(r"after:(\d+)", query)
+        after = int(m.group(1)) if m else 0
+        sent_only = "in:sent" in query and "-in:sent" not in query
+        ms = [x for x, *_ in self.mails.values() if x.received_at.timestamp() >= after and (not sent_only or "SENT" in x.labels)]
+        ms.sort(key=lambda x: x.received_at, reverse=True)
+        return [MailRef(x.id, x.thread_id) for x in ms]
 
     def metadata(self, ids):
         self.metadata_calls.extend(ids)
@@ -376,7 +393,7 @@ def test_one_bad_email_does_not_stop_the_sync_and_holds_the_cursor_back():
 def test_clean_run_saves_sync_state_and_progress_events():
     store = FakeStore([app("APP-001", "Globex", threads=["t1"])])
     events, done = run(store, FakeSource([mail("m1", "t1", "hr@globex.example", "x", REJECT)]))
-    assert [e["type"] for e in events] == ["start", "listed", "progress", "done"]
+    assert [e["type"] for e in events] == ["start", "listed", "progress", "progress", "done"]  # per e-mail, then per chunk
     assert events[2] == {"type": "progress", "done": 1, "total": 1}
     assert store.state[sync.KEY_LAST_SYNC]["at"] == NOW.isoformat()
     assert store.state[sync.KEY_HISTORY] == {"id": "hist-1"}

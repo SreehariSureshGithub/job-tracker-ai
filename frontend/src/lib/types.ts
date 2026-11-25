@@ -77,6 +77,7 @@ export type AwayItem = {
   subject: string;
   classification: "Rejection" | "Interview" | "Assessment" | "Recruiter Reply" | string;
   summary: string;
+  action_needed?: string | null;
   status_from: Status | null;
   status_to: Status | null;
   received_at: string;
@@ -96,8 +97,38 @@ export type SyncSummary = {
   review_items: number;
   conflicts: number;
   by_rules: number;
+  by_ai?: number;
   pending: number;
+  pending_left?: number;
+  backlog_resolved?: number;
   errors: number;
+  ai?: {
+    configured: boolean;
+    calls?: number;
+    resolved?: number;
+    daily_limit_hit?: boolean;
+    stopped_reason?: string | null;
+    resets_at_dubai?: string;
+  };
+};
+
+export type AiUsage = {
+  configured: boolean;
+  model: string;
+  rpm_limit: number;
+  today: {
+    used: number;
+    failed: number;
+    limit: number;
+    remaining: number;
+    tokens_in: number;
+    tokens_out: number;
+    resets_in_seconds: number;
+    resets_at_dubai: string;
+  };
+  days: { date: string; calls: number; failed: number }[];
+  last_error: { at: string; message: string } | null;
+  day_boundary: string;
 };
 
 export type SyncStatus = {

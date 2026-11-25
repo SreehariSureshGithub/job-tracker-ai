@@ -1,0 +1,158 @@
+"""What is sent to Gemini: a versioned prompt plus a minimised, redacted copy of the e-mail. Pure functions, no I/O
+apart from reading the prompt file.
+
+Minimisation (spec section 7): body trimmed to ~2,000 characters, the sender's DOMAIN (never the address), the subject,
+and phone numbers, e-mail addresses and personal names removed where possible. Names are removed three ways: names we
+know (yours, the sender's and recipients' display names), the name after a greeting ("Hi Priya"), and everything after
+a sign-off ("Best regards" + name/title/phone block). That is best effort, not a guarantee; the leak check in
+scripts/ai_preview.py shows what would still be sent.
+"""
+import re
+from functools import lru_cache
+from pathlib import Path
+
+from .matcher import addresses, domain_of, split_from
+
+PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
+PROMPT_NAME = "classify"
+PROMPT_VERSION = "v2"
+PURPOSE = f"{PROMPT_NAME}:{PROMPT_VERSION}"  # logged in ai_usage.purpose
+
+MAX_BODY_CHARS = 2000
+MAX_SUBJECT_CHARS = 200
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# +971 50 123 4567, (04) 123-4567, 00971501234567, 050 123 4567 ... at least 8 digits overall
+_PHONE = re.compile(r"(?<![\w/])(?:\+|00)?\(?\d[\d\s().-]{6,}\d(?![\w])")
+# A match that STARTS with a date is a date (possibly followed by the hour of "2026-11-27 14:00"), not a phone number.
+_DATE_START = re.compile(r"^\s*\(?(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})(?!\d)")
+
+
+def _is_phone(m: "re.Match[str]") -> bool:
+    """8+ digits and not a date: interview dates and times must survive redaction."""
+    return len(re.sub(r"\D", "", m.group(0))) >= 8 and not _DATE_START.match(m.group(0))
+
+
+def _redact_phone(m: "re.Match[str]") -> str:
+    return "[phone]" if _is_phone(m) else m.group(0)
+
+
+def find_phones(text: str) -> list[str]:
+    return [m.group(0) for m in _PHONE.finditer(text) if _is_phone(m)]
+_GREETING = re.compile(
+    r"\b(Hi|Hello|Dear|Hey|Greetings|Good (?:morning|afternoon|evening))\b[ ,]+"
+    r"(?:(?:Mr|Mrs|Ms|Miss|Dr|Prof)\.?\s+)?[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){0,2}"
+)
+_SIGNOFF = re.compile(
+    r"^\s*(best regards|kind regards|warm regards|with regards|regards|sincerely|yours sincerely|yours faithfully|"
+    r"best wishes|best|thanks|thank you|many thanks|cheers|talk soon|respectfully)\s*[,!.]?\s*$",
+    re.I,
+)
+_MAX_SIGNATURE_LINES = 8
+
+
+@lru_cache(maxsize=4)
+def load_prompt(name: str = PROMPT_NAME, version: str = PROMPT_VERSION) -> str:
+    return (PROMPT_DIR / f"{name}_{version}.md").read_text(encoding="utf-8")
+
+
+def name_tokens(*names: str | None) -> list[str]:
+    """Distinct name words (3+ letters) from display names / address local parts, longest first."""
+    seen: dict[str, None] = {}
+    for n in names:
+        for t in re.split(r"[^A-Za-zÀ-ɏ'’]+", n or ""):
+            t = t.strip("'’")
+            if len(t) >= 3:
+                seen.setdefault(t.lower(), None)
+    return sorted(seen, key=len, reverse=True)
+
+
+# Words that make a display name or address an organisation / role / mailer, not a person. Stripping them from the
+# e-mail would change its meaning ("Do Not Reply" <do-not-reply@...> once turned "we will not be moving forward" into
+# "we will [name] be moving forward").
+_NOT_A_PERSON = frozenset(
+    """no not do reply noreply donotreply team talent acquisition careers career jobs job hiring recruiting recruitment
+    recruiter recruiters hr info support notification notifications alert alerts admin mail mailer contact hello apply
+    application applications update updates news newsletter the and via from at of for linkedin indeed workday
+    greenhouse lever ashby workable bayt naukrigulf customer service services group global solutions technologies
+    technology tech consulting bank inc llc ltd company people office department desk portal system candidate
+    candidates digest automated automatic team's""".split()
+)
+
+
+def _person_words(display: str | None) -> list[str]:
+    """The words of a display name, if it looks like a person's name (1-4 words, none of them org/role words)."""
+    words = re.findall(r"[A-Za-zÀ-ɏ'’]+", display or "")
+    if not 1 <= len(words) <= 4 or any(w.lower().strip("'’") in _NOT_A_PERSON for w in words):
+        return []
+    return words
+
+
+def _person_local_part(local: str) -> list[str]:
+    """first.last@ / first_last@ / first-last@ reveal a name; info@, hr@, do-not-reply@, jobs-noreply@ do not."""
+    m = re.fullmatch(r"([a-z]{2,})[._-]([a-z]{2,})", local.lower())
+    if not m or m.group(1) in _NOT_A_PERSON or m.group(2) in _NOT_A_PERSON:
+        return []
+    return [m.group(1), m.group(2)]
+
+
+def known_names(own_names: list[str], from_header: str | None, to_header: str | None = None) -> list[str]:
+    """Personal names we can see in the headers (display names and first.last addresses), plus the owner's own."""
+    from email.utils import getaddresses
+
+    parts: list[str] = list(own_names)
+    for display, addr in getaddresses([from_header or "", to_header or ""]):
+        parts.extend(_person_words(display))
+        parts.extend(_person_local_part(addr.split("@")[0]))
+    return name_tokens(*parts)
+
+
+def redact(text: str, names: list[str]) -> str:
+    """Remove e-mail addresses, phone numbers, known names, greeting names and signature blocks."""
+    text = _EMAIL.sub("[email]", text)
+    text = _PHONE.sub(_redact_phone, text)
+    # signature block: a sign-off line followed by a few short lines to the end of the text
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if _SIGNOFF.match(line):
+            tail = [ln for ln in lines[i + 1 :] if ln.strip()]
+            if len(tail) <= _MAX_SIGNATURE_LINES and all(len(ln) < 80 for ln in tail):
+                lines = lines[:i]
+                break
+    text = "\n".join(lines)
+    text = _GREETING.sub(lambda m: f"{m.group(1)} [name]", text)
+    for n in names:
+        text = re.sub(rf"\b{re.escape(n)}\b", "[name]", text, flags=re.I)
+    return re.sub(r"(?:\[name\][ ,]*){2,}", "[name] ", text)
+
+
+def trim(text: str, limit: int) -> str:
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip() + " …"
+
+
+def build_prompt(*, from_header: str | None, subject: str | None, body: str, names: list[str]) -> str:
+    """The full prompt for one e-mail."""
+    domain = domain_of(split_from(from_header)[1]) or "unknown"
+    # Replace (not str.format): the e-mail text may contain braces.
+    return (
+        load_prompt()
+        .replace("{sender_domain}", domain)
+        .replace("{subject}", trim(redact(subject or "", names), MAX_SUBJECT_CHARS))
+        .replace("{body}", trim(redact(body, names), MAX_BODY_CHARS))
+    )
+
+
+def leaks(prompt_text: str, names: list[str]) -> dict[str, int]:
+    """What the final prompt still contains that should have been removed (for the preview's leak check)."""
+    body = prompt_text.rsplit("<<<EMAIL\n", 1)[-1]
+    return {
+        "email_addresses": len(_EMAIL.findall(body)),
+        "phone_numbers": len(find_phones(body)),
+        "known_names": sum(len(re.findall(rf"\b{re.escape(n)}\b", body, flags=re.I)) for n in names),
+    }
+
+
+__all__ = ["PURPOSE", "build_prompt", "known_names", "leaks", "redact", "addresses"]

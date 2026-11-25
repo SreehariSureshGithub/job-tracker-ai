@@ -14,7 +14,9 @@ const AUTO_SYNC_AFTER_MIN = 10;
 
 type SyncEvent =
   | { type: "start"; first_run: boolean }
-  | { type: "listed"; in_mailbox: number; new: number; relevant: number }
+  | { type: "listed"; in_mailbox: number; new: number; relevant: number; backlog?: number; total?: number }
+  | { type: "ai_wait"; seconds: number; reason: "minute" | "retry" }
+  | { type: "ai_resume" }
   | { type: "progress"; done: number; total: number }
   | { type: "warning"; message: string }
   | { type: "busy"; message: string }
@@ -32,6 +34,8 @@ export type SyncCtx = {
   away: AwayItem[];
   error: { message: string; reconnect: boolean } | null;
   warning: string | null;
+  /** the AI limiter is pausing the sync: `seconds` left as of `at` (ms since epoch) */
+  aiWait: { seconds: number; at: number; reason: "minute" | "retry" } | null;
   syncNow: () => void;
   dismissAway: () => Promise<void>;
 };
@@ -78,6 +82,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [away, setAway] = useState<AwayItem[]>([]);
   const [error, setError] = useState<SyncCtx["error"]>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [aiWait, setAiWait] = useState<SyncCtx["aiWait"]>(null);
 
   const applyStatus = useCallback((s: SyncStatus) => {
     setLastSyncAt(s.last_sync_at);
@@ -122,7 +127,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok || !res.body) throw new Error(`Sync failed (${res.status})`);
       await readEvents(res, (ev) => {
         if (ev.type === "start") setFirstRun(ev.first_run);
-        else if (ev.type === "listed") setProgress({ done: 0, total: ev.relevant });
+        else if (ev.type === "listed") setProgress({ done: 0, total: ev.total ?? ev.relevant });
+        else if (ev.type === "ai_wait") setAiWait({ seconds: ev.seconds, at: Date.now(), reason: ev.reason });
+        else if (ev.type === "ai_resume") setAiWait(null);
         else if (ev.type === "progress") setProgress({ done: ev.done, total: ev.total });
         else if (ev.type === "warning" || ev.type === "busy") setWarning(ev.message);
         else if (ev.type === "error") setError({ message: ev.message, reconnect: ev.reconnect_required });
@@ -139,6 +146,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       running.current = false;
       setSyncing(false);
       setProgress(null);
+      setAiWait(null);
     }
   }, [celebrate, loadStatus]);
 
@@ -173,10 +181,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       away,
       error,
       warning,
+      aiWait,
       syncNow: () => void run(),
       dismissAway,
     }),
-    [syncing, progress, firstRun, lastSyncAt, lastSummary, away, error, warning, run, dismissAway],
+    [syncing, progress, firstRun, lastSyncAt, lastSummary, away, error, warning, aiWait, run, dismissAway],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

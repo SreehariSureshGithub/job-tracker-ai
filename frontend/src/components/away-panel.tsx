@@ -46,6 +46,12 @@ function Row({ i }: { i: AwayItem }) {
         )}
       </div>
       {i.summary && <p className="text-muted-foreground">{i.summary}</p>}
+      {i.action_needed && (
+        <p>
+          <span className="font-medium">Next: </span>
+          {i.action_needed}
+        </p>
+      )}
     </li>
   );
 }

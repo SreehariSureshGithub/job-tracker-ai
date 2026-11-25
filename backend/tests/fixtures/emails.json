@@ -430,5 +430,32 @@
   "body": "-------------------------------------------------------------------------------\nThank you so much for your interest in the Forward Deployed Engineer role. Unfortunately, we have decided not to move forward with your application.",
   "expect": "Rejection",
   "confident": true
+ },
+ {
+  "id": "auto-01",
+  "from": "Globex Talent Team <shortlist@globex-match.example>",
+  "subject": "Follow-up on your application to Software Engineer, AI Integrations - Remote",
+  "body": "Hi Sam, your match score for this role is 82%. View your assessment report on our platform. We will share an update on your application status within 48 hours.",
+  "expect": "Auto-ack",
+  "confident": true,
+  "note": "real case: the AI called it a Recruiter Reply and it was promoted to Under Review"
+ },
+ {
+  "id": "auto-02",
+  "from": "Acme Human Capital Group <info@acmehumancapital.example>",
+  "subject": "Invitation to Access Your Candidate Profile – Acme Human Capital Group",
+  "body": "Dear Sam, you have been invited to access your candidate profile. Set your password to activate access and keep your details up to date.",
+  "expect": "Auto-ack",
+  "confident": true,
+  "note": "real case: promoted to Under Review by the AI"
+ },
+ {
+  "id": "auto-03",
+  "from": "Noreply - Initech <noreply@hiringportal.example>",
+  "subject": "Your application for AI Workflow Engineer at Initech",
+  "body": "Hi Sam, thanks for your application submissions. Our team is reviewing them and we will get back to you with next steps.",
+  "expect": "Auto-ack",
+  "confident": false,
+  "note": "real case: rules defer to the AI; the sender gate keeps it from moving the status"
  }
 ]

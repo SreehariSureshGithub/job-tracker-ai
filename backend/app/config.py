@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     supabase_secret_key: str = ""
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_thinking_level: str = "minimal"  # blank = send no thinkingConfig
     gemini_rpm_limit: int = 8
     gemini_rpd_limit: int = 200
 
@@ -25,6 +26,8 @@ class Settings(BaseSettings):
     allowed_email: str = ""
     session_secret: str = ""
     frontend_url: str = "http://localhost:3000"
+
+    own_name: str = ""  # optional: your full name, always stripped from what is sent to Gemini
 
     ghosted_after_days: int = 21
     follow_up_after_days: int = 7

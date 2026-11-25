@@ -4,6 +4,17 @@ from typing import Any
 from postgrest.exceptions import APIError
 
 EMAILS = "emails"
+
+
+def _clean(v: Any) -> Any:
+    """Remove NUL characters (Postgres rejects them in text and jsonb) from strings, recursively."""
+    if isinstance(v, str):
+        return v.replace("\x00", "")
+    if isinstance(v, dict):
+        return {k: _clean(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_clean(x) for x in v]
+    return v
 REVIEW = "review_items"
 _CHUNK = 100
 
@@ -22,7 +33,7 @@ def insert_email(client, row: dict[str, Any]) -> bool:
     """Insert one processed email. Returns False if it was already there (never overwrites an existing row)."""
     res = (
         client.table(EMAILS)
-        .upsert(row, on_conflict="gmail_message_id", ignore_duplicates=True)
+        .upsert(_clean(row), on_conflict="gmail_message_id", ignore_duplicates=True)
         .execute()
     )
     return bool(res.data)
@@ -44,8 +55,8 @@ def create_review_item(
                 "type": type_,
                 "app_code": app_code,
                 "gmail_message_id": gmail_message_id,
-                "payload": payload,
-                "reason": reason,
+                "payload": _clean(payload),
+                "reason": _clean(reason),
             }
         ).execute()
         return True
@@ -83,9 +94,46 @@ def has_direction_column(client) -> bool:
 
 def app_emails(client, app_code: str, thread_ids: list[str]) -> list[dict[str, Any]]:
     """Every stored e-mail linked to an application, or sitting on one of its threads (both directions)."""
-    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,classification,direction"
+    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,classification,direction,subject"
     rows = {r["gmail_message_id"]: r for r in client.table(EMAILS).select(cols).eq("app_code", app_code).execute().data}
     if thread_ids:
         for r in client.table(EMAILS).select(cols).in_("gmail_thread_id", thread_ids).execute().data:
             rows.setdefault(r["gmail_message_id"], r)
     return list(rows.values())
+
+
+def pending_emails(client, limit: int) -> list[dict[str, Any]]:
+    """Incoming e-mails the rules were unsure about and no AI has looked at yet (never sent mail)."""
+    res = (
+        client.table(EMAILS)
+        .select("gmail_message_id,gmail_thread_id,app_code,from_address,subject,received_at,direction")
+        .eq("summary_source", "pending")
+        .order("received_at")
+        .limit(limit * 2)
+        .execute()
+    )
+    return [r for r in res.data if (r.get("direction") or "in") == "in"][:limit]
+
+
+def count_pending(client) -> int:
+    res = client.table(EMAILS).select("gmail_message_id", count="exact").eq("summary_source", "pending").limit(1).execute()
+    return int(res.count or 0)
+
+
+_UPDATABLE = {"app_code", "classification", "confidence", "summary", "summary_source", "needs_review"}
+
+
+def update_email(client, message_id: str, fields: dict[str, Any]) -> None:
+    """Update the AI/rules outcome of a stored e-mail. Only these columns; the identity and direction never change."""
+    bad = set(fields) - _UPDATABLE
+    if bad:
+        raise ValueError(f"emails columns not updatable here: {sorted(bad)}")
+    client.table(EMAILS).update(_clean(fields)).eq("gmail_message_id", message_id).execute()
+
+
+def own_display_name(client) -> str | None:
+    """The name you sign with, read from a stored sent e-mail's From header (used to strip it from AI prompts)."""
+    from email.utils import parseaddr
+
+    res = client.table(EMAILS).select("from_address").eq("direction", "out").limit(1).execute()
+    return (parseaddr(res.data[0]["from_address"])[0] or None) if res.data else None
