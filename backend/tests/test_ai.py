@@ -35,8 +35,9 @@ class FakeClient:
         self.outcomes = list(outcomes)
         self.prompts = []
 
-    def generate(self, prompt):
+    def generate(self, prompt, schema=None):
         self.prompts.append(prompt)
+        self.schemas = getattr(self, "schemas", []) + [schema]
         o = self.outcomes.pop(0)
         if isinstance(o, Exception):
             raise o

@@ -112,11 +112,14 @@ class AiService:
             remaining -= step
         yield {"type": "ai_resume"}
 
-    def _log(self, message_id: str | None, resp, success: bool, error: str | None, latency_ms: int | None = None) -> None:
+    def _log(
+        self, message_id: str | None, resp, success: bool, error: str | None, latency_ms: int | None = None, *,
+        purpose: str = PURPOSE,
+    ) -> None:
         try:
             self.usage.log(
                 model=self.client.model if self.client else "",
-                purpose=PURPOSE,
+                purpose=purpose,
                 gmail_message_id=message_id,
                 tokens_in=getattr(resp, "tokens_in", None),
                 tokens_out=getattr(resp, "tokens_out", None),
@@ -127,7 +130,10 @@ class AiService:
         except Exception:  # a logging failure must never break the sync (the in-memory count still advanced)
             pass
 
-    def _attempt(self, prompt: str, message_id: str | None) -> Generator[dict, None, tuple[str, AiResult | None]]:
+    def _attempt(
+        self, prompt: str, message_id: str | None, *, parse=parse_result, schema: dict | None = None,
+        purpose: str = PURPOSE, no_wait: bool = False,
+    ) -> Generator[dict, None, tuple[str, Any]]:
         """One logical attempt: waits for a free slot, retries 429 / 5xx, validates.
         -> ('ok'|'retry'|'give_up'|'stop', result): retry = invalid JSON (try once more), give_up = no answer for this
         e-mail only, stop = no more AI this sync."""
@@ -138,28 +144,30 @@ class AiService:
                 return "stop", None
             wait = self.limiter.minute_wait()
             if wait > 0:
+                if no_wait:  # an interactive request does not sit out the per-minute window: the caller falls back
+                    return "stop", None
                 yield from self._wait(wait, "minute")
                 continue
             self.limiter.record_call()
             self.calls += 1
             try:
-                resp = self.client.generate(prompt)  # type: ignore[union-attr]
+                resp = self.client.generate(prompt, schema)  # type: ignore[union-attr]
             except GeminiRateLimited as e:
-                self._log(message_id, None, False, "429 rate limited")
+                self._log(message_id, None, False, "429 rate limited", purpose=purpose)
                 tries_429 += 1
-                if tries_429 > MAX_429_RETRIES:
+                if no_wait or tries_429 > MAX_429_RETRIES:
                     self.daily_hit = True  # spec: after 3 retries treat it as the daily limit
                     return "stop", None
                 delay = e.retry_after if e.retry_after else BACKOFF_BASE_SECONDS * 2 ** (tries_429 - 1)
                 yield from self._wait(delay, "retry")
                 continue
             except GeminiError as e:
-                self._log(message_id, None, False, str(e))
+                self._log(message_id, None, False, str(e), purpose=purpose)
                 if e.status in CONFIG_ERRORS:
                     self.stopped_reason = f"AI unavailable ({str(e)[:100]})"
                     return "stop", None
                 transient = e.status is None or e.status >= 500
-                if transient and tries_5xx < MAX_TRANSIENT_RETRIES:
+                if transient and not no_wait and tries_5xx < MAX_TRANSIENT_RETRIES:
                     tries_5xx += 1
                     yield from self._wait(BACKOFF_BASE_SECONDS * 2 ** (tries_5xx - 1), "retry")
                     continue
@@ -169,13 +177,13 @@ class AiService:
                     return "stop", None
                 return "give_up", None
             try:
-                result = parse_result(resp.text)
+                result = parse(resp.text)
             except ValueError:
-                self._log(message_id, resp, False, "invalid JSON")
+                self._log(message_id, resp, False, "invalid JSON", purpose=purpose)
                 self.invalid += 1
                 self.failures = 0  # the service answered: not an outage
                 return "retry", None
-            self._log(message_id, resp, True, None)
+            self._log(message_id, resp, True, None, purpose=purpose)
             self.failures = 0
             return "ok", result
 
@@ -195,3 +203,27 @@ class AiService:
             if kind in ("stop", "give_up") or not self.available:
                 return None
         return None
+
+
+def run_now(gen):
+    """Drive one of the generators above to completion and return its value (for request/response endpoints)."""
+    try:
+        while True:
+            next(gen)
+    except StopIteration as stop:
+        return stop.value
+
+
+def ask_json(svc: "AiService", prompt: str, *, parse, schema: dict, purpose: str) -> Any:
+    """One interactive JSON request (weekly insight, job extraction): never waits out a rate limit, retries invalid JSON
+    once, logs every call. Returns the parsed value or None, in which case the caller uses its non-AI fallback."""
+    if not svc.available:
+        return None
+    for _ in range(1 + MAX_INVALID_RETRIES):
+        kind, result = run_now(svc._attempt(prompt, None, parse=parse, schema=schema, purpose=purpose, no_wait=True))
+        if kind == "ok":
+            svc.resolved += 1
+            return result
+        if kind in ("stop", "give_up") or not svc.available:
+            return None
+    return None

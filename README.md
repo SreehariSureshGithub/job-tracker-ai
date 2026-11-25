@@ -135,3 +135,20 @@ do not re-apply them to the live project.
 
 Backend tests: `cd backend && python -m pytest`. The classifier is tested against a small labelled fixture set
 (`backend/tests/fixtures/emails.json`).
+
+## Review, Kanban, follow-ups, insight, job extraction (build step 7)
+
+- **Needs review** (`/review`): every item the sync left for you, with Approve / Reassign / Dismiss. Approving an
+  unmatched e-mail attaches it (thread added; a reply's status applies when it is a step forward or a rejection, never on
+  a locked row); a blocked status change applies the suggested status as your decision; a conflict re-applies the change
+  on top of the current row (thread lists merged); a detected application opens the add form prefilled and creates it.
+  Every write is yours (`updated_by='user'`), optimistic-concurrency checked, and nothing is ever deleted.
+- **Kanban** (Applications → Board): one column per status; drag a card on a laptop or use its "Move to" menu anywhere,
+  with Undo. On a phone the columns scroll one at a time.
+- **Dashboard action panel**: Direct Email follow-ups due (no reply `FOLLOW_UP_AFTER_DAYS` after your last contact) with
+  "Mark followed up", upcoming interviews, open review items.
+- **Weekly insight**: one sentence from aggregated numbers only (never e-mail content), written by Gemini when quota allows
+  and rejected if it contains any number not in the input; otherwise a template. Cached per week.
+- **Paste a job link or text** in Add application to prefill company, role, location and platform (page structured data
+  first, then Gemini). The server fetches only public http(s) pages: private, loopback and link-local addresses are refused,
+  also after redirects, with size and time limits. Sites that block fetching (LinkedIn usually) need the text pasted.

@@ -137,3 +137,79 @@ export type SyncStatus = {
   last_summary: SyncSummary | null;
   away: AwayItem[];
 };
+
+export type ReviewType = "unmatched_email" | "blocked_status_change" | "conflict" | "new_application";
+
+export type ReviewEmail = {
+  gmail_message_id: string;
+  gmail_thread_id: string;
+  app_code: string | null;
+  from_address: string | null;
+  subject: string | null;
+  received_at: string | null;
+  classification: string | null;
+  confidence: number | string | null;
+  summary: string | null;
+  summary_source: "ai" | "rules" | "pending" | null;
+  direction: "in" | "out" | null;
+};
+
+export type ReviewApp = Pick<Application, "app_code" | "company" | "role" | "status" | "status_locked" | "platform" | "updated_at" | "last_update_date">;
+
+export type ReviewItem = {
+  id: number;
+  type: ReviewType;
+  app_code: string | null;
+  gmail_message_id: string | null;
+  reason: string | null;
+  status: "open";
+  created_at: string;
+  payload: {
+    suggested_app_code?: string;
+    similar_app_code?: string;
+    candidates?: string[];
+    suggested_status?: Status;
+    current_status?: Status;
+    proposed_changes?: Record<string, unknown>;
+    draft?: { company?: string | null; role?: string | null; platform?: string | null; date_applied?: string | null; contact?: string | null; job_ref?: string | null };
+    to?: string[];
+    action_needed?: string | null;
+    direction?: "in" | "out";
+    subject?: string;
+    summary?: string;
+  };
+  email: ReviewEmail | null;
+  applications: ReviewApp[];
+};
+
+export type ReviewList = { total: number; counts: Partial<Record<ReviewType, number>>; items: ReviewItem[] };
+
+export type FollowUpDue = {
+  app_code: string;
+  company: string;
+  role: string;
+  contact: string | null;
+  last_contact: string;
+  days_since: number;
+  follow_up_count: number;
+  updated_at: string;
+  is_ghosted: boolean;
+};
+
+export type ActionPanel = {
+  follow_ups_due: FollowUpDue[];
+  follow_up_after_days: number;
+  interviews: {
+    timed: { app_code: string; company: string; role: string; interview_at: string }[];
+    untimed: { app_code: string; company: string; role: string }[];
+  };
+  needs_review: number;
+};
+
+export type Insight = { week: string; text: string; source: "ai" | "template"; generated_on: string };
+
+export type Extracted = {
+  fields: { company: string | null; role: string | null; location: string | null; platform: string | null };
+  source: "page" | "ai" | "page+ai" | "none";
+  note: string | null;
+};

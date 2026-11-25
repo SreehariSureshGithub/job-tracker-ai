@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
 import { API_URL, api } from "@/lib/api";
+import { REVIEW_CHANGED } from "@/lib/events";
 import { authReady } from "@/lib/auth-ready";
 import type { AwayItem, SyncStatus, SyncSummary } from "@/lib/types";
 
@@ -137,6 +138,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           setLastSummary(ev.summary);
           celebrate(ev.away);
           if (ev.summary.applications_updated > 0) window.dispatchEvent(new Event(APPLICATIONS_CHANGED));
+          window.dispatchEvent(new Event(REVIEW_CHANGED)); // the sync may have added review items
         }
       });
       await loadStatus();

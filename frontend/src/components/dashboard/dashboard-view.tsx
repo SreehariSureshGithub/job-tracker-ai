@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useAddApplication, APPLICATIONS_CHANGED } from "@/components/add-application";
 import { AwayPanel } from "@/components/away-panel";
+import { ActionPanel, InsightCard } from "@/components/dashboard/action-panel";
 import { FunnelChart, PlatformChart, StatusBars, WeeklyChart, type ChartsData } from "@/components/dashboard/charts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -134,6 +135,8 @@ export function DashboardView() {
   return (
     <div className="grid gap-4">
       <AwayPanel />
+      <InsightCard />
+      <ActionPanel />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
         <Stat label="Total applications" value={o.total} sub={`+${o.this_week} this week`} href="/applications" />
         <Stat label="Waiting" value={o.waiting} sub="no reply yet" href="/applications?status=Waiting+for+Reply" />

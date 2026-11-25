@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 
+import { JobPasteBox } from "@/components/job-paste-box";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -115,15 +116,18 @@ export function ApplicationForm({
   submitLabel,
   onSubmit,
   onCancel,
+  prefill,
 }: {
   mode: "create" | "edit";
   initial?: Application;
+  /** create mode: starting values (e.g. a review draft) */
+  prefill?: Partial<FormValues>;
   submitting: boolean;
   submitLabel: string;
   onSubmit: (values: FormValues) => void;
   onCancel?: () => void;
 }) {
-  const [v, setV] = useState<FormValues>(() => valuesFrom(initial));
+  const [v, setV] = useState<FormValues>(() => ({ ...valuesFrom(initial), ...prefill }));
   const [dups, setDups] = useState<DuplicateMatch[]>([]);
 
   // The parent remounts this form (via `key`) when the loaded application changes.
@@ -165,6 +169,8 @@ export function ApplicationForm({
         if (valid && dirty) onSubmit(v);
       }}
     >
+      {mode === "create" && <JobPasteBox onFill={(patch) => setV((s) => ({ ...s, ...patch }))} />}
+
       {shownDups.length > 0 && (
         <div
           role="status"

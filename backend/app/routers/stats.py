@@ -26,3 +26,43 @@ def overview(_user: str = Depends(require_user)) -> dict:
 def charts(_user: str = Depends(require_user)) -> dict:
     rows, today = _rows()
     return stats.charts(rows, today)
+
+
+@router.get("/actions")
+def actions(_user: str = Depends(require_user)) -> dict:
+    """Dashboard action panel: follow-ups due, upcoming interviews, open review items."""
+    from .. import actions as act
+
+    rows, today = _rows()
+    s = get_settings()
+    open_n = get_client().table("review_items").select("id", count="exact").eq("status", "open").limit(1).execute().count
+    return {
+        "follow_ups_due": act.follow_ups_due(rows, today, s.follow_up_after_days),
+        "follow_up_after_days": s.follow_up_after_days,
+        "interviews": act.upcoming_interviews(rows, act.utcnow()),
+        "needs_review": int(open_n or 0),
+    }
+
+
+@router.get("/insight")
+def insight(refresh: bool = False, _user: str = Depends(require_user)) -> dict:
+    """This week's one-line insight (cached per week). Built from aggregated numbers only."""
+    from .. import insights, state_repo
+    from ..ai import AiService
+
+    class _State:
+        def __init__(self, c):
+            self.c = c
+
+        def get_state(self, k):
+            return state_repo.get_state(self.c, k)
+
+        def set_state(self, k, v):
+            state_repo.set_state(self.c, k, v)
+
+    rows, today = _rows()
+    s = get_settings()
+    client = get_client()
+    ai = AiService.from_settings(client, s, [])
+    ai.begin()
+    return insights.get_insight(_State(client), rows, today, s.follow_up_after_days, ai, refresh=refresh)

@@ -1,0 +1,217 @@
+"""Needs review: what the user decides about the items the sync was not allowed (or not sure enough) to act on.
+
+Item types and what the actions do (all application writes go through applications_repo with actor='user', so they
+are attributed to you in activity_log and optimistic-concurrency checked):
+
+- unmatched_email         Approve: attach the e-mail to the suggested application.  Reassign: attach it to the one you
+                          pick. Attaching links the e-mail, adds its thread to the application and, if the e-mail is a
+                          reply, records it (last update, reply summary) and applies the status it implies when that is
+                          a step forward (or a rejection). A locked status is never changed by attaching.
+- blocked_status_change   Approve: apply the suggested status (your decision, so it applies even to a locked row; the
+                          lock stays on).  Reassign: attach the e-mail to another application instead.
+- conflict                Approve: re-apply the proposed changes on top of the CURRENT row (thread lists are merged).
+- new_application         Approve: create the application from the (edited) draft and attach the e-mail to it.
+                          Reassign: it is not new after all - attach the e-mail to an existing application.
+- every type              Dismiss: close the item without changing anything else.
+
+Nothing is ever deleted; a resolved item keeps its payload with status approved / reassigned / dismissed.
+"""
+from datetime import datetime, timezone
+from typing import Any, Protocol
+from zoneinfo import ZoneInfo
+
+from . import applications_repo
+from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
+from .constants import DISPLAY_TZ
+from .status_rules import APPLY, REVIEW, decide_status
+
+ACTIONS = ("approve", "reassign", "dismiss")
+_TZ = ZoneInfo(DISPLAY_TZ)
+
+
+class ReviewError(Exception):
+    def __init__(self, message: str, status: int = 422):
+        super().__init__(message)
+        self.status = status
+
+
+class Store(Protocol):
+    def get_item(self, item_id: int) -> dict[str, Any] | None: ...
+    def close_item(self, item_id: int, status: str) -> bool: ...
+    def get_email(self, message_id: str) -> dict[str, Any] | None: ...
+    def link_email(self, message_id: str, app_code: str) -> None: ...
+    def clear_needs_review_if_done(self, message_id: str) -> None: ...
+    def get_app(self, app_code: str) -> dict[str, Any] | None: ...
+    def update_app(self, app_code: str, changes: dict[str, Any], expected_updated_at: str) -> dict[str, Any] | None: ...
+    def insert_app(self, data: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class SupabaseReviewStore:
+    def __init__(self, client):
+        self.c = client
+
+    def get_item(self, item_id):
+        res = self.c.table("review_items").select("*").eq("id", item_id).limit(1).execute()
+        return res.data[0] if res.data else None
+
+    def close_item(self, item_id, status):
+        # Only an OPEN item can be closed: a second click (or a second tab) cannot resolve it twice.
+        res = (
+            self.c.table("review_items")
+            .update({"status": status, "resolved_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", item_id)
+            .eq("status", "open")
+            .execute()
+        )
+        return bool(res.data)
+
+    def get_email(self, message_id):
+        res = self.c.table("emails").select("*").eq("gmail_message_id", message_id).limit(1).execute()
+        return res.data[0] if res.data else None
+
+    def link_email(self, message_id, app_code):
+        self.c.table("emails").update({"app_code": app_code}).eq("gmail_message_id", message_id).execute()
+
+    def clear_needs_review_if_done(self, message_id):
+        still = self.c.table("review_items").select("id").eq("gmail_message_id", message_id).eq("status", "open").limit(1).execute()
+        if not still.data:
+            self.c.table("emails").update({"needs_review": False}).eq("gmail_message_id", message_id).execute()
+
+    def get_app(self, app_code):
+        return applications_repo.get_application(self.c, app_code)
+
+    def update_app(self, app_code, changes, expected_updated_at):
+        return applications_repo.update_application(
+            self.c, app_code, changes, expected_updated_at=expected_updated_at, actor="user"
+        )
+
+    def insert_app(self, data):
+        return applications_repo.insert_application(self.c, data, actor="user")
+
+
+# ---- helpers ---------------------------------------------------------------------------------------------------
+
+
+def _app_or_fail(store: Store, app_code: str | None) -> dict[str, Any]:
+    if not app_code:
+        raise ReviewError("Choose an application first.")
+    app = store.get_app(app_code)
+    if app is None:
+        raise ReviewError(f"{app_code} does not exist.", 404)
+    return app
+
+
+def _write(store: Store, app: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    if not changes:
+        return app
+    row = store.update_app(app["app_code"], changes, app["updated_at"])
+    if row is None:
+        raise ReviewError(f"{app['app_code']} was changed elsewhere a moment ago. Reload and try again.", 409)
+    return row
+
+
+def _local_date(ts: str | None):
+    return datetime.fromisoformat(str(ts)).astimezone(_TZ).date() if ts else None
+
+
+def attach_changes(app: dict[str, Any], email: dict[str, Any] | None, suggested_status: str | None = None) -> dict[str, Any]:
+    """What attaching an e-mail to an application changes. Pure; the caller writes it."""
+    changes: dict[str, Any] = {}
+    if email is None:
+        return changes
+    threads = list(app.get("gmail_thread_ids") or [])
+    if email.get("gmail_thread_id") and email["gmail_thread_id"] not in threads:
+        changes["gmail_thread_ids"] = [*threads, email["gmail_thread_id"]]
+    if email.get("direction") == "out" or email.get("classification") not in HUMAN_REPLY_CLASSES:
+        return changes  # an acknowledgement or your own mail: link it, nothing more
+    received = _local_date(email.get("received_at"))
+    last = str(app.get("last_update_date") or "")[:10]
+    if received and received.isoformat() > last:
+        changes["last_update_date"] = received.isoformat()
+        if email.get("summary"):
+            changes["latest_reply_summary"] = email["summary"]
+    proposed = suggested_status or STATUS_FOR_CLASS.get(email["classification"])
+    if proposed and not app.get("status_locked"):
+        # You are confirming this e-mail belongs here: a step forward or a rejection applies; a step back does not.
+        if decide_status(app["status"], proposed, locked=False, updated_by="app").action in (APPLY, REVIEW):
+            changes["status"] = proposed
+    return changes
+
+
+def _attach(store: Store, item: dict[str, Any], app_code: str | None) -> dict[str, Any]:
+    app = _app_or_fail(store, app_code)
+    email = store.get_email(item["gmail_message_id"]) if item.get("gmail_message_id") else None
+    suggested = (item.get("payload") or {}).get("suggested_status")
+    row = _write(store, app, attach_changes(app, email, suggested))
+    if email is not None:
+        store.link_email(email["gmail_message_id"], app["app_code"])
+    return row
+
+
+# ---- the one entry point ---------------------------------------------------------------------------------------
+
+
+def resolve(
+    store: Store,
+    item_id: int,
+    action: str,
+    *,
+    app_code: str | None = None,
+    application: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply the user's decision. Returns {"item_id", "status", "app_code", "application"}."""
+    if action not in ACTIONS:
+        raise ReviewError(f"action must be one of {ACTIONS}")
+    item = store.get_item(item_id)
+    if item is None:
+        raise ReviewError("Review item not found.", 404)
+    if item["status"] != "open":
+        raise ReviewError(f"This item was already {item['status']}.", 409)
+    kind, payload = item["type"], item.get("payload") or {}
+    row: dict[str, Any] | None = None
+
+    if action == "dismiss":
+        status = "dismissed"
+    elif action == "reassign":
+        if kind == "conflict":
+            raise ReviewError("A conflict belongs to its application; approve or dismiss it.")
+        row = _attach(store, item, app_code)
+        status = "reassigned"
+    elif kind == "unmatched_email":
+        row = _attach(store, item, app_code or payload.get("suggested_app_code"))
+        status = "approved"
+    elif kind == "blocked_status_change":
+        app = _app_or_fail(store, item.get("app_code"))
+        suggested = payload.get("suggested_status")
+        if not suggested:
+            raise ReviewError("This item has no suggested status.")
+        row = _write(store, app, {"status": suggested} if app["status"] != suggested else {})
+        status = "approved"
+    elif kind == "conflict":
+        app = _app_or_fail(store, item.get("app_code"))
+        proposed = dict(payload.get("proposed_changes") or {})
+        if "gmail_thread_ids" in proposed:  # merge, never drop a thread someone added meanwhile
+            cur = list(app.get("gmail_thread_ids") or [])
+            proposed["gmail_thread_ids"] = [*cur, *[t for t in proposed["gmail_thread_ids"] if t not in cur]]
+        changes = {k: v for k, v in proposed.items() if k in applications_repo.WRITABLE_COLUMNS and app.get(k) != v}
+        row = _write(store, app, changes)
+        status = "approved"
+    elif kind == "new_application":
+        if not application:
+            raise ReviewError("Fill in the new application first.")
+        email = store.get_email(item["gmail_message_id"]) if item.get("gmail_message_id") else None
+        data = dict(application)
+        if email and email.get("gmail_thread_id"):
+            data["gmail_thread_ids"] = [email["gmail_thread_id"]]
+        row = store.insert_app(data)
+        if email is not None:
+            store.link_email(email["gmail_message_id"], row["app_code"])
+        status = "approved"
+    else:
+        raise ReviewError(f"Unknown item type {kind}.")
+
+    if not store.close_item(item_id, status):
+        raise ReviewError("This item was resolved elsewhere a moment ago.", 409)
+    if item.get("gmail_message_id"):
+        store.clear_needs_review_if_done(item["gmail_message_id"])
+    return {"item_id": item_id, "status": status, "app_code": row["app_code"] if row else None, "application": row}

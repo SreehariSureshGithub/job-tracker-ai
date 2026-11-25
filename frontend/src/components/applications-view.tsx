@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Lock, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Lock, Plus, Rows3, Search, X } from "lucide-react";
 
 import { useAddApplication, APPLICATIONS_CHANGED } from "@/components/add-application";
+import { KanbanBoard } from "@/components/kanban-board";
 import { MultiFilter } from "@/components/multi-filter";
 import { StatusChip } from "@/components/status-chip";
 import { Button } from "@/components/ui/button";
@@ -94,6 +95,7 @@ export function ApplicationsView() {
   const sort = sp.get("sort") ?? "date_applied";
   const order = sp.get("order") ?? "desc";
   const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
+  const board = sp.get("view") === "board";
 
   const setParams = useCallback(
     (patch: Record<string, string | string[] | null>, keepPage = false) => {
@@ -181,9 +183,27 @@ export function ApplicationsView() {
           <h1 className="text-2xl font-semibold">Applications</h1>
           <p className="text-sm text-muted-foreground">{data ? `${total} ${hasFilters ? "matching" : "total"}` : "Loading…"}</p>
         </div>
-        <Button className="max-md:hidden" onClick={openAdd}>
-          <Plus /> Add application
-        </Button>
+        <div className="flex items-center gap-2">
+          <div role="group" aria-label="View" className="inline-flex rounded-lg border p-0.5">
+            {([["table", "Table", Rows3], ["board", "Board", Columns3]] as const).map(([v, label, Icon]) => {
+              const active = (v === "board") === board;
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setParams({ view: v === "board" ? "board" : null }, true)}
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm md:min-h-8 ${active ? "bg-muted font-medium" : "text-muted-foreground"}`}
+                >
+                  <Icon className="size-4" /> {label}
+                </button>
+              );
+            })}
+          </div>
+          <Button className="max-md:hidden" onClick={openAdd}>
+            <Plus /> Add application
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -197,7 +217,7 @@ export function ApplicationsView() {
           <Input type="date" aria-label="Applied from" value={from} onChange={(e) => setParams({ from: e.target.value || null })} className="md:w-40" />
           <Input type="date" aria-label="Applied to" value={to} onChange={(e) => setParams({ to: e.target.value || null })} className="md:w-40" />
         </div>
-        <div className="md:hidden">
+        <div className={board ? "hidden" : "md:hidden"}>
           <Select
             items={SORT_OPTIONS}
             value={SORT_OPTIONS.some((o) => o.value === sortValue) ? sortValue : "date_applied:desc"}
@@ -234,8 +254,10 @@ export function ApplicationsView() {
         </div>
       )}
 
+      {board && <KanbanBoard filters={{ q, statuses, platforms, from, to }} />}
+
       {/* Loading skeletons */}
-      {loading && !data && (
+      {!board && loading && !data && (
         <div className="grid gap-2">
           {Array.from({ length: 8 }).map((_, i) => (
             <Skeleton key={i} className="h-16 w-full md:h-10" />
@@ -244,7 +266,7 @@ export function ApplicationsView() {
       )}
 
       {/* Empty state */}
-      {data && data.items.length === 0 && !error && (
+      {!board && data && data.items.length === 0 && !error && (
         <div className="rounded-lg border border-dashed p-10 text-center">
           <p className="font-medium">{hasFilters ? "No applications match these filters" : "No applications yet"}</p>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -264,7 +286,7 @@ export function ApplicationsView() {
         </div>
       )}
 
-      {data && data.items.length > 0 && (
+      {!board && data && data.items.length > 0 && (
         <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
           {/* Laptop: table */}
           <div className="hidden rounded-lg border md:block">

@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { BriefcaseBusiness, ClipboardCheck, LayoutDashboard, LogOut, Moon, Plus, Settings, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { AddApplicationProvider, useAddApplication } from "@/components/add-application";
 import { useSignOut } from "@/components/auth-gate";
+import { api } from "@/lib/api";
+import { REVIEW_CHANGED } from "@/lib/events";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -38,7 +40,34 @@ function ThemeToggle({ className }: { className?: string }) {
   );
 }
 
-function NavLinks({ variant }: { variant: "sidebar" | "bottom" }) {
+/** Number of open review items, refreshed whenever something may have changed it. */
+function useReviewCount(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    api<{ open: number }>("/review/count")
+      .then((r) => setN(r.open))
+      .catch(() => {});
+    const on = () => {
+      api<{ open: number }>("/review/count")
+        .then((r) => setN(r.open))
+        .catch(() => {});
+    };
+    window.addEventListener(REVIEW_CHANGED, on);
+    return () => window.removeEventListener(REVIEW_CHANGED, on);
+  }, []);
+  return n;
+}
+
+function CountBadge({ n, className }: { n: number; className?: string }) {
+  if (!n) return null;
+  return (
+    <span className={cn("rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-white", className)} aria-label={`${n} open`}>
+      {n > 99 ? "99+" : n}
+    </span>
+  );
+}
+
+function NavLinks({ variant, reviewCount }: { variant: "sidebar" | "bottom"; reviewCount: number }) {
   const pathname = usePathname();
   return (
     <>
@@ -55,6 +84,7 @@ function NavLinks({ variant }: { variant: "sidebar" | "bottom" }) {
             )}
           >
             <Icon className="size-4" /> {label}
+            {href === "/review" && <CountBadge n={reviewCount} className="ml-auto" />}
           </Link>
         ) : (
           <Link
@@ -66,7 +96,10 @@ function NavLinks({ variant }: { variant: "sidebar" | "bottom" }) {
               active && "font-medium text-foreground",
             )}
           >
-            <Icon className="size-5" />
+            <span className="relative">
+              <Icon className="size-5" />
+              {href === "/review" && <CountBadge n={reviewCount} className="absolute -top-2 left-3" />}
+            </span>
             <span className="max-w-full truncate">{label}</span>
           </Link>
         );
@@ -103,6 +136,7 @@ function useGlobalShortcuts() {
 function Shell({ children }: { children: React.ReactNode }) {
   const { open } = useAddApplication();
   const signOut = useSignOut();
+  const reviewCount = useReviewCount();
   useGlobalShortcuts();
 
   return (
@@ -116,7 +150,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         </Button>
         <nav className="flex flex-1 flex-col gap-1" aria-label="Main">
           <Suspense fallback={null}>
-            <NavLinks variant="sidebar" />
+            <NavLinks variant="sidebar" reviewCount={reviewCount} />
           </Suspense>
         </nav>
         <div className="flex items-center gap-1">
@@ -146,7 +180,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         <Suspense fallback={null}>
-          <NavLinks variant="bottom" />
+          <NavLinks variant="bottom" reviewCount={reviewCount} />
         </Suspense>
       </nav>
     </div>

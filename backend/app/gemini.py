@@ -128,14 +128,15 @@ class GeminiClient:
         self.session = session or requests.Session()
         self.timeout = timeout
 
-    def generate(self, prompt: str) -> GeminiResponse:
+    def generate(self, prompt: str, schema: dict | None = None) -> GeminiResponse:
+        """One JSON answer. `schema` defaults to the e-mail classification schema."""
         body = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0,
                 "maxOutputTokens": 500,
                 "responseMimeType": "application/json",
-                "responseSchema": _SCHEMA,
+                "responseSchema": schema or _SCHEMA,
             },
         }
         if self.thinking_level:  # classification needs no reasoning tokens
