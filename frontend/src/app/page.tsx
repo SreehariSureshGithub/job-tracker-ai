@@ -1,9 +1,10 @@
-import { ComingSoon } from "@/components/coming-soon";
+import { DashboardView } from "@/components/dashboard/dashboard-view";
 
 export default function DashboardPage() {
   return (
-    <ComingSoon title="Dashboard" step={3}>
-      Stat cards and charts built from your real applications.
-    </ComingSoon>
+    <div className="grid gap-4">
+      <h1 className="text-2xl font-semibold">Dashboard</h1>
+      <DashboardView />
+    </div>
   );
 }

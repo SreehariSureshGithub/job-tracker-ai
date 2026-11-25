@@ -128,3 +128,53 @@
     @apply font-sans;
   }
 }
+/* ---- Data-viz tokens (validated palette; dark steps are their own values, not an auto-flip) ---- */
+.viz-root {
+  --viz-surface: #fcfcfb;
+  --viz-ink: #0b0b0b;
+  --viz-ink-2: #52514e;
+  --viz-muted: #898781;
+  --viz-grid: #e1e0d9;
+  --viz-axis: #c3c2b7;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+  /* ordinal one-hue ramp for ordered stages (blue 250 -> 550) */
+  --ord-1: #86b6ef;
+  --ord-2: #5598e7;
+  --ord-3: #2a78d6;
+  --ord-4: #1c5cab;
+  /* status colours by meaning: green interview/offer, blue in progress, grey waiting, amber ghosted, red rejected */
+  --st-waiting: #898781;
+  --st-progress: #2a78d6;
+  --st-progress-2: #86b6ef;
+  --st-good: #0ca30c;
+  --st-good-2: #006300;
+  --st-bad: #d03b3b;
+  --st-ghosted: #fab219;
+  --st-neutral: #c3c2b7;
+}
+.dark .viz-root {
+  --viz-surface: #1a1a19;
+  --viz-ink: #f0efec;
+  --viz-ink-2: #c3c2b7;
+  --viz-grid: #2c2c2a;
+  --viz-axis: #383835;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #0ca30c;
+  --series-7: #9085e9;
+  --series-8: #e66767;
+  --st-progress: #3987e5;
+  --st-progress-2: #5a9be8;
+  --st-good-2: #4ccc4c;
+  --st-neutral: #52514e;
+}

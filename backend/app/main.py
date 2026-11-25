@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .routers import applications
+from .routers import applications, stats
 
 app = FastAPI(title="Job Tracker AI")
 
@@ -16,6 +16,7 @@ app.add_middleware(
 )
 
 app.include_router(applications.router)
+app.include_router(stats.router)
 
 
 @app.get("/health")
