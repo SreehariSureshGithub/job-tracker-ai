@@ -4,10 +4,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect } from "react";
 import { useTheme } from "next-themes";
-import { BriefcaseBusiness, ClipboardCheck, LayoutDashboard, Moon, Plus, Settings, Sun } from "lucide-react";
+import { BriefcaseBusiness, ClipboardCheck, LayoutDashboard, LogOut, Moon, Plus, Settings, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { AddApplicationProvider, useAddApplication } from "@/components/add-application";
+import { useSignOut } from "@/components/auth-gate";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -101,6 +102,7 @@ function useGlobalShortcuts() {
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { open } = useAddApplication();
+  const signOut = useSignOut();
   useGlobalShortcuts();
 
   return (
@@ -117,7 +119,12 @@ function Shell({ children }: { children: React.ReactNode }) {
             <NavLinks variant="sidebar" />
           </Suspense>
         </nav>
-        <ThemeToggle className="self-start" />
+        <div className="flex items-center gap-1">
+          <ThemeToggle />
+          <Button variant="ghost" size="icon" aria-label="Sign out" onClick={signOut}>
+            <LogOut />
+          </Button>
+        </div>
       </aside>
 
       {/* Mobile: top bar */}

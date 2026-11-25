@@ -1,4 +1,6 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+import { authReady } from "@/lib/auth-ready";
 
 export class ApiError extends Error {
   constructor(
@@ -28,6 +30,8 @@ export async function api<T>(
   path: string,
   opts: { method?: string; query?: Query; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
+  // Everything except the auth endpoints themselves waits for the session check (see auth-ready.ts).
+  if (!path.startsWith("/auth/")) await authReady;
   const res = await fetch(`${API_URL}${path}${qs(opts.query)}`, {
     method: opts.method ?? "GET",
     credentials: "include",
@@ -35,6 +39,9 @@ export async function api<T>(
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     signal: opts.signal,
   });
+  if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/me") && !window.location.pathname.startsWith("/login")) {
+    window.location.replace("/login"); // session expired: hard redirect clears all client state
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const detail = body.detail;

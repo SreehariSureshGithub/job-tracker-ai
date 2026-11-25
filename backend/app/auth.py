@@ -1,16 +1,22 @@
-"""Auth dependency.
+"""Authentication dependency: a signed session cookie whose email equals ALLOWED_EMAIL.
 
-Step 1-3: only the local-dev bypass exists (AUTH_DISABLED=true, localhost only).
-Step 4 replaces this with Google OAuth session checks restricted to ALLOWED_EMAIL.
+AUTH_DISABLED=true is a localhost-only development bypass (enforced in config.Settings).
 """
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 
 from .config import get_settings
 
 
-def require_user() -> str:
+def is_allowed(email: str | None) -> bool:
+    allowed = get_settings().allowed_email.strip().lower()
+    return bool(email) and bool(allowed) and email.strip().lower() == allowed
+
+
+def require_user(request: Request) -> str:
     """Return the authenticated user's email, or raise 401."""
-    s = get_settings()
-    if s.auth_disabled:
+    if get_settings().auth_disabled:
         return "dev@localhost"
+    email = request.session.get("email")
+    if is_allowed(email):
+        return email
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")

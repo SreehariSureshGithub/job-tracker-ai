@@ -1,0 +1,182 @@
+"""OAuth login restricted to ALLOWED_EMAIL, encrypted token storage, and CSRF origin check. Google is mocked."""
+import pytest
+from fastapi.testclient import TestClient
+from google.auth.exceptions import RefreshError
+
+from app import config, crypto, gmail, oauth, state_repo
+from app.oauth import GMAIL_SCOPE, OAuthResult
+from app.routers import auth as auth_routes
+
+OWNER = "owner@example.com"
+SECRET = "x" * 48
+FRONT = "http://localhost:3000"
+
+
+@pytest.fixture
+def env(monkeypatch):
+    for k, v in {
+        "AUTH_DISABLED": "false",
+        "ALLOWED_EMAIL": OWNER,
+        "SESSION_SECRET": SECRET,
+        "GOOGLE_CLIENT_ID": "cid",
+        "GOOGLE_CLIENT_SECRET": "csecret",
+        "FRONTEND_URL": FRONT,
+    }.items():
+        monkeypatch.setenv(k, v)
+    config.get_settings.cache_clear()
+    yield
+    config.get_settings.cache_clear()
+
+
+@pytest.fixture
+def store(monkeypatch):
+    data: dict = {}
+    monkeypatch.setattr(state_repo, "get_state", lambda c, k: data.get(k))
+    monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: data.__setitem__(k, v))
+    monkeypatch.setattr(auth_routes, "get_client", lambda: object())
+    return data
+
+
+@pytest.fixture
+def client(env, store, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setattr(oauth, "start", lambda s: ("https://accounts.google.com/o/oauth2/auth?x=1", "STATE", "VERIFIER"))
+    return TestClient(app, follow_redirects=False)
+
+
+def result(**kw):
+    base = dict(email=OWNER, email_verified=True, name="Owner", refresh_token="refresh-123", granted_scopes={GMAIL_SCOPE, "openid"})
+    return OAuthResult(**{**base, **kw})
+
+
+def do_login(client, monkeypatch, res, state="STATE"):
+    client.get("/auth/login")
+    monkeypatch.setattr(oauth, "exchange_code", lambda s, code, st, v: res)
+    return client.get(f"/auth/callback?code=abc&state={state}")
+
+
+# ---- crypto --------------------------------------------------------------------------------------------------
+
+
+def test_token_encryption_roundtrip_and_wrong_secret():
+    ct = crypto.encrypt("refresh-123", SECRET)
+    assert "refresh-123" not in ct
+    assert crypto.decrypt(ct, SECRET) == "refresh-123"
+    with pytest.raises(crypto.DecryptError):
+        crypto.decrypt(ct, "y" * 48)
+
+
+# ---- login flow ----------------------------------------------------------------------------------------------
+
+
+def test_login_redirects_to_google_and_cookie_is_httponly(client):
+    r = client.get("/auth/login")
+    assert r.status_code == 302 and r.headers["location"].startswith("https://accounts.google.com/")
+    cookie = r.headers["set-cookie"].lower()
+    assert "jt_session=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+
+
+def test_owner_login_stores_encrypted_token_and_creates_session(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result())
+    assert r.status_code == 302 and r.headers["location"] == f"{FRONT}/"
+    stored = store[state_repo.TOKEN_KEY]
+    assert stored["ciphertext"] != "refresh-123"
+    assert crypto.decrypt(stored["ciphertext"], SECRET) == "refresh-123"
+    me = client.get("/auth/me")
+    assert me.status_code == 200 and me.json()["email"] == OWNER
+
+
+def test_other_google_account_is_refused_and_nothing_stored(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result(email="stranger@example.com"))
+    assert r.headers["location"] == f"{FRONT}/login?error=not_allowed"
+    assert store == {}
+    assert client.get("/auth/me").status_code == 401
+
+
+def test_unverified_email_is_refused(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result(email_verified=False))
+    assert "error=not_allowed" in r.headers["location"] and store == {}
+
+
+def test_email_match_is_case_insensitive(client, monkeypatch):
+    do_login(client, monkeypatch, result(email=OWNER.upper()))
+    assert client.get("/auth/me").status_code == 200
+
+
+def test_missing_gmail_scope_is_refused(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result(granted_scopes={"openid"}))
+    assert "error=gmail_scope" in r.headers["location"]
+    assert store == {} and client.get("/auth/me").status_code == 401
+
+
+def test_state_mismatch_and_user_denied(client, monkeypatch):
+    r = do_login(client, monkeypatch, result(), state="WRONG")
+    assert "error=state" in r.headers["location"] and client.get("/auth/me").status_code == 401
+    client.get("/auth/login")
+    assert "error=denied" in client.get("/auth/callback?error=access_denied").headers["location"]
+
+
+def test_callback_without_prior_login_is_rejected(client):
+    assert "error=state" in client.get("/auth/callback?code=abc&state=STATE").headers["location"]
+
+
+def test_no_refresh_token_keeps_existing_or_fails(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result(refresh_token=None))
+    assert "error=no_refresh_token" in r.headers["location"]
+    store[state_repo.TOKEN_KEY] = {"v": 1, "ciphertext": crypto.encrypt("old", SECRET)}
+    r = do_login(client, monkeypatch, result(refresh_token=None))
+    assert r.headers["location"] == f"{FRONT}/"
+    assert crypto.decrypt(store[state_repo.TOKEN_KEY]["ciphertext"], SECRET) == "old"
+
+
+def test_logout_clears_session(client, monkeypatch):
+    do_login(client, monkeypatch, result())
+    assert client.get("/auth/me").status_code == 200
+    assert client.post("/auth/logout").status_code == 200
+    assert client.get("/auth/me").status_code == 401
+
+
+def test_unauthenticated_api_calls_are_401(client):
+    for path in ("/applications", "/stats/overview", "/stats/charts", "/gmail/status", "/applications/APP-001"):
+        assert client.get(path).status_code == 401, path
+
+
+def test_tampered_session_cookie_is_rejected(client, monkeypatch):
+    do_login(client, monkeypatch, result())
+    client.cookies.set("jt_session", "forged.value.here")
+    assert client.get("/auth/me").status_code == 401
+
+
+# ---- CSRF origin check ---------------------------------------------------------------------------------------
+
+
+def test_state_changing_request_from_foreign_origin_is_blocked(client):
+    assert client.post("/auth/logout", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post("/auth/logout", headers={"Origin": FRONT}).status_code == 200
+
+
+# ---- gmail connection ----------------------------------------------------------------------------------------
+
+
+def test_gmail_status_not_connected(env, store):
+    s = config.get_settings()
+    st = gmail.status(object(), s)
+    assert st["connected"] is False and st["reconnect_required"] is True
+
+
+def test_gmail_invalid_grant_means_reconnect(env, store, monkeypatch):
+    store[state_repo.TOKEN_KEY] = {"v": 1, "ciphertext": crypto.encrypt("expired", SECRET)}
+
+    def boom(self, request):
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+
+    monkeypatch.setattr(gmail.Credentials, "refresh", boom)
+    st = gmail.status(object(), config.get_settings())
+    assert st["connected"] is False and st["reconnect_required"] is True
+    assert "invalid_grant" in st["reason"]
+
+
+def test_gmail_token_undecryptable_after_secret_change_means_reconnect(env, store):
+    store[state_repo.TOKEN_KEY] = {"v": 1, "ciphertext": crypto.encrypt("tok", "some-other-secret")}
+    assert gmail.status(object(), config.get_settings())["reconnect_required"] is True
