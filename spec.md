@@ -1,0 +1,226 @@
+# Job Tracker AI – Build Spec
+
+## 1. Overview
+A personal job-application tracker for an AI engineer's job search in the UAE. It reads the user's Gmail,
+detects recruiter replies, classifies them (rules first, Gemini fallback), updates application statuses,
+and shows a dashboard of insights.
+
+Goals:
+- Daily-use tool for the owner's job search
+- Portfolio piece showing backend, frontend, data and applied-AI engineering
+- Entirely free to run (free tiers only)
+
+Key principles:
+- **Sync on open** (no background jobs in v1): when the user opens or logs in, the app syncs Gmail and shows what changed
+- **Supabase is the single source of truth.** The database already exists and contains 169 applications. Do NOT recreate or drop tables
+- Claude (via the Supabase connector) also edits the same data; the app must coexist with it (see section 5)
+
+## 2. Tech stack
+- **Backend:** Python 3.11+, FastAPI, `supabase` Python client (or `psycopg`), `google-api-python-client`, `google-auth-oauthlib`, `google-genai`
+- **Frontend:** Next.js (App Router) + TypeScript + Tailwind + shadcn/ui; Recharts for charts
+- **Database:** Supabase Postgres (existing project "Job Tracker", ref `<project-ref>`)
+- **AI:** Gemini API free tier (Flash / Flash-Lite model, configurable)
+- **Auth:** Google OAuth (same flow grants Gmail read access). Single-user app: only the owner's email may log in
+- **Hosting (after local works):** Vercel (frontend), Render free tier (backend)
+- Frontend never talks to Supabase or Gemini directly; everything goes through the backend
+
+## 3. Environment variables
+Backend `.env` (never commit; add `.env*` to `.gitignore`; provide `.env.example` with blank values):
+```
+SUPABASE_URL=
+SUPABASE_SECRET_KEY=            # sb_secret_... (backend only)
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-flash   # configurable
+GEMINI_RPM_LIMIT=8              # set ~20% below real limits shown in AI Studio
+GEMINI_RPD_LIMIT=200
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback
+ALLOWED_EMAIL=you@example.com
+SESSION_SECRET=                 # random string
+FRONTEND_URL=http://localhost:3000
+GHOSTED_AFTER_DAYS=21
+FOLLOW_UP_AFTER_DAYS=7
+```
+Frontend `.env.local`: `NEXT_PUBLIC_API_URL=http://localhost:8000`
+
+Google OAuth: Cloud project is owned by the dev account; the consent screen is External / Testing with the
+official Gmail as test user. Scopes: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/gmail.readonly`.
+Testing-mode refresh tokens expire after ~7 days, so handle `invalid_grant` with a "Reconnect Gmail" prompt.
+Tell the user exactly which redirect URIs to add in Google Cloud Console.
+
+## 4. Database (already exists in Supabase; inspect before coding)
+
+### applications
+| column | type | notes |
+|---|---|---|
+| app_code | text PK | default `APP-###` from sequence `app_code_seq` (next = APP-170). Never set manually for new rows |
+| date_applied | date | |
+| company, role | text | required |
+| location | text | |
+| platform | text | one of: LinkedIn, Indeed, Direct Email, Bayt, Naukrigulf, Company Website, Referral, Other |
+| job_ref | text | job URL or platform job ID |
+| contact | text | |
+| status | text | one of: Waiting for Reply, Under Review, Moved to Next Stage, Interview Scheduled, Offer, Rejected, Withdrawn, Ghosted |
+| last_update_date | date | |
+| latest_reply_summary | text | |
+| notes | text | |
+| gmail_thread_ids | text[] | GIN indexed; used for matching emails |
+| follow_up_count | int | |
+| last_follow_up_date | date | |
+| status_locked | bool | if true, automation may NOT change status |
+| updated_by | text | 'claude' / 'app' / 'user'. **Must be set explicitly on EVERY insert and update** (see below) |
+| created_at, updated_at | timestamptz | updated_at maintained by trigger |
+
+**Actor attribution:** the `applications_log_change` trigger records `new.updated_by` as the actor. If an UPDATE
+does not set `updated_by`, the previous value is carried over and the change is attributed to the wrong actor
+(all 169 existing rows currently have `updated_by='claude'`). All app writes go through a single write helper
+that always sets `updated_by`; cover this with a unit test.
+
+### activity_log (auto-filled by trigger; app only reads it)
+id, app_code, actor (claude/app/user), action (created/updated/deleted), changes jsonb (`{field: {from, to}}`), created_at.
+Note: the trigger only fires on INSERT/UPDATE (deletes are not logged), and the FKs from `activity_log` and `emails`
+have no ON DELETE action, so deleting an application would fail. v1 has no delete; use status Withdrawn instead.
+
+### emails (app-owned)
+gmail_message_id PK, gmail_thread_id, app_code (nullable FK), from_address, subject, received_at,
+classification (Rejection, Interview, Assessment, Recruiter Reply, Auto-ack, Application Confirmation, Irrelevant, Unknown),
+confidence numeric(3,2), summary, summary_source (ai/rules/pending), needs_review bool, processed_at.
+
+### ai_usage (app-owned)
+id, called_at, model, purpose, gmail_message_id, tokens_in, tokens_out, latency_ms, success, error.
+
+### sync_state (app-owned key/value)
+Keys to use: `last_sync_at`, `last_history_id`, `gmail_refresh_token` (encrypt at rest with SESSION_SECRET-derived key).
+
+RLS is enabled on all tables with no policies: only the backend (secret key) can access. Keep it that way.
+Any schema change must be a new migration file in `supabase/migrations/`; never drop existing data.
+Show each migration to the user before applying it.
+
+### Schema additions (new migration, applied at the start of build step 5)
+These do not exist yet and are required by the spec:
+- **`review_items`** (backs the Needs review page and `/review` endpoints): `id bigint identity PK`,
+  `type text` check in (`unmatched_email`, `blocked_status_change`, `conflict`, `new_application`),
+  `app_code text null FK → applications`, `gmail_message_id text null FK → emails`,
+  `payload jsonb` (e.g. suggested status + reason, or draft application fields), `reason text`,
+  `status text default 'open'` check in (`open`, `approved`, `dismissed`, `reassigned`),
+  `created_at timestamptz default now()`, `resolved_at timestamptz null`. RLS enabled, no policies.
+- **`applications.interview_at timestamptz null`**: set from Gemini's `interview_datetime` (or user edit);
+  powers "upcoming interviews". Column add only; existing rows untouched.
+
+## 5. Coexistence rules (Claude, app, user)
+1. Always reference applications by `app_code`.
+2. The app sets `updated_by='app'` for automated writes and `'user'` for writes from the UI.
+3. Optimistic concurrency, done atomically: `UPDATE applications SET ... WHERE app_code = $1 AND updated_at = $2`
+   using the `updated_at` the app read. If 0 rows are affected, the row changed in between: skip the automated
+   write and create a `conflict` review item instead. (Do not re-read then update in two steps.)
+4. Automation never overwrites a status set by `user` or `claude` with a less-advanced status, and never touches rows with `status_locked = true`. It may only suggest (needs_review).
+5. Status progression order for "less advanced": Waiting for Reply < Under Review < Moved to Next Stage < Interview Scheduled < Offer. Rejected/Withdrawn are terminal; Ghosted can be overridden by any real reply.
+   **Ghosted is computed, not written by automation:** an application counts as ghosted in stats/UI when status is
+   Waiting for Reply and there has been no reply for `GHOSTED_AFTER_DAYS` since `last_update_date`. Only the user
+   (or Claude) may set `status = 'Ghosted'` explicitly.
+6. Only update the specific columns that change; never rewrite whole rows.
+7. Dedup emails by `gmail_message_id`; skip any already in `emails`.
+
+## 6. Gmail sync (runs on app open / login and via "Sync now")
+1. Load last sync time/historyId; fetch messages received since then (fallback: `after:` query). First run starts
+   from the earliest `date_applied` in `applications` (currently 2026-11-10), not a fixed 14 days, so no replies are missed.
+   All 169 existing rows already have `gmail_thread_ids`, so thread matching should cover most replies.
+2. Pre-filter (no AI): keep only messages whose thread ID is in any `gmail_thread_ids`, OR sender domain matches a tracked company/contact, OR sender is a known job platform/ATS (linkedin.com, indeed.com, workablemail.com, ashbyhq.com, greenhouse-mail.io, teamtailor, smartrecruiters, myworkday, oraclecloud, taleo, bayt.com, naukrigulf.com, applytojob.com, hibob.com, recruitee). Ignore everything else.
+3. Match to an application: thread ID → contact email/domain → company name fuzzy match in subject/body. Unmatched job-related emails → `needs_review = true`.
+4. Classify (section 7), store in `emails`, update the application per section 5: status, `latest_reply_summary`, `last_update_date`, append thread ID.
+5. "Application Confirmation" emails with no matching application → create a draft suggestion in Needs review (user confirms → new application row).
+6. Save new sync state. Return a summary for the "While you were away" panel.
+Strip signatures, quoted replies and HTML before processing. Never store full email bodies; store summary only.
+
+## 7. Classification
+**Rules first** (keyword/regex, case-insensitive, **word-boundary matches** so "test" does not hit "latest"/"contest";
+prefer phrases over single words for weak signals like "availability"; tune against the labelled fixture set),
+output classification + confidence:
+- Rejection: "unfortunately", "not moving forward", "other candidates", "will not move forward", "not selected", "did not select"
+- Interview: "interview", "schedule a call", "availability", "meet with", "calendly"
+- Assessment: "assessment", "hackerrank", "codility", "test", "assignment", "hirevue"
+- Auto-ack: "we have received your application", "thank you for applying", "application received"
+- Application Confirmation: LinkedIn "application was sent", Indeed "application submitted"
+Rule-based summary = first 1–2 meaningful sentences of the cleaned body.
+
+**Gemini fallback** only when rules have confidence < 0.8 or conflicting matches. Send trimmed body (max ~2,000 chars), sender domain and subject; remove phone numbers and personal names where possible. Request JSON only:
+```json
+{"classification": "Rejection|Interview|Assessment|Recruiter Reply|Auto-ack|Application Confirmation|Irrelevant",
+ "confidence": 0.0, "summary": "one or two sentences", "action_needed": "string or null",
+ "interview_datetime": "ISO string or null"}
+```
+Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules. Version prompts in `prompts/` with a version tag logged in `ai_usage.purpose`.
+
+## 8. Gemini rate limiter
+- Track per-minute calls in memory and per-day calls from `ai_usage` (count today's rows; day resets at midnight America/Los_Angeles).
+- Minute limit hit → pause, stream "Waiting Ns" to the UI, resume automatically.
+- Daily limit hit → stop calling Gemini; remaining emails get rule summaries with `summary_source='pending'`; processed first on the next sync after reset.
+- Gemini 429 → retry up to 3 times with exponential backoff (honor retry delay if provided), then treat as daily limit.
+- Priority when quota is low: unmatched-but-job-related replies > replies on tracked applications > confirmations.
+- Log every call to `ai_usage`.
+- Sync never fails because of AI; status updates from rules always apply.
+
+## 9. UI
+**Global:** sidebar (Dashboard, Applications, Needs review, Settings), "Last synced X min ago" + Sync now button, dark mode, toasts, loading skeletons, empty states. Keyboard: `/` focuses search, `n` opens Add application.
+
+**Responsive layout (mobile + laptop), applies to every page from build step 2 onward:**
+- Laptop: fixed sidebar, full table view, charts in a grid.
+- Mobile (<768px): sidebar becomes a bottom nav or hamburger drawer; applications table becomes a card list
+  (company, role, status chip, date); Kanban scrolls horizontally one column at a time; charts stack in a single
+  column; forms are full-screen.
+- Tap targets at least 44px; no hover-only actions.
+- Sync status bar and toasts must not cover the bottom nav.
+- Check every page at 375px and 1440px widths before marking a step done.
+
+**Sync status bar:** "Syncing… 12 of 18 emails"; "AI rate limit reached, resuming in 0:42"; "Daily AI limit reached; 5 emails got quick summaries, AI will finish after 11:00 AM (Dubai)."
+
+**While you were away panel:** new replies since last visit grouped by type (interview first, celebration toast/confetti for Interview/Offer), each linking to the application.
+
+**Dashboard (home):**
+- Stat cards: Total applications (+this week), Waiting, Replies (human replies) & response rate, In progress (Under Review / Next Stage / Interview), Rejected, Ghosted (no reply after GHOSTED_AFTER_DAYS)
+- Charts: applications per week; status funnel (Applied → Replied → Interview → Offer); response rate by platform; status breakdown donut; average days to first reply
+- Action panel: follow-ups due (Direct Email apps with no reply after FOLLOW_UP_AFTER_DAYS since last contact), upcoming interviews, needs-review count
+- Weekly insight: one short Gemini-generated (or template-based when quota is out) insight from aggregated stats only
+
+**Applications page:** table view (sortable, filter by status/platform/date, search) and Kanban view (drag between statuses → updates status with updated_by='user'). Status chips: green interview/offer, blue in progress, grey waiting, amber ghosted, red rejected.
+
+**Application detail:** all fields editable; timeline from `activity_log` + `emails` with actor chips (🤖 Claude, ⚙️ App, ✋ You) and summary-source badges (✨ AI, ⚡ Quick, ⏳ Pending); lock-status toggle; follow-up count.
+
+**Add application:** manual form with all fields; duplicate warning (same company + similar role; note 3 duplicate company+role pairs already exist, so the warning must not block saving); optional "paste job URL/text" → Gemini extracts company, role, location, platform to prefill.
+
+**Needs review:** unmatched emails, suggested status changes blocked by rules, conflicts, detected new applications. Each has Approve / Reassign / Dismiss.
+
+**Settings:** Gmail connection status + Reconnect, AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export.
+
+## 10. API (FastAPI)
+- `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
+- `POST /sync` (streams progress via SSE) , `GET /sync/status`
+- `GET /applications` (filters, search, pagination), `POST /applications`, `GET /applications/{code}`, `PATCH /applications/{code}`
+- `GET /applications/{code}/timeline`
+- `GET /stats/overview`, `GET /stats/charts`, `GET /stats/insight`
+- `GET /review`, `POST /review/{id}/resolve`
+- `POST /extract-job` (paste URL/text → prefill)
+- `GET /ai/usage`
+- `GET /export.csv`
+All endpoints require an authenticated session whose email = ALLOWED_EMAIL (except demo mode).
+
+## 11. Security, demo mode, quality
+- Secrets only in env vars; secret key and Gemini key never reach the browser; CORS limited to FRONTEND_URL
+- Gmail scope read-only; store only the refresh token (encrypted) and summaries
+- **Demo mode:** a public `/demo` route serving ~40 realistic fake applications and fake emails from fixtures (no Supabase/Gmail access) so the app can be shown to recruiters safely
+- Tests: unit tests for rule classifier, matcher, rate limiter, status-precedence rules; a small labelled fixture set of anonymised emails for classifier accuracy
+- README: architecture diagram, screenshots, setup steps, design decisions (rules-first AI, rate limiting, coexistence with Claude), metrics (% handled by rules, AI calls/day, classifier accuracy)
+
+## 12. Build order (stop and let the user test after each)
+1. Repo scaffold (backend + frontend), env handling, `.env.example`, `.gitignore`; connect to Supabase and list applications
+2. Applications page: table, filters, search, detail view, edit, manual add (with updated_by); responsive layout shell (sidebar / bottom nav)
+3. Dashboard: stat cards + charts from real data (responsive)
+4. Google OAuth login restricted to ALLOWED_EMAIL; Gmail read access
+5. Schema-additions migration (`review_items`, `interview_at`), then sync on open: fetch, pre-filter, match, rule classification, While-you-were-away panel
+6. Gemini fallback + rate limiter + ai_usage logging + usage meter
+7. Needs review page, Kanban, follow-ups, insights, paste-URL extraction
+8. Demo mode, tests, README
+9. Deploy (Render + Vercel), add production redirect URI
+
+Acceptance: 169 existing applications visible and correct; Claude edits made in Supabase appear on refresh; app never overwrites a locked or manually-set status; sync works with AI quota at zero.

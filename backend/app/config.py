@@ -1,0 +1,60 @@
+"""Environment-driven settings. Loaded once; secrets never leave the backend."""
+from functools import lru_cache
+from urllib.parse import urlparse
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    supabase_url: str = ""
+    supabase_secret_key: str = ""
+
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_rpm_limit: int = 8
+    gemini_rpd_limit: int = 200
+
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/auth/callback"
+    allowed_email: str = ""
+    session_secret: str = ""
+    frontend_url: str = "http://localhost:3000"
+
+    ghosted_after_days: int = 21
+    follow_up_after_days: int = 7
+
+    # Dev-only bypass for steps 1-3 (OAuth arrives in step 4).
+    auth_disabled: bool = False
+
+    @model_validator(mode="after")
+    def _auth_bypass_is_local_only(self) -> "Settings":
+        if self.auth_disabled:
+            host = urlparse(self.frontend_url).hostname or ""
+            if host not in LOCAL_HOSTS:
+                raise ValueError(
+                    "AUTH_DISABLED=true is only allowed when FRONTEND_URL points at localhost"
+                )
+        return self
+
+    def require_supabase(self) -> None:
+        missing = [
+            name
+            for name, val in (
+                ("SUPABASE_URL", self.supabase_url),
+                ("SUPABASE_SECRET_KEY", self.supabase_secret_key),
+            )
+            if not val
+        ]
+        if missing:
+            raise RuntimeError(f"Missing required env vars: {', '.join(missing)} (see backend/.env.example)")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
