@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import get_settings
-from .routers import applications, auth, gmail, stats
+from .routers import applications, auth, gmail, stats, sync
 
 settings = get_settings()
 app = FastAPI(title="Job Tracker AI")
@@ -45,6 +45,7 @@ app.include_router(auth.router)
 app.include_router(gmail.router)
 app.include_router(applications.router)
 app.include_router(stats.router)
+app.include_router(sync.router)
 
 
 @app.get("/health")

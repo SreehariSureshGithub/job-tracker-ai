@@ -1,5 +1,5 @@
 """Request models for user-facing writes."""
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -48,6 +48,7 @@ class ApplicationCreate(_Base):
     follow_up_count: int = Field(0, ge=0)
     last_follow_up_date: date | None = None
     status_locked: bool = False
+    interview_at: datetime | None = None
 
 
 class ApplicationUpdate(_Base):
@@ -69,6 +70,7 @@ class ApplicationUpdate(_Base):
     follow_up_count: int | None = Field(default=None, ge=0)
     last_follow_up_date: date | None = None
     status_locked: bool | None = None
+    interview_at: datetime | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required_columns(self):

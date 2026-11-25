@@ -32,6 +32,7 @@ WRITABLE_COLUMNS = frozenset(
         "follow_up_count",
         "last_follow_up_date",
         "status_locked",
+        "interview_at",
     }
 )
 

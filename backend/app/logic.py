@@ -189,6 +189,7 @@ def build_timeline(activity: list[dict[str, Any]], emails: list[dict[str, Any]])
                 "summary_source": e.get("summary_source"),
                 "subject": e.get("subject"),
                 "from_address": e.get("from_address"),
+                "direction": e.get("direction") or "in",  # rows stored before the column existed are all received mail
             }
         )
     events.sort(key=lambda ev: ev["at"] or "", reverse=True)

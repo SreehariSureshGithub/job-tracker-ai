@@ -128,7 +128,7 @@ def timeline(app_code: str, _user: str = Depends(require_user)) -> dict:
     )
     emails = (
         client.table("emails")
-        .select("gmail_message_id,from_address,subject,received_at,processed_at,classification,summary,summary_source")
+        .select("*")
         .eq("app_code", app_code)
         .execute()
         .data

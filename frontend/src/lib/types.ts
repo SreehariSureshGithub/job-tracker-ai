@@ -40,6 +40,7 @@ export type Application = {
   follow_up_count: number;
   last_follow_up_date: string | null;
   status_locked: boolean;
+  interview_at: string | null;
   updated_by: "claude" | "app" | "user";
   created_at: string;
   updated_at: string;
@@ -61,8 +62,47 @@ export type TimelineEvent =
       summary_source: "ai" | "rules" | "pending" | null;
       subject: string | null;
       from_address: string | null;
+      direction: "in" | "out";
     };
 
 export type Actor = "claude" | "app" | "user";
 
 export type DuplicateMatch = Pick<Application, "app_code" | "company" | "role" | "status" | "date_applied">;
+
+export type AwayItem = {
+  gmail_message_id: string;
+  app_code: string | null;
+  company: string | null;
+  role: string | null;
+  subject: string;
+  classification: "Rejection" | "Interview" | "Assessment" | "Recruiter Reply" | string;
+  summary: string;
+  status_from: Status | null;
+  status_to: Status | null;
+  received_at: string;
+  needs_review: boolean;
+};
+
+export type SyncSummary = {
+  partial: boolean;
+  in_mailbox: number;
+  new_messages: number;
+  relevant: number;
+  ignored: number;
+  matched: number;
+  unmatched: number;
+  applications_updated: number;
+  status_changes: number;
+  review_items: number;
+  conflicts: number;
+  by_rules: number;
+  pending: number;
+  errors: number;
+};
+
+export type SyncStatus = {
+  syncing: boolean;
+  last_sync_at: string | null;
+  last_summary: SyncSummary | null;
+  away: AwayItem[];
+};

@@ -36,6 +36,7 @@ const FIELD_LABEL: Record<string, string> = {
   last_follow_up_date: "Last follow-up",
   status_locked: "Status lock",
   gmail_thread_ids: "Gmail threads",
+  interview_at: "Interview time",
 };
 
 const label = (f: string) => FIELD_LABEL[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, " ");
@@ -66,8 +67,8 @@ function Timeline({ events }: { events: TimelineEvent[] | null }) {
           <div className="flex flex-wrap items-center gap-2">
             {e.kind === "email" ? (
               <>
-                <Chip>✉️ {e.classification ?? "Email"}</Chip>
-                {e.summary_source && (
+                <Chip>{e.direction === "out" ? "📤 Sent" : `✉️ ${e.classification ?? "Email"}`}</Chip>
+                {e.direction !== "out" && e.summary_source && (
                   <Chip>
                     {SOURCE[e.summary_source].icon} {SOURCE[e.summary_source].label}
                   </Chip>

@@ -1,0 +1,434 @@
+[
+ {
+  "id": "rej-01",
+  "from": "Talent Team <careers@acme-robotics.example>",
+  "subject": "Your application to Acme Robotics",
+  "body": "Hi Sam,\n\nThank you for your interest in the Data Scientist role. Unfortunately, we have decided not to move forward with your application at this time.\n\nBest wishes,\nAcme Talent Team",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "rej-02",
+  "from": "no-reply@greenhouse-mail.io",
+  "subject": "An update on your application",
+  "body": "Dear candidate, after careful consideration we will not be moving forward with your candidacy. We have decided to pursue other candidates whose experience more closely matches the role.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "rej-03",
+  "from": "recruiting@globex.example",
+  "subject": "Regarding your interview",
+  "body": "Thank you for taking the time to interview with us last week. We regret to inform you that we are not selected you to proceed. We enjoyed meeting you and wish you luck.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "rej-04",
+  "from": "jobs@initech.example",
+  "subject": "Application status",
+  "body": "We wanted to let you know the position has been filled. Thanks for applying and good luck in your search.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "rej-05",
+  "from": "hr@umbrella-analytics.example",
+  "subject": "Update on your application - ML Engineer",
+  "body": "Thanks for speaking with our team about the interview stage. We did not select your profile to continue. We will keep your CV on file.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "rej-06",
+  "from": "careers@hooli.example",
+  "subject": "Thank you from Hooli",
+  "body": "Hello, we truly appreciated the chance to learn about you. The team has decided not to proceed with your application. We hope you will apply again.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "rej-07",
+  "from": "notifications@myworkday.example",
+  "subject": "Your application status has changed",
+  "body": "Your application for Senior AI Engineer is no longer being considered. Thank you again for your time.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "int-01",
+  "from": "Priya Nair <priya@globex.example>",
+  "subject": "Interview invitation - AI Engineer",
+  "body": "Hi Sam,\n\nWe would like to invite you to an interview with our hiring manager. Please use my calendly link to pick a time: calendly.com/priya-example/30min",
+  "expect": "Interview",
+  "confident": true
+ },
+ {
+  "id": "int-02",
+  "from": "recruiter@initech.example",
+  "subject": "Next steps",
+  "body": "Hello! Thanks for applying. I'd like to schedule a call to walk you through the role. Could you share a few slots that work this week?",
+  "expect": "Interview",
+  "confident": true
+ },
+ {
+  "id": "int-03",
+  "from": "talent@hooli.example",
+  "subject": "Hooli - phone screen",
+  "body": "We reviewed your CV and would like to set up a phone screen with one of our engineers. Please reply with times that suit you.",
+  "expect": "Interview",
+  "confident": true
+ },
+ {
+  "id": "int-04",
+  "from": "noreply@smartrecruiters.example",
+  "subject": "Invitation to schedule your interview",
+  "body": "Congratulations! Please schedule your interview with the Platform team using the link below.",
+  "expect": "Interview",
+  "confident": true
+ },
+ {
+  "id": "int-05",
+  "from": "Omar <omar@umbrella-analytics.example>",
+  "subject": "Quick chat?",
+  "body": "Hi Sam, I came across your profile and your application. Do you have some availability on Thursday for a quick intro?",
+  "expect": "Interview",
+  "confident": false
+ },
+ {
+  "id": "int-06",
+  "from": "careers@acme-robotics.example",
+  "subject": "Book a time with our team",
+  "body": "Thanks for your application. Please book a slot with our recruiter using the link in this email so we can discuss the role.",
+  "expect": "Interview",
+  "confident": true
+ },
+ {
+  "id": "ass-01",
+  "from": "no-reply@hackerrank.example",
+  "subject": "Your HackerRank test from Initech",
+  "body": "You have been invited to complete a coding challenge for the Machine Learning Engineer role. The test is open for 7 days.",
+  "expect": "Assessment",
+  "confident": true
+ },
+ {
+  "id": "ass-02",
+  "from": "assessments@codility.example",
+  "subject": "Codility assessment invitation",
+  "body": "Initech has invited you to take an online assessment. You will have 90 minutes once you start.",
+  "expect": "Assessment",
+  "confident": true
+ },
+ {
+  "id": "ass-03",
+  "from": "talent@globex.example",
+  "subject": "Take-home assignment",
+  "body": "As the next step, please complete the take-home exercise attached. We expect it to take around 3 hours.",
+  "expect": "Assessment",
+  "confident": true
+ },
+ {
+  "id": "ass-04",
+  "from": "noreply@hirevue.example",
+  "subject": "Your HireVue interview for Hooli",
+  "body": "Please record your responses to the video questions within 5 days.",
+  "expect": "Assessment",
+  "confident": true
+ },
+ {
+  "id": "ass-05",
+  "from": "recruiter@umbrella-analytics.example",
+  "subject": "A short technical exercise",
+  "body": "To move ahead we would like you to complete a short technical exercise. Details are below.",
+  "expect": "Assessment",
+  "confident": true
+ },
+ {
+  "id": "ack-01",
+  "from": "no-reply@workablemail.example",
+  "subject": "Thank you for applying to Acme Robotics",
+  "body": "Hi Sam, thank you for applying to the Data Scientist position. We have received your application and will review it shortly.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "ack-02",
+  "from": "donotreply@greenhouse-mail.io",
+  "subject": "Application received",
+  "body": "We have received your application for Staff ML Engineer. Our team will be in touch if your profile matches.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "ack-03",
+  "from": "careers@globex.example",
+  "subject": "We got your application!",
+  "body": "Thanks for applying to Globex. We received your application and every one is read by a human.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "ack-04",
+  "from": "jobs@initech.example",
+  "subject": "Your application has been submitted",
+  "body": "Your application has been successfully submitted for the role of AI Engineer. You can check your status in the portal.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "ack-05",
+  "from": "no-reply@ashbyhq.example",
+  "subject": "Thanks for applying",
+  "body": "Thank you for your interest in Hooli. We will review your application and be in touch.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "conf-01",
+  "from": "LinkedIn <jobs-noreply@linkedin.com>",
+  "subject": "Sam, your application was sent to Globex",
+  "body": "Your application was sent to Globex. Data Scientist, Dubai. Applied on Nov 12.",
+  "expect": "Application Confirmation",
+  "confident": true
+ },
+ {
+  "id": "conf-02",
+  "from": "Indeed Apply <indeedapply@indeed.com>",
+  "subject": "Indeed Application: Machine Learning Engineer",
+  "body": "Your application has been submitted to Initech. Good luck!",
+  "expect": "Application Confirmation",
+  "confident": true
+ },
+ {
+  "id": "conf-03",
+  "from": "LinkedIn <jobs-noreply@linkedin.com>",
+  "subject": "Your application to Hooli",
+  "body": "Application submitted. You applied to AI Engineer at Hooli.",
+  "expect": "Application Confirmation",
+  "confident": true
+ },
+ {
+  "id": "irr-01",
+  "from": "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>",
+  "subject": "12 new jobs for you: AI Engineer in Dubai",
+  "body": "Jobs you may be interested in. Senior ML Engineer - Acme Robotics. Data Scientist - Globex.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "irr-02",
+  "from": "LinkedIn <updates-noreply@linkedin.com>",
+  "subject": "Sam, see who viewed your profile",
+  "body": "3 people viewed your profile this week. Grow your network by connecting with people you may know.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "irr-03",
+  "from": "Indeed <alert@indeed.com>",
+  "subject": "New jobs matching your search",
+  "body": "Top job picks for you in the UAE. Unsubscribe from this job alert at any time.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "irr-04",
+  "from": "newsletter@bayt.example",
+  "subject": "Your weekly digest",
+  "body": "This week's top stories in the Gulf job market.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "tricky-01",
+  "from": "recruiter@globex.example",
+  "subject": "Latest openings at Globex",
+  "body": "We have a contest-winning team and the latest roles are listed on our site.",
+  "expect": "Unknown",
+  "confident": false
+ },
+ {
+  "id": "tricky-02",
+  "from": "hr@hooli.example",
+  "subject": "Following up",
+  "body": "Unfortunately the video call link was wrong earlier. Please use the new one and schedule a call with the team using calendly.com/hooli-team/chat.",
+  "expect": "Interview",
+  "confident": true
+ },
+ {
+  "id": "tricky-03",
+  "from": "talent@initech.example",
+  "subject": "Your interview and next steps",
+  "body": "Thanks for the interview yesterday. We will get back to you soon with next steps.",
+  "expect": "Interview",
+  "confident": false
+ },
+ {
+  "id": "tricky-04",
+  "from": "hr@acme-robotics.example",
+  "subject": "Update",
+  "body": "Hi Sam, quick update: the team liked your profile. I will confirm timelines next week.",
+  "expect": "Unknown",
+  "confident": false
+ },
+ {
+  "id": "tricky-05",
+  "from": "talent@umbrella-analytics.example",
+  "subject": "Assessment and next steps",
+  "body": "We would like to schedule a call to discuss next steps, and we will also send a HackerRank link for the coding challenge.",
+  "expect": "Interview",
+  "confident": false
+ },
+ {
+  "id": "tricky-06",
+  "from": "hr@globex.example",
+  "subject": "Please test the link",
+  "body": "Hello, could you test whether the portal works for you? Thanks for the contest results.",
+  "expect": "Assessment",
+  "confident": false
+ },
+ {
+  "id": "tricky-07",
+  "from": "no-reply@taleo.example",
+  "subject": "Application received - interview tips",
+  "body": "We have received your application. Meanwhile, here are some interview tips to help you prepare.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "tricky-08",
+  "from": "hr@hooli.example",
+  "subject": "Thank you",
+  "body": "Thank you for your application. Unfortunately we will not be moving forward, and we regret that after the interview rounds the decision was tough.",
+  "expect": "Rejection",
+  "confident": true
+ },
+ {
+  "id": "cond-01",
+  "from": "candidates@workablemail.example",
+  "subject": "AI Engineer - Acme Robotics",
+  "body": "Thank you for applying. This is an automated confirmation. If you are shortlisted, a recruiter will contact you to schedule an interview.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "cond-02",
+  "from": "no-reply@ashbyhq.example",
+  "subject": "Thanks for applying to Globex!",
+  "body": "We received your application and will review it. If there is a match we will be in touch; otherwise we may decide to move forward with other candidates.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "vendor-01",
+  "from": "HireVue <no-reply@mail.hirevue-app.example>",
+  "subject": "You are invited to interview with Hooli",
+  "body": "Hooli has invited you to complete a video interview. We would like to schedule an interview slot; please use the link.",
+  "expect": "Assessment",
+  "confident": false
+ },
+ {
+  "id": "noise-01",
+  "from": "Indeed <noreply@match.indeed.com>",
+  "subject": "AI Trainer at DataCo in Dubai",
+  "body": "A new job that matches your profile. Interview tomorrow? Apply today.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "noise-02",
+  "from": "LinkedIn <invitations@linkedin.com>",
+  "subject": "Priya wants to connect: I want to connect with you",
+  "body": "Accept or ignore.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "noise-03",
+  "from": "LinkedIn <jobs-noreply@linkedin.com>",
+  "subject": "Your application was viewed by Globex",
+  "body": "Globex viewed your application.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "cond-03",
+  "from": "candidates@workablemail.example",
+  "subject": "AI Engineer - Desertech",
+  "body": "Thank you for applying. This is an automated email.\nIf you are shortlisted, one of our recruiters will\ncall you to schedule the interview.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "boiler-01",
+  "from": "no-reply@ashbyhq.example",
+  "subject": "Thanks for applying to Coralis!",
+  "body": "We are excited to review your application. Unfortunately, due to the high volume of interest we've been receiving, we aren't able to personally respond to every candidate.",
+  "expect": "Auto-ack",
+  "confident": true
+ },
+ {
+  "id": "rej-08",
+  "from": "careers@hooli.example",
+  "subject": "Your application",
+  "body": "Unfortunately, we regret that your profile was not a match for this opening. We wish you the very best.",
+  "expect": "Rejection",
+  "confident": false
+ },
+ {
+  "id": "real-01",
+  "from": "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>",
+  "subject": "Nimbus Staffing | Managed Services, Recruitment Agency & Contract Staffing",
+  "body": "Nimbus Staffing is hiring. See jobs and apply today.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "real-02",
+  "from": "Indeed <donotreply@jobalert.indeed.com>",
+  "subject": "AI Engineer - Junior at Datacore Technologies. 6 more junior ai engineer jobs in Dubai",
+  "body": "New jobs for your alert. Apply now. Unsubscribe from this job alert.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "real-03",
+  "from": "Indeed <donotreply@match.indeed.com>",
+  "subject": "AI Integration Specialist at Summit Builders Construction in Dubai",
+  "body": "A job that matches your profile.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "real-04",
+  "from": "LinkedIn <jobs-noreply@linkedin.com>",
+  "subject": "Sam, apply now to 'AI Application Development Engineer' at Bytewave",
+  "body": "Be an early applicant. Apply now.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "real-05",
+  "from": "Meera <meera@updates.careerhub.example>",
+  "subject": "Sam Doe, have you registered for the Northbank Tech Hackathon?",
+  "body": "Registrations close soon. Test your skills and win prizes.",
+  "expect": "Irrelevant",
+  "confident": true
+ },
+ {
+  "id": "real-06",
+  "from": "LinkedIn <jobs-noreply@linkedin.com>",
+  "subject": "Your application to Head of Digital Marketing at Confidentiel",
+  "body": "Head of Digital Marketing. Confidentiel. Dubai.",
+  "expect": "Unknown",
+  "confident": false
+ },
+ {
+  "id": "real-07",
+  "from": "Beacon AI <jobs@beam.example>",
+  "subject": "Forward Deployed Engineer - Beacon AI",
+  "body": "-------------------------------------------------------------------------------\nThank you so much for your interest in the Forward Deployed Engineer role. Unfortunately, we have decided not to move forward with your application.",
+  "expect": "Rejection",
+  "confident": true
+ }
+]

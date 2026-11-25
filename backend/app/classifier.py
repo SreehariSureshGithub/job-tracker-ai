@@ -1,0 +1,244 @@
+"""Rules-first email classifier (spec section 7). Pure functions, no I/O.
+
+Phrases are matched case-insensitively on WORD BOUNDARIES, so "test" never hits "latest" or "contest". Weak
+single words ("interview", "test", "availability") carry a low weight on their own; phrases carry a high one.
+The result is (classification, confidence). Confidence < 0.8, or two competing strong classes, means the rules are
+not sure and the email should go to the AI fallback (step 6) - or wait as 'pending' when AI is unavailable.
+"""
+import re
+from dataclasses import dataclass, field
+
+from .noise import is_noise_domain, is_noise_local, split_sender
+
+CONFIDENT = 0.8  # at/above this, rules alone decide
+
+# Classes whose emails are a real person (or at least employer) reacting to the application.
+HUMAN_REPLY_CLASSES = frozenset({"Rejection", "Interview", "Assessment", "Recruiter Reply"})
+
+# classification -> application status it implies (None = no status change)
+STATUS_FOR_CLASS: dict[str, str | None] = {
+    "Rejection": "Rejected",
+    "Interview": "Interview Scheduled",
+    "Assessment": "Moved to Next Stage",
+    "Recruiter Reply": "Under Review",
+    "Auto-ack": None,
+    "Application Confirmation": None,
+    "Irrelevant": None,
+    "Unknown": None,
+}
+
+
+def _rx(phrase: str) -> re.Pattern[str]:
+    """A phrase becomes a case-insensitive, word-bounded regex; spaces match any whitespace run.
+
+    A phrase may contain regex syntax (e.g. "interview(s|ing)?"), so it is NOT escaped."""
+    return re.compile(r"\b" + phrase.replace(" ", r"\s+") + r"\b", re.I)
+
+
+# (phrase, weight). >= CONFIDENT is a strong signal, below is weak.
+_RULES: dict[str, list[tuple[str, float]]] = {
+    "Rejection": [
+        ("not moving forward", 0.90),
+        (r"will not (be )?(mov(e|ing)|proceed(ing)?) forward", 0.92),
+        ("not selected", 0.90),
+        ("did not select", 0.90),
+        ("other candidates", 0.85),
+        ("pursue other candidates", 0.92),
+        ("regret to inform", 0.92),
+        ("unfortunately", 0.65),  # on its own it is often boilerplate ("unfortunately we cannot reply to everyone")
+        ("position has been filled", 0.90),
+        (r"decided not to (move|proceed|continue)", 0.92),
+        ("not be proceeding", 0.90),
+        (r"no longer (being )?considered", 0.90),
+        (r"unable to (offer|move forward|proceed)", 0.85),
+    ],
+    "Interview": [
+        ("schedule a call", 0.85),
+        (r"schedule (an |your |the )?interview", 0.92),
+        (r"invite you to (an |a )?(interview|call|chat|meeting)", 0.92),
+        ("calendly", 0.88),
+        (r"book a (time|slot|call)", 0.85),
+        ("interview invitation", 0.92),
+        (r"(phone|video|initial|screening) (screen|call|interview)", 0.85),
+        ("meet with", 0.60),
+        ("your availability", 0.65),
+        ("availability", 0.50),
+        (r"interview(s|ing|ed)?", 0.55),
+    ],
+    "Assessment": [
+        ("hackerrank", 0.92),
+        ("codility", 0.92),
+        ("hirevue", 0.92),
+        ("online assessment", 0.92),
+        (r"coding (challenge|test|assessment|exercise)", 0.92),
+        (r"take-?home", 0.88),
+        (r"technical (test|task|exercise|assessment)", 0.85),
+        ("assignment", 0.60),
+        ("assessment", 0.60),
+        ("case study", 0.60),
+        ("test", 0.50),
+    ],
+    "Auto-ack": [
+        ("we have received your application", 0.92),
+        ("we received your application", 0.92),
+        ("thank you for applying", 0.90),
+        ("thanks for applying", 0.90),
+        (r"application (has been )?received", 0.90),
+        (r"your application (has been |was )?(successfully )?submitted", 0.88),
+        ("thank you for your interest in", 0.82),
+        (r"we will (review|be in touch|contact you)", 0.60),
+    ],
+    "Application Confirmation": [
+        (r"your application was sent( to)?", 0.94),
+        ("application submitted", 0.88),
+        ("indeed application", 0.90),
+        (r"you applied (to|for)", 0.85),
+    ],
+    "Irrelevant": [
+        ("job alert", 0.88),
+        (r"jobs? (you may|for you|picked for you|recommended)", 0.88),
+        ("recommended jobs", 0.88),
+        (r"new jobs? (in|for|matching|near)", 0.88),
+        ("top job picks", 0.88),
+        (r"weekly (digest|summary|roundup)", 0.85),
+        ("newsletter", 0.85),
+        (r"(people )?also viewed", 0.85),
+        ("viewed your profile", 0.88),
+        ("grow your network", 0.88),
+        ("invitation to connect", 0.88),
+        (r"people you may know", 0.88),
+        ("i want to connect", 0.88),
+        (r"verify your new device", 0.88),
+        (r"(top )?\d* ?job matches", 0.88),
+        (r"job.s expiring", 0.88),
+        (r"apply now to", 0.85),
+        (r"don.t forget to complete your application", 0.85),
+        (r"your posts? got", 0.88),
+        ("impressions", 0.80),
+        ("recently posted", 0.85),
+        (r"(is|are) hiring", 0.82),
+        ("learning spotlight", 0.88),
+        ("start your job search", 0.85),
+        ("job shortlisted by you", 0.85),
+        ("top employers", 0.85),
+        ("your application was viewed", 0.85),
+    ],
+}
+
+_COMPILED = {cls: [(_rx(p), w, p) for p, w in rules] for cls, rules in _RULES.items()}
+
+# Assessment vendors: mail from them is an assessment regardless of wording.
+_ASSESSMENT_DOMAINS = ("hirevue", "hackerrank", "codility", "codesignal", "testgorilla", "mettl")
+# A sentence containing one of these is hypothetical ("if you are shortlisted we will schedule an interview").
+_CONDITIONAL = re.compile(r"\b(if|in case|in the event|unless|whether|should (you|we)|once)\b", re.I)
+_DOWNGRADED = {"Rejection", "Interview", "Assessment"}
+_CONDITIONAL_WEIGHT = 0.55
+_CONFIRMING_DOMAINS = ("linkedin.com", "indeed.com", "indeedapply.com")
+
+
+@dataclass
+class Classification:
+    classification: str
+    confidence: float
+    conflict: bool = False
+    hits: list[str] = field(default_factory=list)
+
+    @property
+    def confident(self) -> bool:
+        return self.confidence >= CONFIDENT and not self.conflict
+
+    @property
+    def status(self) -> str | None:
+        return STATUS_FOR_CLASS.get(self.classification)
+
+    @property
+    def is_human_reply(self) -> bool:
+        return self.classification in HUMAN_REPLY_CLASSES
+
+
+def _scan(text: str) -> dict[str, list[tuple[float, str]]]:
+    """Rule hits per class. A hit inside a conditional sentence counts as a weak signal only; the same phrase
+    stated plainly elsewhere keeps its full weight."""
+    best: dict[tuple[str, str], float] = {}
+    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text):
+        if not sentence.strip():
+            continue
+        conditional = bool(_CONDITIONAL.search(sentence))
+        for cls, rules in _COMPILED.items():
+            for rx, w, p in rules:
+                if rx.search(sentence):
+                    if conditional and cls in _DOWNGRADED:
+                        w = min(w, _CONDITIONAL_WEIGHT)
+                    key = (cls, p)
+                    best[key] = max(best.get(key, 0.0), w)
+    found: dict[str, list[tuple[float, str]]] = {}
+    for (cls, p), w in best.items():
+        found.setdefault(cls, []).append((w, p))
+    return {cls: sorted(h, reverse=True) for cls, h in found.items()}
+
+
+# Weak signals that become a decision when two distinct ones agree (e.g. "unfortunately" + "regret").
+_CORROBORATED = {"Rejection": (0.6, 0.82)}  # class -> (min weight of each hit, resulting score)
+
+
+def _score(cls: str, hits: list[tuple[float, str]]) -> float:
+    """Best hit, plus a small boost per extra strong hit (agreeing evidence), capped."""
+    best = hits[0][0]
+    if best >= CONFIDENT:
+        extra = sum(1 for w, _ in hits[1:] if w >= CONFIDENT)
+        return min(0.97, best + 0.03 * extra)
+    need = _CORROBORATED.get(cls)
+    if need and sum(1 for w, _ in hits if w >= need[0]) >= 2:
+        return need[1]
+    return best
+
+
+def sender_domain(from_address: str | None) -> str:
+    m = re.search(r"@([\w.-]+)", from_address or "")
+    return m.group(1).lower() if m else ""
+
+
+def classify(subject: str | None, body: str | None, from_address: str | None = None) -> Classification:
+    text = f"{subject or ''}\n\n{body or ''}"  # blank line: the subject is its own sentence
+    found = _scan(text)
+    domain = sender_domain(from_address)
+
+    if any(d in domain for d in _ASSESSMENT_DOMAINS):
+        found.setdefault("Assessment", []).insert(0, (0.92, f"sender:{domain}"))
+    local, _ = split_sender(from_address)
+    noise_sender = is_noise_domain(domain) or is_noise_local(local)
+    if noise_sender:
+        found.setdefault("Irrelevant", []).insert(0, (0.9, f"sender:{domain}"))
+
+    scores = {cls: _score(cls, h) for cls, h in found.items()}
+    strong = {c: s for c, s in scores.items() if s >= CONFIDENT}
+    hits = [p for h in found.values() for _, p in h]
+
+    # Noise senders (job-alert mailers) are irrelevant unless the text carries a strong employer signal.
+    employer_strong = {c: s for c, s in strong.items() if c != "Irrelevant"}
+    if not employer_strong and (noise_sender or "Irrelevant" in strong):
+        return Classification("Irrelevant", max(strong.get("Irrelevant", 0), 0.9 if noise_sender else 0), hits=hits)
+
+    if employer_strong:
+        # Real replies outrank boilerplate acknowledgements that may sit underneath them. Rejection text usually
+        # mentions the interview it follows, but only a STRONG rival class counts as a conflict.
+        human = sorted(
+            ((c, s) for c, s in employer_strong.items() if c in HUMAN_REPLY_CLASSES), key=lambda kv: kv[1], reverse=True
+        )
+        if human:
+            top_cls, top_score = human[0]
+            if len(human) > 1:
+                return Classification(top_cls, 0.5, conflict=True, hits=hits)
+            return Classification(top_cls, top_score, hits=hits)
+        # Only boilerplate: LinkedIn/Indeed saying the application went out is a Confirmation, an ATS an Auto-ack.
+        top_cls, top_score = max(employer_strong.items(), key=lambda kv: kv[1])
+        on_board = any(domain == d or domain.endswith("." + d) for d in _CONFIRMING_DOMAINS)
+        cls = "Application Confirmation" if (on_board or top_cls == "Application Confirmation") else "Auto-ack"
+        return Classification(cls, top_score, hits=hits)
+
+    # Only weak signals (or none).
+    weak = {c: s for c, s in scores.items() if c != "Irrelevant"}
+    if weak:
+        cls, s = max(weak.items(), key=lambda kv: kv[1])
+        return Classification(cls, s, hits=hits)
+    return Classification("Unknown", 0.3, hits=hits)
