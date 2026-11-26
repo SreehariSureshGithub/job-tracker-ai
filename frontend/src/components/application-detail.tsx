@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Lock, Unlock } from "lucide-react";
+import { ArrowLeft, Check, Lock, Unlock } from "lucide-react";
 import { toast } from "sonner";
 
 import { ApplicationForm, changedPayload, type FormValues } from "@/components/application-form";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ApiError, api } from "@/lib/api";
-import { formatDate, formatDateTime, todayLocal } from "@/lib/format";
+import { formatDate, formatDateTime, tidy, todayLocal } from "@/lib/format";
 import type { Actor, Application, TimelineEvent } from "@/lib/types";
 
 const ACTOR: Record<Actor, { icon: string; label: string }> = {
@@ -50,7 +50,7 @@ function show(v: unknown): string {
 
 function Chip({ children, title }: { children: React.ReactNode; title?: string }) {
   return (
-    <span title={title} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
+    <span title={title} className="inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium bg-muted">
       {children}
     </span>
   );
@@ -58,12 +58,12 @@ function Chip({ children, title }: { children: React.ReactNode; title?: string }
 
 function Timeline({ events }: { events: TimelineEvent[] | null }) {
   if (!events) return <Skeleton className="h-24 w-full" />;
-  if (events.length === 0) return <p className="text-sm text-muted-foreground">No activity yet.</p>;
+  if (events.length === 0) return <p className="text-[13px] text-muted-foreground">Nothing yet. Edits, status changes and matched emails will appear here.</p>;
   return (
-    <ol className="grid gap-3 border-l pl-4">
+    <ol className="ml-1 grid gap-3 border-l pl-4">
       {events.map((e, i) => (
-        <li key={i} className="relative grid gap-1 text-sm">
-          <span className="absolute -left-[21px] top-1.5 size-2.5 rounded-full border bg-background" />
+        <li key={i} className="relative grid gap-1 text-[13px]">
+          <span className="absolute -left-[21px] top-1.5 size-2.5 rounded-full border-2 border-primary/50 bg-background" />
           <div className="flex flex-wrap items-center gap-2">
             {e.kind === "email" ? (
               <>
@@ -79,13 +79,13 @@ function Timeline({ events }: { events: TimelineEvent[] | null }) {
                 {ACTOR[e.actor].icon} {ACTOR[e.actor].label}
               </Chip>
             )}
-            <span className="text-xs text-muted-foreground">{formatDateTime(e.at)}</span>
+            <span className="text-[11px] tabular-nums text-muted-foreground">{formatDateTime(e.at)}</span>
           </div>
-          {e.kind === "created" && <div>Application created</div>}
+          {e.kind === "created" && <div>{e.source === "import" ? "Imported from tracker sheet" : "Application created"}</div>}
           {e.kind === "updated" && (
             <ul className="grid gap-0.5">
               {e.changes.map((c) => (
-                <li key={c.field}>
+                <li key={c.field} className="[overflow-wrap:anywhere]">
                   <span className="font-medium">{label(c.field)}:</span>{" "}
                   <span className="text-muted-foreground">{show(c.from)}</span> → {show(c.to)}
                 </li>
@@ -94,8 +94,8 @@ function Timeline({ events }: { events: TimelineEvent[] | null }) {
           )}
           {e.kind === "email" && (
             <div>
-              {e.subject && <div className="font-medium">{e.subject}</div>}
-              {e.summary && <div className="text-muted-foreground">{e.summary}</div>}
+              {e.subject && <div className="font-medium [overflow-wrap:anywhere]">{e.subject}</div>}
+              {e.summary && <div className="line-clamp-4 text-xs text-muted-foreground">{e.summary}</div>}
             </div>
           )}
         </li>
@@ -156,7 +156,7 @@ export function ApplicationDetail() {
         <Link href="/applications" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="size-4" /> Applications
         </Link>
-        <div role="alert" className="rounded-lg border border-dashed p-10 text-center">
+        <div role="alert" className="surface p-10 text-center">
           <p className="font-medium">{error.status === 404 ? `No application ${code}` : "Could not load this application"}</p>
           <p className="mt-1 text-sm text-muted-foreground">{error.message}</p>
         </div>
@@ -171,83 +171,151 @@ export function ApplicationDetail() {
       </div>
     );
 
+  const reply = tidy(app.latest_reply_summary);
+  const changedBy = ACTOR[app.updated_by];
+
   return (
-    <div className="grid gap-6">
-      <div className="grid gap-3">
-        <Link href="/applications" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground hover:text-foreground md:min-h-0">
-          <ArrowLeft className="size-4" /> Applications
-        </Link>
+    <div className="grid grid-cols-1 gap-4">
+      <Link href="/applications" className="inline-flex min-h-11 w-fit items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-0">
+        <ArrowLeft className="size-4" /> Applications
+      </Link>
+
+      {/* Header card */}
+      <section className="surface grid gap-4 p-4 md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="font-mono text-xs text-muted-foreground">{app.app_code}</p>
-            <h1 className="text-2xl font-semibold">{app.company}</h1>
-            <p className="text-muted-foreground">{app.role}</p>
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] text-muted-foreground">
+              {app.app_code} · {app.platform}
+              {app.location ? ` · ${app.location}` : ""}
+            </p>
+            <h1 className="page-title mt-0.5 [overflow-wrap:anywhere]">{app.company}</h1>
+            <p className="text-[13px] text-muted-foreground">{app.role}</p>
           </div>
-          <StatusChip status={app.display_status} className="text-sm" />
+          <StatusChip status={app.display_status} className="text-xs" />
         </div>
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border p-3 text-sm">
-          <label className="flex min-h-11 items-center gap-2 md:min-h-8">
+
+        {app.is_ghosted && app.status !== "Ghosted" && (
+          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+            No reply for 21+ days since the last update, so this shows as Ghosted. The stored status is still “{app.status}”.
+          </p>
+        )}
+
+        {reply && (
+          <div className="rounded-md border-l-2 border-primary/50 bg-muted/40 px-3 py-2">
+            <div className="meta mb-0.5">Latest reply</div>
+            <p className="text-[13px] leading-snug">{reply}</p>
+          </div>
+        )}
+
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 text-[13px] sm:grid-cols-4">
+          <div>
+            <dt className="meta">Applied</dt>
+            <dd className="font-medium tabular-nums">{formatDate(app.date_applied)}</dd>
+          </div>
+          <div>
+            <dt className="meta">Follow-ups</dt>
+            <dd className="font-medium tabular-nums">
+              {app.follow_up_count}
+              {app.last_follow_up_date && <span className="font-normal text-muted-foreground"> · last {formatDate(app.last_follow_up_date)}</span>}
+            </dd>
+          </div>
+          <div>
+            <dt className="meta">Interview</dt>
+            <dd className="font-medium tabular-nums">{app.interview_at ? formatDateTime(app.interview_at) : "—"}</dd>
+          </div>
+          <div>
+            <dt className="meta">Last changed</dt>
+            <dd className="font-medium">
+              {changedBy.icon} {changedBy.label} <span className="font-normal text-muted-foreground">· {formatDate(app.updated_at.slice(0, 10))}</span>
+            </dd>
+          </div>
+        </dl>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
+          <label className="flex min-h-11 items-center gap-2 text-[13px] md:min-h-8">
             <Switch
               checked={app.status_locked}
               disabled={saving}
               onCheckedChange={(checked) => patch({ status_locked: checked }, checked ? "Status locked" : "Status unlocked")}
               aria-label="Lock status"
             />
-            {app.status_locked ? <Lock className="size-4" /> : <Unlock className="size-4" />}
+            {app.status_locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5 text-muted-foreground" />}
             {app.status_locked ? "Status locked: automation cannot change it" : "Status unlocked"}
           </label>
-          <div className="flex items-center gap-3">
-            <span>
-              Follow-ups: <strong>{app.follow_up_count}</strong>
-              {app.last_follow_up_date && <span className="text-muted-foreground"> (last {formatDate(app.last_follow_up_date)})</span>}
-            </span>
-            <Button
-              variant="outline"
+          <span className="ml-auto">
+            <LogFollowUp
               disabled={saving}
-              onClick={() => patch({ follow_up_count: app.follow_up_count + 1, last_follow_up_date: todayLocal() }, "Follow-up logged")}
-            >
-              Log follow-up
-            </Button>
-          </div>
-          <span className="text-muted-foreground">
-            Last changed by {ACTOR[app.updated_by].icon} {ACTOR[app.updated_by].label}, {formatDateTime(app.updated_at)}
+              next={app.follow_up_count + 1}
+              onConfirm={() => patch({ follow_up_count: app.follow_up_count + 1, last_follow_up_date: todayLocal() }, "Follow-up logged")}
+            />
           </span>
         </div>
-        {app.is_ghosted && app.status !== "Ghosted" && (
-          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-            No reply for 21+ days since the last update, so this is shown as Ghosted. The stored status is still “{app.status}”.
-          </p>
-        )}
-      </div>
+      </section>
 
-      <section className="grid gap-3">
-        <h2 className="text-lg font-semibold">Details</h2>
-        <ApplicationForm
-          key={app.updated_at}
-          mode="edit"
-          initial={app}
-          submitting={saving}
-          submitLabel="Save changes"
-          onSubmit={(v: FormValues) => patch(changedPayload(v, app), "Saved")}
-        />
-        {app.gmail_thread_ids.length > 0 && (
-          <div className="grid gap-1.5">
-            <span className="text-sm font-medium">Gmail threads (read-only)</span>
-            <div className="flex flex-wrap gap-1.5">
-              {app.gmail_thread_ids.map((t) => (
-                <code key={t} className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                  {t}
-                </code>
-              ))}
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <section className="surface grid gap-3 p-4 md:p-5">
+          <h2 className="section-title">Details</h2>
+          <ApplicationForm
+            key={app.updated_at}
+            mode="edit"
+            initial={app}
+            submitting={saving}
+            submitLabel="Save changes"
+            onSubmit={(v: FormValues) => patch(changedPayload(v, app), "Saved")}
+          />
+          {app.gmail_thread_ids.length > 0 && (
+            <div className="grid gap-1.5 border-t pt-3">
+              <span className="meta">Gmail threads (read-only)</span>
+              <div className="flex flex-wrap gap-1.5">
+                {app.gmail_thread_ids.map((t) => (
+                  <code key={t} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">
+                    {t}
+                  </code>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
-      </section>
+          )}
+        </section>
 
-      <section className="grid gap-3">
-        <h2 className="text-lg font-semibold">Timeline</h2>
-        <Timeline events={events} />
-      </section>
+        <section className="surface grid gap-3 p-4 xl:sticky xl:top-16">
+          <h2 className="section-title">Timeline</h2>
+          <Timeline events={events} />
+        </section>
+      </div>
     </div>
+  );
+}
+
+/** Two clicks so a stray tap cannot add a follow-up. */
+function LogFollowUp({ disabled, next, onConfirm }: { disabled: boolean; next: number; onConfirm: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const t = setTimeout(() => setConfirming(false), 5000);
+    return () => clearTimeout(t);
+  }, [confirming]);
+  if (!confirming)
+    return (
+      <Button variant="outline" size="sm" className="h-11 md:h-8" disabled={disabled} onClick={() => setConfirming(true)}>
+        Log follow-up
+      </Button>
+    );
+  return (
+    <span className="flex items-center gap-1">
+      <Button
+        size="sm"
+        className="h-11 md:h-8"
+        disabled={disabled}
+        onClick={() => {
+          setConfirming(false);
+          onConfirm();
+        }}
+      >
+        <Check /> Record #{next}
+      </Button>
+      <Button variant="ghost" size="sm" className="h-11 md:h-8" onClick={() => setConfirming(false)}>
+        Cancel
+      </Button>
+    </span>
   );
 }

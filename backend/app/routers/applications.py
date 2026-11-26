@@ -18,6 +18,7 @@ from ..logic import (
     with_computed,
 )
 from ..schemas import ApplicationCreate, ApplicationUpdate
+from ..textclean import tidy
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -43,6 +44,7 @@ def list_applications(
     order: str = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    due: str | None = Query(None, pattern="^followup$"),
     _user: str = Depends(require_user),
 ) -> dict:
     if sort not in SORTABLE:
@@ -51,6 +53,11 @@ def list_applications(
     rows = filter_applications(
         rows, q=q, statuses=status, platforms=platform, date_from=date_from, date_to=date_to
     )
+    if due == "followup":
+        from ..actions import follow_ups_due
+
+        wanted = {f["app_code"] for f in follow_ups_due(rows, today_local(), get_settings().follow_up_after_days)}
+        rows = [r for r in rows if r["app_code"] in wanted]
     rows = sort_applications(rows, sort, order == "desc")
     return {"total": len(rows), "items": rows[offset : offset + limit]}
 
@@ -133,4 +140,6 @@ def timeline(app_code: str, _user: str = Depends(require_user)) -> dict:
         .execute()
         .data
     )
+    for e in emails:  # stored summaries may carry invisible padding / separator rows: tidy them for display
+        e["summary"], e["subject"] = tidy(e.get("summary")), tidy(e.get("subject"))
     return {"events": build_timeline(activity, emails)}

@@ -250,11 +250,11 @@ export function ApplicationForm({
           <Input id={id("last_follow_up_date")} type="date" value={v.last_follow_up_date} onChange={(e) => set("last_follow_up_date", e.target.value)} />
         </Field>
         <Field label="Status locked" htmlFor={id("status_locked")}>
-          <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-8">
+          <label className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 text-sm md:min-h-8">
             <input
               id={id("status_locked")}
               type="checkbox"
-              className="size-5 md:size-4"
+              className="size-5 accent-[var(--primary)] md:size-4"
               checked={v.status_locked}
               onChange={(e) => set("status_locked", e.target.checked)}
             />

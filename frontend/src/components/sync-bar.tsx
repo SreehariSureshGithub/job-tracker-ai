@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import { RefreshCw, TriangleAlert, X } from "lucide-react";
 
 import { useSync } from "@/components/sync-provider";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { API_URL } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +18,7 @@ export function timeAgo(iso: string, now: number): string {
   return `${Math.round(h / 24)} d ago`;
 }
 
-/** "Last synced 5 min ago", kept current. The clock is only read in timers, never while rendering/prerendering. */
+/** "Synced 5 min ago", kept current. The clock is only read in timers, never while rendering/prerendering. */
 function LastSynced({ iso }: { iso: string }) {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -30,7 +29,7 @@ function LastSynced({ iso }: { iso: string }) {
       clearInterval(id);
     };
   }, []);
-  return <>Last synced {now === null ? "…" : timeAgo(iso, now)}</>;
+  return <>Synced {now === null ? "…" : timeAgo(iso, now)}</>;
 }
 
 const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.max(0, Math.round(secs % 60))).padStart(2, "0")}`;
@@ -57,71 +56,73 @@ function aiNote(summary: NonNullable<ReturnType<typeof useSync>["lastSummary"]>)
   return null;
 }
 
-export function SyncBar() {
+/** Header control: sync state as one quiet line plus the Sync button (icon-only on phones). */
+export function SyncStatus() {
   const s = useSync();
-
   let text: React.ReactNode;
-  if (s.syncing && s.aiWait) {
-    text = (
-      <>
-        <AiWaitText wait={s.aiWait} />
-        {s.progress ? ` · ${s.progress.done} of ${s.progress.total} emails` : ""}
-      </>
-    );
-  } else if (s.syncing) {
-    text = s.progress
-      ? s.progress.total === 0
-        ? "Nothing new to check"
-        : `Syncing… ${s.progress.done} of ${s.progress.total} emails${s.firstRun ? " (first sync, this takes a minute)" : ""}`
-      : "Checking Gmail…";
-  } else if (s.error) {
-    text = s.error.reconnect ? "Gmail needs to be reconnected." : `Sync problem: ${s.error.message}`;
-  } else if (s.lastSyncAt) {
-    text = <LastSynced iso={s.lastSyncAt} />;
-  } else {
-    text = "Not synced yet";
-  }
-
-  const review = s.lastSummary?.review_items ?? 0;
-  const settled = !s.syncing && !s.error;
-  const note = settled && s.lastSummary ? aiNote(s.lastSummary) : null;
+  if (s.syncing && s.aiWait) text = <AiWaitText wait={s.aiWait} />;
+  else if (s.syncing)
+    text = s.progress ? (s.progress.total === 0 ? "Nothing new" : `Syncing ${s.progress.done} of ${s.progress.total}`) : "Checking Gmail…";
+  else if (s.error) text = s.error.reconnect ? "Gmail needs reconnecting" : "Sync problem";
+  else if (s.lastSyncAt) text = <LastSynced iso={s.lastSyncAt} />;
+  else text = "Not synced yet";
   return (
-    <div
-      className={cn(
-        "mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2 text-sm",
-        s.error && "border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200",
-      )}
-    >
-      <span role="status" aria-live="polite" className="flex items-center gap-2">
-        {s.syncing ? (
-          <Loader2 className="size-4 animate-spin" />
-        ) : s.error ? (
-          <TriangleAlert className="size-4" />
-        ) : (
-          <RefreshCw className="size-4 text-muted-foreground" />
-        )}
+    <div className="flex min-w-0 items-center gap-1.5">
+      <button
+        type="button"
+        onClick={s.syncNow}
+        disabled={s.syncing}
+        aria-label={s.syncing ? "Syncing" : "Sync now"}
+        title="Sync now"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-70 md:size-8"
+      >
+        <RefreshCw className={cn("size-[17px]", s.syncing && "animate-spin text-primary")} />
+      </button>
+      <span role="status" aria-live="polite" className={cn("hidden truncate text-xs md:inline", s.error ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
         {text}
       </span>
-      {settled && s.warning && <span className="text-amber-700 dark:text-amber-300">{s.warning}</span>}
-      {settled && !s.warning && s.lastSummary?.partial && (
-        <span className="text-amber-700 dark:text-amber-300">Gmail rate limit: the rest will sync next time.</span>
-      )}
-      {note && <span className="text-amber-700 dark:text-amber-300">{note}</span>}
-      {settled && review > 0 && (
-        <Link href="/review" className="inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-0">
-          {review} need{review === 1 ? "s" : ""} review
-        </Link>
-      )}
-      <div className="ml-auto flex items-center gap-2">
-        {s.error?.reconnect && (
-          <a href={`${API_URL}/auth/login`} className={cn(buttonVariants({ variant: "outline" }), "h-11 md:h-8")}>
-            Reconnect Gmail
-          </a>
-        )}
-        <Button variant="outline" className="h-11 md:h-8" onClick={s.syncNow} disabled={s.syncing}>
-          <RefreshCw className={cn(s.syncing && "animate-spin")} /> Sync now
-        </Button>
-      </div>
     </div>
+  );
+}
+
+/** A slim banner under the header, only when something needs saying (errors, AI limits, partial syncs). */
+export function SyncNotice() {
+  const s = useSync();
+  const [hidden, setHidden] = useState<string | null>(null);
+  let message: string | null = null;
+  let tone: "error" | "warn" = "warn";
+  if (s.error) {
+    tone = "error";
+    message = s.error.reconnect ? "Gmail needs to be reconnected before the next sync." : `Sync problem: ${s.error.message}`;
+  } else if (!s.syncing && s.warning) message = s.warning;
+  else if (!s.syncing && s.lastSummary?.partial) message = "Gmail rate limit: the rest will sync next time.";
+  else if (!s.syncing && s.lastSummary) message = aiNote(s.lastSummary);
+  // on phones the header has no room for progress text, so show it here while syncing
+  const progress = s.syncing && s.progress && s.progress.total > 0 ? `Syncing ${s.progress.done} of ${s.progress.total} e-mails…` : null;
+
+  return (
+    <>
+      {progress && <div className="border-b bg-primary/5 px-4 py-1.5 text-xs text-primary md:hidden">{progress}</div>}
+      {message && hidden !== message && (
+        <div
+          role={tone === "error" ? "alert" : "status"}
+          className={cn(
+            "flex items-center gap-2 border-b px-4 py-2 text-xs md:px-6",
+            tone === "error" ? "bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200",
+          )}
+        >
+          <TriangleAlert className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">{message}</span>
+          {s.error?.reconnect && (
+            <a href={`${API_URL}/auth/login`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-11 bg-background md:h-7")}>
+              Reconnect Gmail
+            </a>
+          )}
+          <button type="button" aria-label="Dismiss" className="inline-flex size-11 items-center justify-center rounded md:size-6" onClick={() => setHidden(message)}>
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+    </>
   );
 }

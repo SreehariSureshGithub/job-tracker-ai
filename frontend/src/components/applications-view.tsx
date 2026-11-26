@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Lock, Plus, Rows3, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Lock, MailWarning, Plus, Rows3, Search, SearchX, X } from "lucide-react";
 
 import { useAddApplication, APPLICATIONS_CHANGED } from "@/components/add-application";
 import { KanbanBoard } from "@/components/kanban-board";
@@ -24,10 +24,10 @@ const COLUMNS = [
   { key: "app_code", label: "Code", cls: "w-24" },
   { key: "company", label: "Company", cls: "" },
   { key: "role", label: "Role", cls: "" },
-  { key: "platform", label: "Platform", cls: "w-32" },
+  { key: "platform", label: "Platform", cls: "hidden w-32 @4xl:table-cell" },
   { key: "status", label: "Status", cls: "w-44" },
   { key: "date_applied", label: "Applied", cls: "w-32" },
-  { key: "last_update_date", label: "Updated", cls: "w-32" },
+  { key: "last_update_date", label: "Updated", cls: "hidden w-32 @4xl:table-cell" },
 ] as const;
 
 const SORT_OPTIONS = [
@@ -96,6 +96,7 @@ export function ApplicationsView() {
   const order = sp.get("order") ?? "desc";
   const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
   const board = sp.get("view") === "board";
+  const due = sp.get("due") === "followup" ? "followup" : "";
 
   const setParams = useCallback(
     (patch: Record<string, string | string[] | null>, keepPage = false) => {
@@ -144,6 +145,7 @@ export function ApplicationsView() {
         platform: platforms,
         date_from: from,
         date_to: to,
+        due: due || undefined,
         sort,
         order,
         limit: PAGE_SIZE,
@@ -168,7 +170,7 @@ export function ApplicationsView() {
 
   const total = data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const hasFilters = !!(q || statuses.length || platforms.length || from || to);
+  const hasFilters = !!(q || statuses.length || platforms.length || from || to || due);
   const sortValue = useMemo(() => `${sort}:${order}`, [sort, order]);
 
   function toggleSort(col: string) {
@@ -177,14 +179,14 @@ export function ApplicationsView() {
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-3">
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">Applications</h1>
-          <p className="text-sm text-muted-foreground">{data ? `${total} ${hasFilters ? "matching" : "total"}` : "Loading…"}</p>
+        <div className="flex items-baseline gap-2">
+          <h1 className="page-title">Applications</h1>
+          <span className="meta tabular-nums">{data ? `${total} ${hasFilters ? "matching" : "total"}` : ""}</span>
         </div>
         <div className="flex items-center gap-2">
-          <div role="group" aria-label="View" className="inline-flex rounded-lg border p-0.5">
+          <div role="group" aria-label="View" className="inline-flex rounded-lg border bg-card p-0.5">
             {([["table", "Table", Rows3], ["board", "Board", Columns3]] as const).map(([v, label, Icon]) => {
               const active = (v === "board") === board;
               return (
@@ -193,7 +195,7 @@ export function ApplicationsView() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setParams({ view: v === "board" ? "board" : null }, true)}
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm md:min-h-8 ${active ? "bg-muted font-medium" : "text-muted-foreground"}`}
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-[13px] transition-colors md:min-h-7 ${active ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   <Icon className="size-4" /> {label}
                 </button>
@@ -245,6 +247,23 @@ export function ApplicationsView() {
         )}
       </div>
 
+      {due && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex h-11 items-center gap-1.5 rounded-full border border-amber-500/30 md:h-8 bg-amber-500/10 pl-3 pr-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <MailWarning className="size-3.5" /> Follow-up due
+            <button
+              type="button"
+              aria-label="Remove follow-up filter"
+              onClick={() => setParams({ due: null })}
+              className="-my-px inline-flex size-11 items-center justify-center rounded-full hover:bg-amber-500/20 md:size-6"
+            >
+              <X className="size-3.5" />
+            </button>
+          </span>
+          <span className="meta">Direct Email applications with no reply since you last wrote.</span>
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
           <span>Could not load applications: {error}</span>
@@ -254,7 +273,7 @@ export function ApplicationsView() {
         </div>
       )}
 
-      {board && <KanbanBoard filters={{ q, statuses, platforms, from, to }} />}
+      {board && <KanbanBoard filters={{ q, statuses, platforms, from, to, due }} />}
 
       {/* Loading skeletons */}
       {!board && loading && !data && (
@@ -267,12 +286,23 @@ export function ApplicationsView() {
 
       {/* Empty state */}
       {!board && data && data.items.length === 0 && !error && (
-        <div className="rounded-lg border border-dashed p-10 text-center">
-          <p className="font-medium">{hasFilters ? "No applications match these filters" : "No applications yet"}</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {hasFilters ? "Try removing a filter or searching for something else." : "Add your first application to get started."}
+        <div className="surface grid justify-items-center gap-1 px-6 py-12 text-center">
+          <SearchX className="mb-1 size-6 text-muted-foreground" />
+          <p className="section-title">
+            {due && !q && !statuses.length && !platforms.length && !from && !to
+              ? "No follow-ups due"
+              : hasFilters
+                ? "No applications match these filters"
+                : "No applications yet"}
           </p>
-          <div className="mt-4">
+          <p className="max-w-sm text-sm text-muted-foreground">
+            {due
+              ? "Every Direct Email application has either had a reply or a recent message from you."
+              : hasFilters
+                ? "Try removing a filter or searching for something else."
+                : "Add one by hand, or run a Gmail sync and confirmation emails will create them for you."}
+          </p>
+          <div className="mt-3">
             {hasFilters ? (
               <Button variant="outline" onClick={() => router.replace(pathname, { scroll: false })}>
                 Clear filters
@@ -289,12 +319,12 @@ export function ApplicationsView() {
       {!board && data && data.items.length > 0 && (
         <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
           {/* Laptop: table */}
-          <div className="hidden rounded-lg border md:block">
+          <div className="surface @container hidden overflow-hidden md:block">
             <Table>
               <TableHeader>
-                <TableRow>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
                   {COLUMNS.map((c) => (
-                    <TableHead key={c.key} className={c.cls} aria-sort={sort === c.key ? (order === "asc" ? "ascending" : "descending") : undefined}>
+                    <TableHead key={c.key} className={`h-9 text-xs ${c.cls}`} aria-sort={sort === c.key ? (order === "asc" ? "ascending" : "descending") : undefined}>
                       <button type="button" className="inline-flex items-center gap-1 font-medium hover:text-foreground" onClick={() => toggleSort(c.key)}>
                         {c.label}
                         {sort === c.key && (order === "asc" ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />)}
@@ -305,7 +335,7 @@ export function ApplicationsView() {
               </TableHeader>
               <TableBody>
                 {data.items.map((a) => (
-                  <TableRow key={a.app_code} className="cursor-pointer" onClick={() => router.push(`/applications/${a.app_code}`)}>
+                  <TableRow key={a.app_code} className="cursor-pointer text-[13px]" onClick={() => router.push(`/applications/${a.app_code}`)}>
                     <TableCell className="font-mono text-xs text-muted-foreground">{a.app_code}</TableCell>
                     <TableCell className="max-w-56 truncate font-medium">
                       <Link href={`/applications/${a.app_code}`} className="hover:underline" onClick={(e) => e.stopPropagation()}>
@@ -314,12 +344,12 @@ export function ApplicationsView() {
                       {a.status_locked && <Lock className="ml-1.5 inline size-3 text-muted-foreground" aria-label="Status locked" />}
                     </TableCell>
                     <TableCell className="max-w-64 truncate">{a.role}</TableCell>
-                    <TableCell>{a.platform}</TableCell>
+                    <TableCell className="hidden @4xl:table-cell">{a.platform}</TableCell>
                     <TableCell>
                       <StatusChip status={a.display_status} />
                     </TableCell>
-                    <TableCell>{formatDate(a.date_applied)}</TableCell>
-                    <TableCell>{formatDate(a.last_update_date)}</TableCell>
+                    <TableCell className="tabular-nums">{formatDate(a.date_applied)}</TableCell>
+                    <TableCell className="hidden tabular-nums @4xl:table-cell">{formatDate(a.last_update_date)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -330,16 +360,16 @@ export function ApplicationsView() {
           <ul className="grid gap-2 md:hidden">
             {data.items.map((a) => (
               <li key={a.app_code}>
-                <Link href={`/applications/${a.app_code}`} className="grid min-h-16 gap-1.5 rounded-lg border p-3 active:bg-muted">
+                <Link href={`/applications/${a.app_code}`} className="surface grid min-h-16 gap-1 p-3 active:bg-accent">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-medium">
+                    <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
                       {a.company}
                       {a.status_locked && <Lock className="ml-1.5 inline size-3 text-muted-foreground" aria-label="Status locked" />}
                     </span>
                     <StatusChip status={a.display_status} />
                   </div>
-                  <div className="text-sm text-muted-foreground">{a.role}</div>
-                  <div className="flex justify-between text-xs text-muted-foreground">
+                  <div className="text-[13px] text-muted-foreground">{a.role}</div>
+                  <div className="flex justify-between gap-2 text-xs text-muted-foreground">
                     <span>
                       {a.app_code} · {a.platform}
                     </span>
@@ -353,14 +383,14 @@ export function ApplicationsView() {
           {/* Pagination */}
           {pages > 1 && (
             <div className="mt-4 flex items-center justify-between gap-2">
-              <span className="text-sm text-muted-foreground">
+              <span className="meta tabular-nums">
                 {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total}
               </span>
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => setParams({ page: String(page - 1) }, true)}>
                   <ChevronLeft />
                 </Button>
-                <span className="text-sm">
+                <span className="text-xs tabular-nums">
                   {page} / {pages}
                 </span>
                 <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= pages} onClick={() => setParams({ page: String(page + 1) }, true)}>

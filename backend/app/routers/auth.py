@@ -71,6 +71,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     request.session.clear()  # fresh session on login
     request.session["email"] = result.email
     request.session["name"] = result.name
+    request.session["picture"] = result.picture
     return _to_frontend("/")
 
 
@@ -82,4 +83,4 @@ def logout(request: Request) -> dict:
 
 @router.get("/me")
 def me(request: Request, email: str = Depends(require_user)) -> dict:
-    return {"email": email, "name": request.session.get("name")}
+    return {"email": email, "name": request.session.get("name"), "picture": request.session.get("picture")}

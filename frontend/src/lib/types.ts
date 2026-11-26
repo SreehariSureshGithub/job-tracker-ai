@@ -52,7 +52,7 @@ export type Application = {
 export type ListResponse = { total: number; items: Application[] };
 
 export type TimelineEvent =
-  | { kind: "created"; at: string; actor: Actor; changes: [] }
+  | { kind: "created"; at: string; actor: Actor; changes: []; source?: "import" | "app" }
   | { kind: "updated"; at: string; actor: Actor; changes: { field: string; from: unknown; to: unknown }[] }
   | {
       kind: "email";
@@ -212,4 +212,36 @@ export type Extracted = {
   fields: { company: string | null; role: string | null; location: string | null; platform: string | null };
   source: "page" | "ai" | "page+ai" | "none";
   note: string | null;
+};
+
+export type NotificationItem = {
+  id: string;
+  kind: "interview" | "assessment" | "reply" | "review" | "followup";
+  title: string;
+  detail: string | null;
+  at: string | null;
+  href: string;
+  app_code: string | null;
+  status: Status | null;
+  read: boolean;
+  /** the follow-up group: the per-application ids it stands for (marking it read marks these) */
+  member_ids?: string[];
+  count?: number;
+};
+
+export type ActivityItem = {
+  id: string;
+  at: string;
+  actor: "user" | "claude" | "app" | "email";
+  kind: "created" | "status" | "followup" | "edit" | "email_in" | "email_out" | "review";
+  app_code: string | null;
+  company: string | null;
+  role: string | null;
+  title: string;
+  detail: string | null;
+  status?: Status;
+  /** consecutive events with the same actor and group collapse into one row */
+  group?: string;
+  /** that row's sentence, with {n} for the count */
+  group_title?: string;
 };

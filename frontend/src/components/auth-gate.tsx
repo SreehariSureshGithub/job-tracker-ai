@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { markAuthReady } from "@/lib/auth-ready";
 
-export type User = { email: string; name: string | null };
+export type User = { email: string; name: string | null; picture?: string | null };
 
 const UserCtx = createContext<User | null>(null);
 export const useUser = () => useContext(UserCtx);

@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { useAddApplication, APPLICATIONS_CHANGED } from "@/components/add-application";
-import { AwayPanel } from "@/components/away-panel";
-import { ActionPanel, InsightCard } from "@/components/dashboard/action-panel";
+import { InsightLine, TodayStrip } from "@/components/dashboard/today-strip";
 import { FunnelChart, PlatformChart, StatusBars, WeeklyChart, type ChartsData } from "@/components/dashboard/charts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,17 +25,17 @@ type Overview = {
 
 type Loaded = { overview: Overview; charts: ChartsData };
 
-function Stat({ label, value, sub, href }: { label: string; value: React.ReactNode; sub?: React.ReactNode; href?: string }) {
+function Stat({ label, value, sub, href, accent }: { label: string; value: React.ReactNode; sub?: React.ReactNode; href?: string; accent?: boolean }) {
   const body = (
     <>
-      <div className="text-sm text-muted-foreground">{label}</div>
-      <div className="mt-1 text-3xl font-semibold tabular-nums">{value}</div>
-      {sub && <div className="mt-1 text-xs text-muted-foreground">{sub}</div>}
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
+      <div className={`mt-0.5 text-2xl font-semibold tabular-nums tracking-tight ${accent ? "text-primary" : ""}`}>{value}</div>
+      {sub && <div className="truncate text-[11px] text-muted-foreground">{sub}</div>}
     </>
   );
-  const cls = "block min-h-11 rounded-xl border bg-card p-4";
+  const cls = "surface block min-h-11 px-3.5 py-3";
   return href ? (
-    <Link href={href} className={`${cls} hover:bg-muted/50`}>
+    <Link href={href} className={`${cls} transition-colors hover:bg-accent/60`}>
       {body}
     </Link>
   ) : (
@@ -46,16 +45,16 @@ function Stat({ label, value, sub, href }: { label: string; value: React.ReactNo
 
 function DaysTile({ d }: { d: ChartsData["days_to_first_reply"] }) {
   return (
-    <section className="rounded-xl border bg-card p-4">
-      <h2 className="font-semibold">Average days to first reply</h2>
+    <section className="surface flex flex-wrap items-baseline gap-x-6 gap-y-1 p-4">
+      <h2 className="section-title">Average days to first reply</h2>
       {d.average === null ? (
-        <p className="mt-2 text-sm text-muted-foreground">No replies yet.</p>
+        <p className="text-sm text-muted-foreground">No replies yet, so there is nothing to average.</p>
       ) : (
         <>
-          <div className="mt-2 text-5xl font-semibold tabular-nums">
-            {d.average} <span className="text-lg font-normal text-muted-foreground">days</span>
+          <div className="text-3xl font-semibold tabular-nums tracking-tight">
+            {d.average} <span className="text-sm font-normal text-muted-foreground">days</span>
           </div>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="meta basis-full">
             Median {d.median} days across {d.sample} replied applications.
             {d.source === "status_estimate" && " Estimated from each application’s last update until Gmail sync supplies real reply dates."}
           </p>
@@ -106,9 +105,9 @@ export function DashboardView() {
   if (!data)
     return (
       <div className="grid gap-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
           {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-24" />
+            <Skeleton key={i} className="h-[74px]" />
           ))}
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
@@ -123,33 +122,37 @@ export function DashboardView() {
 
   if (o.total === 0)
     return (
-      <div className="rounded-lg border border-dashed p-10 text-center">
-        <p className="font-medium">No applications yet</p>
-        <p className="mt-1 text-sm text-muted-foreground">Add your first application and the dashboard will fill in.</p>
-        <Button className="mt-4" onClick={openAdd}>
+      <div className="surface grid justify-items-center gap-1 p-10 text-center">
+        <p className="section-title">No applications yet</p>
+        <p className="max-w-sm text-sm text-muted-foreground">Add one by hand, or run a Gmail sync and confirmations will create them for you.</p>
+        <Button className="mt-3" onClick={openAdd}>
           Add application
         </Button>
       </div>
     );
 
   return (
-    <div className="grid gap-4">
-      <AwayPanel />
-      <InsightCard />
-      <ActionPanel />
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Total applications" value={o.total} sub={`+${o.this_week} this week`} href="/applications" />
+    <div className="grid grid-cols-1 gap-5">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Total" value={o.total} sub={`+${o.this_week} this week`} href="/applications" accent />
         <Stat label="Waiting" value={o.waiting} sub="no reply yet" href="/applications?status=Waiting+for+Reply" />
         <Stat label="Replies" value={o.replies} sub={`${(o.response_rate * 100).toFixed(1)}% response rate`} />
         <Stat
           label="In progress"
           value={o.in_progress}
-          sub="review · next stage · interview"
+          sub="review, next stage, interview"
           href="/applications?status=Under+Review&status=Moved+to+Next+Stage&status=Interview+Scheduled"
         />
         <Stat label="Rejected" value={o.rejected} href="/applications?status=Rejected" />
-        <Stat label="Ghosted" value={o.ghosted} sub={`no reply after ${o.ghosted_after_days} days`} href="/applications?status=Ghosted" />
+        <Stat label="Ghosted" value={o.ghosted} sub={`silent ${o.ghosted_after_days}+ days`} href="/applications?status=Ghosted" />
       </div>
+
+      <div className="grid gap-2">
+        <h2 className="section-title">Today</h2>
+        <TodayStrip />
+      </div>
+
+      <InsightLine />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <WeeklyChart data={c.per_week} />

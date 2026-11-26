@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 
+import { Avatar } from "@/components/account-menu";
 import { AiUsageCard } from "@/components/ai-usage-card";
 import { useSignOut, useUser } from "@/components/auth-gate";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -38,8 +39,8 @@ function GmailCard() {
   );
 
   return (
-    <section className="grid gap-3 rounded-xl border p-4">
-      <h2 className="font-semibold">Gmail connection</h2>
+    <section className="surface grid min-w-0 gap-3 p-4">
+      <h2 className="section-title">Gmail connection</h2>
       {error && (
         <>
           <p role="alert" className="text-sm text-red-700 dark:text-red-300">
@@ -53,18 +54,20 @@ function GmailCard() {
       {!status && !error && <Skeleton className="h-12 w-full" />}
       {status?.connected && (
         <>
-          <p className="flex items-center gap-2 text-sm">
-            <CheckCircle2 className="size-4 text-green-600" />
-            Connected as <strong>{status.email}</strong> (read-only)
+          <p className="flex min-w-0 items-start gap-2 text-[13px]">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              Connected as <strong>{status.email}</strong> (read-only)
+            </span>
           </p>
-          <p className="text-sm text-muted-foreground">
+          <p className="meta">
             Mailbox: {status.messages_total.toLocaleString()} messages in {status.threads_total.toLocaleString()} threads.
           </p>
         </>
       )}
       {status && !status.connected && status.reconnect_required && (
         <>
-          <p className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <p className="flex items-start gap-2 rounded-md bg-amber-500/10 p-3 text-[13px] text-amber-900 dark:text-amber-200">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
             <span>
               Gmail needs to be reconnected. Google test-mode tokens expire after about 7 days, or the access was
@@ -92,20 +95,24 @@ export function SettingsView() {
   const user = useUser();
   const signOut = useSignOut();
   return (
-    <div className="grid max-w-2xl gap-4">
-      <h1 className="text-2xl font-semibold">Settings</h1>
-      <section className="grid gap-3 rounded-xl border p-4">
-        <h2 className="font-semibold">Account</h2>
-        <p className="text-sm">
-          Signed in as <strong>{user?.email}</strong>
-        </p>
-        <Button variant="outline" className="w-fit" onClick={signOut}>
-          Sign out
-        </Button>
+    <div className="grid min-w-0 max-w-2xl grid-cols-1 gap-4">
+      <h1 className="page-title">Settings</h1>
+      <section className="surface grid min-w-0 gap-3 p-4">
+        <h2 className="section-title">Account</h2>
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar size={40} />
+          <div className="grid min-w-0 flex-1 leading-tight">
+            <span className="truncate text-sm font-medium">{user?.name || "Signed in"}</span>
+            <span className="meta [overflow-wrap:anywhere]">{user?.email}</span>
+          </div>
+          <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-8" onClick={signOut}>
+            Sign out
+          </Button>
+        </div>
       </section>
       <GmailCard />
       <AiUsageCard />
-      <p className="text-sm text-muted-foreground">Thresholds, demo mode and CSV export arrive in later steps.</p>
+      <p className="meta">Thresholds, demo mode and CSV export arrive in later steps.</p>
     </div>
   );
 }

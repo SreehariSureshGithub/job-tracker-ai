@@ -1,0 +1,172 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useTheme } from "next-themes";
+import { ChevronsUpDown, LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
+
+import { useSignOut, useUser } from "@/components/auth-gate";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+type Gmail = { connected: boolean; reconnect_required?: boolean } | null;
+
+/** Gmail health for the chip's subtitle: checked once per page load (and after each sync, via the sync event). */
+function useGmailStatus(): Gmail {
+  const [g, setG] = useState<Gmail>(null);
+  useEffect(() => {
+    api<{ connected: boolean; reconnect_required?: boolean }>("/gmail/status")
+      .then(setG)
+      .catch(() => setG({ connected: false, reconnect_required: false }));
+  }, []);
+  return g;
+}
+
+export function Avatar({ size = 32, className }: { size?: number; className?: string }) {
+  const user = useUser();
+  const [broken, setBroken] = useState(false);
+  const initial = (user?.name || user?.email || "?").trim().charAt(0).toUpperCase();
+  const style = { width: size, height: size };
+  if (user?.picture && !broken)
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- Google profile photo, external and tiny
+      <img
+        src={user.picture}
+        alt=""
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        style={style}
+        className={cn("shrink-0 rounded-full object-cover", className)}
+      />
+    );
+  return (
+    <span
+      aria-hidden
+      style={style}
+      className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-primary text-[13px] font-semibold text-primary-foreground", className)}
+    >
+      {initial}
+    </span>
+  );
+}
+
+function GmailLine({ gmail }: { gmail: Gmail }) {
+  if (!gmail) return <span className="text-xs text-muted-foreground">Checking Gmail…</span>;
+  if (gmail.connected)
+    return (
+      <span className="flex items-center gap-1 text-xs text-muted-foreground">
+        <span className="size-1.5 rounded-full bg-emerald-500" /> Gmail connected
+      </span>
+    );
+  return (
+    <span className="flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+      <span className="size-1.5 rounded-full bg-amber-500" /> {gmail.reconnect_required ? "Reconnect Gmail" : "Gmail unavailable"}
+    </span>
+  );
+}
+
+const THEMES = [
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
+] as const;
+
+/** The menu body, shared by the desktop popover and the mobile bottom sheet. */
+function MenuBody({ gmail, onNavigate }: { gmail: Gmail; onNavigate: () => void }) {
+  const user = useUser();
+  const signOut = useSignOut();
+  const { theme, setTheme } = useTheme();
+  const itemCls = "flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-8";
+  return (
+    <div className="grid gap-1">
+      <div className="flex items-center gap-2.5 px-2.5 py-2">
+        <Avatar size={36} />
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium">{user?.name || "Signed in"}</div>
+          <div className="truncate text-xs text-muted-foreground">{user?.email}</div>
+        </div>
+      </div>
+      {gmail && !gmail.connected && (
+        <a href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/auth/login`} className={cn(itemCls, "text-amber-700 dark:text-amber-400")}>
+          <span className="size-1.5 rounded-full bg-amber-500" /> Reconnect Gmail
+        </a>
+      )}
+      <div className="my-1 h-px bg-border" />
+      <Link href="/settings" className={itemCls} onClick={onNavigate}>
+        <Settings className="size-4 text-muted-foreground" /> Settings
+        <kbd className="ml-auto hidden text-[10px] text-muted-foreground md:inline">G S</kbd>
+      </Link>
+      <div className="px-2.5 pb-1 pt-2 text-xs font-medium text-muted-foreground">Theme</div>
+      <div role="radiogroup" aria-label="Theme" className="mx-2.5 grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+        {THEMES.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={theme === value}
+            onClick={() => setTheme(value)}
+            className={cn(
+              "flex min-h-11 items-center justify-center gap-1.5 rounded-md text-xs transition-colors md:min-h-7",
+              theme === value ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon className="size-3.5" /> {label}
+          </button>
+        ))}
+      </div>
+      <div className="my-1 h-px bg-border" />
+      <button type="button" className={itemCls} onClick={() => void signOut()}>
+        <LogOut className="size-4 text-muted-foreground" /> Sign out
+      </button>
+      <p className="hidden px-2.5 pt-1 text-[11px] leading-relaxed text-muted-foreground md:block">
+        Shortcuts: <kbd>/</kbd> search · <kbd>N</kbd> add · <kbd>G</kbd> then <kbd>D</kbd> <kbd>A</kbd> <kbd>R</kbd> <kbd>V</kbd> <kbd>S</kbd>
+      </p>
+    </div>
+  );
+}
+
+/** Sidebar footer: profile chip that opens the menu ABOVE it (desktop). */
+export function AccountChip() {
+  const user = useUser();
+  const gmail = useGmailStatus();
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-sidebar-accent focus-visible:bg-sidebar-accent focus-visible:outline-none data-[popup-open]:bg-sidebar-accent"
+        aria-label="Account menu"
+      >
+        <Avatar size={30} />
+        <span className="grid min-w-0 flex-1 leading-tight">
+          <span className="truncate text-sm font-medium">{user?.name || user?.email || "Account"}</span>
+          <GmailLine gmail={gmail} />
+        </span>
+        <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" sideOffset={6} className="w-64 p-1.5">
+        <MenuBody gmail={gmail} onNavigate={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Mobile header: avatar that opens the same menu as a bottom sheet. */
+export function MobileAccountButton() {
+  const gmail = useGmailStatus();
+  const [open, setOpen] = useState(false);
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger aria-label="Account menu" className="relative inline-flex size-11 items-center justify-center rounded-full">
+        <Avatar size={30} />
+        {gmail && !gmail.connected && <span className="absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-background bg-amber-500" />}
+      </SheetTrigger>
+      <SheetContent side="bottom" showCloseButton={false} className="rounded-t-2xl px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetTitle className="sr-only">Account</SheetTitle>
+        <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
+        <MenuBody gmail={gmail} onNavigate={() => setOpen(false)} />
+      </SheetContent>
+    </Sheet>
+  );
+}

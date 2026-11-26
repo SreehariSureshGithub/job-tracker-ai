@@ -77,8 +77,8 @@ export function AiUsageCard() {
 
   return (
     <>
-      <section className="grid gap-3 rounded-xl border p-4">
-        <h2 className="flex items-center gap-2 font-semibold">
+      <section className="surface grid min-w-0 gap-3 p-4">
+        <h2 className="section-title flex items-center gap-2">
           <Sparkles className="size-4" /> AI usage
         </h2>
         {error && (

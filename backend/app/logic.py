@@ -164,12 +164,22 @@ def find_duplicates(rows: list[dict[str, Any]], company: str, role: str) -> list
 _HIDDEN_CHANGE_FIELDS = {"updated_by", "updated_at"}
 
 
+def is_import_created(a: dict[str, Any]) -> bool:
+    """True for the `created` entries of the initial import from the tracker sheet.
+
+    That import is the only way Claude has ever created applications: the app itself creates them as 'app' (sync) or
+    'user' (the form, or approving a detected application), so a `created` row by 'claude' means "imported".
+    """
+    return a.get("action") == "created" and a.get("actor") == "claude"
+
+
 def build_timeline(activity: list[dict[str, Any]], emails: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Merge activity_log and emails into one newest-first list."""
     events: list[dict[str, Any]] = []
     for a in activity:
         if a["action"] == "created":
-            events.append({"kind": "created", "at": a["created_at"], "actor": a["actor"], "changes": []})
+            events.append({"kind": "created", "at": a["created_at"], "actor": a["actor"], "changes": [],
+                           "source": "import" if is_import_created(a) else "app"})
             continue
         changes = [
             {"field": f, "from": c.get("from"), "to": c.get("to")}

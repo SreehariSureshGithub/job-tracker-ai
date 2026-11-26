@@ -24,6 +24,7 @@ class OAuthResult:
     name: str | None
     refresh_token: str | None
     granted_scopes: set[str]
+    picture: str | None = None  # Google profile photo URL, for the account chip
 
 
 def _configure_transport(s: Settings) -> None:
@@ -77,6 +78,7 @@ def exchange_code(s: Settings, code: str, state: str, code_verifier: str) -> OAu
         email=claims["email"],
         email_verified=bool(claims.get("email_verified")),
         name=claims.get("name"),
+        picture=claims.get("picture"),
         refresh_token=creds.refresh_token,
         granted_scopes=set(creds.scopes or []),
     )

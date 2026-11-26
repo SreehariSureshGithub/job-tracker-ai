@@ -3,10 +3,12 @@
 Bodies are never stored: only the summary produced here is persisted.
 """
 import re
+import unicodedata
 from html import unescape
 from html.parser import HTMLParser
 
 MAX_BODY_CHARS = 4000  # what the classifier looks at; Gemini (step 6) gets a further-trimmed slice
+_INVISIBLE = {chr(0x034F), chr(0x00AD)}  # combining grapheme joiner, soft hyphen (category Cf covers the zero-width ones)
 
 _BLOCK_TAGS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "blockquote"}
 _SKIP_TAGS = {"script", "style", "head", "title"}
@@ -95,6 +97,7 @@ def strip_quotes_and_signature(text: str) -> str:
 def clean_body(raw_text: str | None, raw_html: str | None) -> str:
     """Plain text preferred; HTML is converted. Quotes, signatures and footers removed, whitespace collapsed."""
     text = raw_text if raw_text and raw_text.strip() else html_to_text(raw_html or "")
+    text = "".join(c for c in text if c not in _INVISIBLE and unicodedata.category(c) != "Cf")  # zero-width padding
     text = strip_quotes_and_signature(text)
     text = re.sub(r"https?://\S+", " ", text)  # tracking URLs are noise for classification
     text = re.sub(r"^[ \t]*[-=_*~#]{3,}[ \t]*$", "", text, flags=re.M)  # separator lines ("-------", "=====")

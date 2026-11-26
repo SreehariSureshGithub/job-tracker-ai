@@ -132,4 +132,5 @@ def test_timeline_hides_actor_only_changes_and_sorts_newest_first():
     emails = [{"received_at": "2026-11-26T12:00:00+00:00", "classification": "Rejection", "summary": "no", "summary_source": "rules"}]
     tl = build_timeline(activity, emails)
     assert [e["kind"] for e in tl] == ["updated", "email", "created"]
+    assert tl[-1]["source"] == "import"  # created by Claude = the initial tracker-sheet import
     assert tl[0]["changes"] == [{"field": "status", "from": "Waiting for Reply", "to": "Offer"}]

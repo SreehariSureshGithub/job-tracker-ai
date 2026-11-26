@@ -23,15 +23,16 @@ export function ChartCard({
 }) {
   const [asTable, setAsTable] = useState(false);
   return (
-    <section className={`viz-root rounded-xl border bg-[var(--viz-surface)] p-4 text-[var(--viz-ink)] ${className ?? ""}`}>
+    <section className={`viz-root rounded-lg border bg-[var(--viz-surface)] p-4 text-[var(--viz-ink)] shadow-[0_1px_2px_0_rgb(0_0_0/0.03)] ${className ?? ""}`}>
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
-          <h2 className="font-semibold">{title}</h2>
-          {description && <p className="text-sm text-[var(--viz-ink-2)]">{description}</p>}
+          <h2 className="section-title">{title}</h2>
+          {description && <p className="text-xs text-[var(--viz-ink-2)]">{description}</p>}
         </div>
         <Button
           variant="ghost"
           size="icon"
+          className="size-11 text-muted-foreground md:size-8"
           aria-pressed={asTable}
           aria-label={asTable ? `Show ${title} as chart` : `Show ${title} as table`}
           onClick={() => setAsTable((v) => !v)}

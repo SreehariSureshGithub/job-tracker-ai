@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Lock } from "lucide-react";
+import { Lock, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
 import { StatusChip } from "@/components/status-chip";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { STATUSES, type Application, type ListResponse, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export type BoardFilters = { q: string; statuses: string[]; platforms: string[]; from: string; to: string };
+export type BoardFilters = { q: string; statuses: string[]; platforms: string[]; from: string; to: string; due?: string };
 
 const MAX = 500;
 
@@ -36,7 +37,7 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
     const ctrl = new AbortController();
     const f = JSON.parse(key) as BoardFilters;
     api<ListResponse>("/applications", {
-      query: { q: f.q, status: f.statuses, platform: f.platforms, date_from: f.from, date_to: f.to, sort: "last_update_date", order: "desc", limit: MAX },
+      query: { q: f.q, status: f.statuses, platform: f.platforms, date_from: f.from, date_to: f.to, due: f.due || undefined, sort: "last_update_date", order: "desc", limit: MAX },
       signal: ctrl.signal,
     })
       .then((r) => {
@@ -99,7 +100,7 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
   const shown = filters.statuses.length ? STATUSES.filter((s) => filters.statuses.includes(s)) : STATUSES;
 
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       {apps.length >= MAX && <p className="text-sm text-amber-700 dark:text-amber-300">Showing the {MAX} most recently updated. Filter to narrow it down.</p>}
       <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:px-0" aria-label="Applications by status">
         {shown.map((status) => {
@@ -120,38 +121,60 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
                 if (a) void move(a, status);
               }}
               className={cn(
-                "flex max-h-[70vh] w-[85vw] shrink-0 snap-start flex-col rounded-xl border bg-muted/30 md:w-72",
+                "flex max-h-[72vh] w-[85vw] shrink-0 snap-start flex-col rounded-lg border bg-muted/40 transition-shadow md:w-64",
                 dragOver === status && "ring-2 ring-primary",
               )}
             >
-              <header className="flex items-center justify-between gap-2 border-b p-3">
+              <header className="flex items-center justify-between gap-2 px-3 py-2.5">
                 <StatusChip status={status} />
-                <span className="text-sm tabular-nums text-muted-foreground">{cards.length}</span>
+                <span className="text-xs font-medium tabular-nums text-muted-foreground">{cards.length}</span>
               </header>
-              <ul className="grid gap-2 overflow-y-auto p-2">
+              <ul className="grid gap-1.5 overflow-y-auto px-2 pb-2">
                 {cards.map((a) => (
                   <li
                     key={a.app_code}
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", a.app_code)}
-                    className={cn("grid gap-1.5 rounded-lg border bg-card p-3 text-sm shadow-xs", saving === a.app_code && "opacity-50")}
+                    className={cn("surface grid cursor-grab gap-1 p-2.5 text-[13px] transition-shadow hover:shadow-md active:cursor-grabbing", saving === a.app_code && "opacity-50")}
                   >
-                    <Link href={`/applications/${a.app_code}`} className="inline-flex min-h-11 items-center font-medium hover:underline md:min-h-0">
-                      {a.company}
-                      {a.status_locked && <Lock className="ml-1.5 inline size-3 text-muted-foreground" aria-label="Status locked" />}
-                    </Link>
-                    <div className="text-muted-foreground">{a.role}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {a.app_code} · {a.platform} · updated {formatDate(a.last_update_date)}
+                    <div className="flex items-start gap-1">
+                      <Link href={`/applications/${a.app_code}`} className="inline-flex min-h-11 min-w-0 flex-1 items-center font-medium hover:underline md:min-h-0">
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{a.company}</span>
+                        {a.status_locked && <Lock className="ml-1.5 inline size-3 shrink-0 text-muted-foreground" aria-label="Status locked" />}
+                      </Link>
+                      {/* laptop: drag the card, or use this small menu */}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          aria-label={`Move ${a.app_code}`}
+                          disabled={saving === a.app_code}
+                          className="-mr-1 -mt-0.5 hidden size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground data-[popup-open]:bg-accent md:inline-flex"
+                        >
+                          <MoreHorizontal className="size-4" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuGroup>
+                            <DropdownMenuLabel>Move to</DropdownMenuLabel>
+                            {STATUSES.filter((st) => st !== a.status).map((st) => (
+                              <DropdownMenuItem key={st} onClick={() => void move(a, st)}>
+                                {st}
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                    <div className="line-clamp-2 text-muted-foreground">{a.role}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {a.app_code} · {a.platform} · {formatDate(a.last_update_date)}
                     </div>
                     {a.is_ghosted && a.status !== "Ghosted" && (
                       <div className="text-xs text-amber-700 dark:text-amber-300">No reply for a while (status is still Waiting for Reply)</div>
                     )}
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <label className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground md:hidden">
                       Move to
                       <select
                         aria-label={`Move ${a.app_code} to`}
-                        className="h-11 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm text-foreground md:h-8"
+                        className="h-11 min-w-0 flex-1 rounded-md border bg-background px-1.5 text-xs text-foreground md:h-7"
                         value={a.status}
                         disabled={saving === a.app_code}
                         onChange={(e) => void move(a, e.target.value as Status)}
@@ -165,7 +188,7 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
                     </label>
                   </li>
                 ))}
-                {cards.length === 0 && <li className="p-3 text-center text-xs text-muted-foreground">Nothing here</li>}
+                {cards.length === 0 && <li className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">Drop a card here</li>}
               </ul>
             </section>
           );

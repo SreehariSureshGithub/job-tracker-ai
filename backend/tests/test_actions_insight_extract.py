@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 import pytest
 from test_ai import service
 
-from app import actions, extract, insights
+from app import actions, extract, insights, stats
 
 TODAY = date(2026, 11, 26)  # a Thursday; the week started Monday 23 Nov
 
@@ -57,7 +57,7 @@ def test_the_numbers_are_aggregates_only():
     n = insights.numbers(ROWS, TODAY, 7)
     assert n["applied_this_week"] == 6 and n["applied_last_week"] == 5 and n["best_platform"] == "LinkedIn"
     assert n["best_platform_reply_percent"] == 50 and n["follow_ups_due"] == 1
-    assert all(isinstance(v, (int, str)) or v is None for v in n.values())  # no names, no e-mail text
+    assert all(isinstance(v, (int, float, str)) or v is None for v in n.values())  # no names, no e-mail text
 
 
 def test_template_insight_uses_only_the_numbers():
@@ -98,6 +98,38 @@ def test_insight_falls_back_to_the_template_without_ai_or_with_a_bad_answer():
     svc, _, _ = service([json.dumps({"insight": "Up 99% this week!"})] * 2)
     out2 = insights.get_insight(State(), ROWS, TODAY, 7, svc)
     assert out2["source"] == "template"
+
+
+def test_the_insight_uses_exactly_the_dashboard_numbers():
+    """The sentence must agree with the stat cards (stats.overview) and the Today tile (actions.follow_ups_due)."""
+    rows = ROWS + [row(f"D{i}", applied="2026-11-01") for i in range(11)]  # 12 Direct Email follow-ups due in total
+    n = insights.numbers(rows, TODAY, 7)
+    ov = stats.overview(rows, TODAY)
+    assert n["follow_ups_due"] == len(actions.follow_ups_due(rows, TODAY, 7)) == 12
+    assert n["applications_total"] == ov["total"] and n["replies_total"] == ov["replies"]
+    assert n["applied_this_week"] == ov["this_week"] and n["in_progress"] == ov["in_progress"]
+    assert n["ghosted"] == ov["ghosted"] and n["rejected"] == ov["rejected"] and n["offers"] == ov["offers"]
+    assert f"{n['response_rate_percent']:.1f}" == f"{ov['response_rate'] * 100:.1f}"  # what the card prints
+    text = insights.get_insight(State(), rows, TODAY, 7, None)["text"]
+    assert "12 Direct Email follow-ups are due" in text
+
+
+def test_a_cached_insight_is_rewritten_when_the_dashboard_numbers_change():
+    st = State()
+    first = insights.get_insight(st, ROWS, TODAY, 7, None)
+    assert "1 Direct Email follow-up is due" in first["text"]
+    more = ROWS + [row("D0", applied="2026-11-01"), row("D1", applied="2026-11-02")]
+    second = insights.get_insight(st, more, TODAY, 7, None)  # same week, new numbers: not the stale sentence
+    assert "3 Direct Email follow-ups are due" in second["text"] and second["numbers"]["follow_ups_due"] == 3
+    assert insights.get_insight(st, more, TODAY, 7, None) == second  # unchanged numbers: cached
+
+
+def test_an_ai_insight_may_quote_the_one_decimal_response_rate():
+    n = insights.numbers(ROWS, TODAY, 7)
+    rate = f"{n['response_rate_percent']:.1f}"
+    assert insights.parse_insight(json.dumps({"insight": f"{rate}% of applications got a reply."}), n)
+    with pytest.raises(ValueError, match="made-up"):
+        insights.parse_insight(json.dumps({"insight": "12.7% of applications got a reply."}), n)
 
 
 def test_what_the_insight_prompt_contains_is_only_the_numbers():

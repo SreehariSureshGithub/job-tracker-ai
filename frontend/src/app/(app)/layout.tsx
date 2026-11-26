@@ -1,19 +1,15 @@
 import { AppShell } from "@/components/app-shell";
 import { AuthGate } from "@/components/auth-gate";
-import { SyncBar } from "@/components/sync-bar";
 import { SyncProvider } from "@/components/sync-provider";
 
-// The shell (sidebar / bottom nav) renders outside the gate so it is part of the static shell. The gate wraps
-// only the page content: it always renders its children, and data requests wait for the session check.
+// AuthGate always renders its children (so the whole shell is part of the static shell) and provides the user to the
+// account menu; data requests wait for the session check. SyncProvider sits outside so the header can show sync state.
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
-    <AppShell>
+    <SyncProvider>
       <AuthGate>
-        <SyncProvider>
-          <SyncBar />
-          {children}
-        </SyncProvider>
+        <AppShell>{children}</AppShell>
       </AuthGate>
-    </AppShell>
+    </SyncProvider>
   );
 }

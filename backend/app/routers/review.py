@@ -9,6 +9,7 @@ from ..config import get_settings
 from ..db import get_client
 from ..logic import today_local, with_computed
 from ..schemas import ApplicationCreate
+from ..textclean import tidy
 
 router = APIRouter(prefix="/review", tags=["review"])
 
@@ -32,7 +33,10 @@ def open_items(client) -> list[dict[str, Any]]:
         related = [apps[c] for c in dict.fromkeys(
             c for c in [i.get("app_code"), p.get("suggested_app_code"), p.get("similar_app_code"), *(p.get("candidates") or [])] if c
         ) if c in apps]
-        out.append({**i, "email": emails.get(i.get("gmail_message_id")), "applications": related})
+        em = emails.get(i.get("gmail_message_id"))
+        if em:
+            em = {**em, "summary": tidy(em.get("summary")), "subject": tidy(em.get("subject"))}
+        out.append({**i, "email": em, "applications": related})
     return out
 
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Check, Search, X } from "lucide-react";
+import { Check, CircleCheckBig, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED, useAddApplication } from "@/components/add-application";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
-import { formatDate, formatDateTime, todayLocal } from "@/lib/format";
+import { formatDate, formatDateTime, tidy, todayLocal } from "@/lib/format";
 import type { Application, ListResponse, ReviewApp, ReviewItem, ReviewList, ReviewType } from "@/lib/types";
 
 const SECTIONS: { type: ReviewType; title: string; help: string }[] = [
@@ -33,7 +33,7 @@ function AppChip({ a }: { a: ReviewApp }) {
   return (
     <Link
       href={`/applications/${a.app_code}`}
-      className="inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1 text-sm hover:bg-muted md:min-h-0"
+      className="inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-background px-2.5 py-1 text-[13px] transition-colors hover:bg-accent md:min-h-0"
     >
       <span className="font-mono text-xs text-muted-foreground">{a.app_code}</span>
       <span className="font-medium">{a.company}</span>
@@ -64,7 +64,7 @@ function AppPicker({ onPick, onCancel, busy }: { onPick: (code: string) => void;
     };
   }, [q]);
   return (
-    <div className="grid gap-2 rounded-lg border bg-muted/40 p-2">
+    <div className="grid gap-2 rounded-md border bg-muted/40 p-2">
       <div className="flex items-center gap-2">
         <Search className="size-4 text-muted-foreground" />
         <Input autoFocus aria-label="Find the application" placeholder="Company, role or APP code" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -158,19 +158,19 @@ function Card({ item, onDone }: { item: ReviewItem; onDone: (id: number) => void
     approve = { label: `Attach to ${suggested.app_code}`, run: () => void resolve("approve").catch(() => {}) };
 
   return (
-    <li className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 text-sm">
+    <li id={`item-${item.id}`} className="surface grid min-w-0 scroll-mt-20 gap-3 p-4 text-[13px] transition-shadow data-[flash]:ring-2 data-[flash]:ring-primary/50">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {out ? <span className="rounded-full bg-muted px-2 py-0.5 font-medium">📤 You sent</span> : e?.classification && (
-          <span className="rounded-full bg-muted px-2 py-0.5 font-medium">✉️ {e.classification}</span>
+        {out ? <span className="rounded bg-muted px-1.5 py-px text-[11px] font-medium">📤 You sent</span> : e?.classification && (
+          <span className="rounded bg-muted px-1.5 py-px text-[11px] font-medium">✉️ {e.classification}</span>
         )}
-        {e?.summary_source && !out && <span className="rounded-full bg-muted px-2 py-0.5">{SOURCE[e.summary_source]}</span>}
-        <span>{formatDateTime(e?.received_at ?? item.created_at)}</span>
+        {e?.summary_source && !out && <span className="rounded bg-muted px-1.5 py-px text-[11px]">{SOURCE[e.summary_source]}</span>}
+        <span className="tabular-nums">{formatDateTime(e?.received_at ?? item.created_at)}</span>
       </div>
 
       <div className="grid gap-1">
-        <div className="font-medium [overflow-wrap:anywhere]">{e?.subject || p.subject || "(no subject)"}</div>
+        <div className="text-sm font-medium [overflow-wrap:anywhere]">{tidy(e?.subject || p.subject) || "(no subject)"}</div>
         <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{out ? `To: ${(p.to ?? []).join(", ") || "—"}` : `From: ${e?.from_address ?? "—"}`}</div>
-        {(e?.summary || p.summary) && <p className="text-muted-foreground">{e?.summary || p.summary}</p>}
+        {tidy(e?.summary || p.summary) && <p className="text-muted-foreground">{tidy(e?.summary || p.summary)}</p>}
         {p.action_needed && (
           <p>
             <span className="font-medium">Next: </span>
@@ -250,13 +250,33 @@ export function ReviewView() {
     return () => ctrl.abort();
   }, [tick]);
 
+  const loaded = data !== null;
+  // Links from the notifications bell point at /review#item-<id>: bring that card into view once it has rendered.
+  useEffect(() => {
+    if (!loaded) return;
+    function focusHash() {
+      const id = window.location.hash.slice(1);
+      const el = id ? document.getElementById(id) : null;
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.dataset.flash = "";
+      setTimeout(() => delete el.dataset.flash, 1800);
+    }
+    const raf = requestAnimationFrame(focusHash);
+    window.addEventListener("hashchange", focusHash);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("hashchange", focusHash);
+    };
+  }, [loaded]);
+
   const drop = (id: number) => setData((d) => (d ? { ...d, total: d.total - 1, items: d.items.filter((i) => i.id !== id) } : d));
 
   return (
-    <div className="grid gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Needs review</h1>
-        <p className="text-sm text-muted-foreground">
+    <div className="grid grid-cols-1 gap-4">
+      <div className="grid gap-0.5">
+        <h1 className="page-title">Needs review</h1>
+        <p className="meta">
           {data ? `${data.items.length} item${data.items.length === 1 ? "" : "s"} waiting for you` : "Loading…"}. Nothing here changes until you decide.
         </p>
       </div>
@@ -276,9 +296,12 @@ export function ReviewView() {
         </div>
       )}
       {data && data.items.length === 0 && (
-        <div className="rounded-lg border border-dashed p-10 text-center">
-          <p className="font-medium">Nothing needs your review</p>
-          <p className="mt-1 text-sm text-muted-foreground">Unmatched e-mails, detected applications and blocked changes appear here after a sync.</p>
+        <div className="surface grid justify-items-center gap-1 px-6 py-12 text-center">
+          <CircleCheckBig className="mb-1 size-6 text-emerald-600 dark:text-emerald-400" />
+          <p className="section-title">All caught up</p>
+          <p className="max-w-sm text-sm text-muted-foreground">
+            When a sync finds an e-mail it cannot place, a new application, or a change it is not allowed to make, it waits here for you.
+          </p>
         </div>
       )}
       {data &&
@@ -288,12 +311,12 @@ export function ReviewView() {
           return (
             <section key={s.type} className="grid gap-2" aria-labelledby={`sec-${s.type}`}>
               <div>
-                <h2 id={`sec-${s.type}`} className="font-semibold">
-                  {s.title} ({items.length})
+                <h2 id={`sec-${s.type}`} className="section-title">
+                  {s.title} <span className="font-normal text-muted-foreground tabular-nums">{items.length}</span>
                 </h2>
-                <p className="text-sm text-muted-foreground">{s.help}</p>
+                <p className="meta">{s.help}</p>
               </div>
-              <ul className="grid gap-3">
+              <ul className="grid gap-2">
                 {items.map((i) => (
                   <Card key={i.id} item={i} onDone={drop} />
                 ))}

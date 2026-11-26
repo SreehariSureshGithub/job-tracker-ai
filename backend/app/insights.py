@@ -1,8 +1,11 @@
 """Weekly insight: one short sentence about the search, from AGGREGATED numbers only (never e-mail content).
 
 Gemini writes it when quota allows; otherwise (or when its answer is unusable) a template does. A Gemini answer that
-contains any number not present in the input is rejected, so the insight can never state a made-up statistic. One
-insight per Monday-start week, cached in sync_state.
+contains any number not present in the input is rejected, so the insight can never state a made-up statistic.
+
+The numbers come from the same functions the dashboard shows (stats.overview for the stat cards, actions.follow_ups_due
+for the Today strip), so the sentence can never disagree with the tiles next to it. The text is cached for the week but
+rewritten as soon as any of those numbers change.
 """
 import json
 import re
@@ -12,7 +15,7 @@ from typing import Any
 
 from .actions import follow_ups_due
 from .prompting import load_prompt
-from .stats import REPLIED, _d, week_start
+from .stats import REPLIED, _d, overview, week_start
 
 PURPOSE = "insight:v1"
 SCHEMA = {"type": "OBJECT", "properties": {"insight": {"type": "STRING"}}, "required": ["insight"]}
@@ -30,19 +33,19 @@ def numbers(rows: list[dict[str, Any]], today: date, follow_up_after_days: int) 
         p[1] += r["display_status"] in REPLIED
     ranked = sorted(((n_rep / n, n_rep, n, p) for p, (n, n_rep) in by_platform.items() if n >= 5), reverse=True)
     c = Counter(r["display_status"] for r in rows)
-    replies = sum(c[s] for s in REPLIED)
+    ov = overview(rows, today)  # exactly what the stat cards show
     return {
-        "applications_total": len(rows),
-        "applied_this_week": sum(1 for d in applied if d >= monday),
+        "applications_total": ov["total"],
+        "applied_this_week": ov["this_week"],
         "applied_last_week": sum(1 for d in applied if last_monday <= d < monday),
-        "replies_total": replies,
-        "response_rate_percent": round(100 * replies / len(rows)) if rows else 0,
-        "in_progress": c["Under Review"] + c["Moved to Next Stage"] + c["Interview Scheduled"],
+        "replies_total": ov["replies"],
+        "response_rate_percent": round(100 * ov["response_rate"], 1),  # the card shows one decimal
+        "in_progress": ov["in_progress"],
         "interviews": c["Interview Scheduled"],
-        "offers": c["Offer"],
-        "rejected": c["Rejected"],
-        "ghosted": c["Ghosted"],
-        "follow_ups_due": len(follow_ups_due(rows, today, follow_up_after_days)),
+        "offers": ov["offers"],
+        "rejected": ov["rejected"],
+        "ghosted": ov["ghosted"],
+        "follow_ups_due": len(follow_ups_due(rows, today, follow_up_after_days)),  # exactly what the Today tile shows
         "best_platform": ranked[0][3] if ranked else None,
         "best_platform_reply_percent": round(100 * ranked[0][0]) if ranked else None,
         "best_platform_applications": ranked[0][2] if ranked else None,
@@ -68,7 +71,12 @@ def template(n: dict[str, Any]) -> str:
 
 
 def _allowed_numbers(n: dict[str, Any]) -> set[str]:
-    return {str(v) for v in n.values() if isinstance(v, int)}
+    out: set[str] = set()
+    for v in n.values():
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        out |= {str(v), f"{v:g}", f"{v:.1f}"} if isinstance(v, float) else {str(v)}
+    return out
 
 
 def parse_insight(text: str, n: dict[str, Any]) -> str:
@@ -80,7 +88,7 @@ def parse_insight(text: str, n: dict[str, Any]) -> str:
     insight = str(data.get("insight", "") if isinstance(data, dict) else "").strip()
     if not insight or len(insight) > 300:
         raise ValueError("empty or too long")
-    used = set(re.findall(r"\d+", insight))
+    used = set(re.findall(r"\d+(?:\.\d+)?", insight))
     if used - _allowed_numbers(n):
         raise ValueError(f"made-up numbers: {sorted(used - _allowed_numbers(n))}")
     return insight
@@ -95,10 +103,10 @@ def get_insight(store, rows, today: date, follow_up_after_days: int, ai=None, *,
     from .ai import ask_json
 
     monday = week_start(today).isoformat()
-    cached = store.get_state(KEY)
-    if cached and cached.get("week") == monday and not refresh:
-        return cached
     n = numbers(rows, today, follow_up_after_days)
+    cached = store.get_state(KEY)
+    if cached and cached.get("week") == monday and cached.get("numbers") == n and not refresh:
+        return cached
     text, source = None, "template"
     if ai is not None and ai.available:
         text = ask_json(ai, build_prompt(n), parse=lambda t: parse_insight(t, n), schema=SCHEMA, purpose=PURPOSE)

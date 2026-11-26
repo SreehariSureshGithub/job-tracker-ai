@@ -31,14 +31,11 @@ export type SyncCtx = {
   firstRun: boolean;
   lastSyncAt: string | null;
   lastSummary: SyncSummary | null;
-  /** replies found since the panel was last dismissed */
-  away: AwayItem[];
   error: { message: string; reconnect: boolean } | null;
   warning: string | null;
   /** the AI limiter is pausing the sync: `seconds` left as of `at` (ms since epoch) */
   aiWait: { seconds: number; at: number; reason: "minute" | "retry" } | null;
   syncNow: () => void;
-  dismissAway: () => Promise<void>;
 };
 
 const Ctx = createContext<SyncCtx | null>(null);
@@ -80,7 +77,6 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [firstRun, setFirstRun] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [lastSummary, setLastSummary] = useState<SyncSummary | null>(null);
-  const [away, setAway] = useState<AwayItem[]>([]);
   const [error, setError] = useState<SyncCtx["error"]>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [aiWait, setAiWait] = useState<SyncCtx["aiWait"]>(null);
@@ -88,14 +84,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const applyStatus = useCallback((s: SyncStatus) => {
     setLastSyncAt(s.last_sync_at);
     setLastSummary(s.last_summary);
-    setAway(s.away);
     return s;
   }, []);
   const loadStatus = useCallback(() => api<SyncStatus>("/sync/status").then(applyStatus), [applyStatus]);
 
   const celebrate = useCallback(
     (items: AwayItem[]) => {
-      // Interview invites and offers deserve a moment; everything else lands quietly in the panel.
+      // Interview invites and offers deserve a moment; everything else lands quietly in the notifications bell.
       const big = items.filter(
         (i) => i.classification === "Interview" || i.status_to === "Interview Scheduled" || i.status_to === "Offer",
       );
@@ -163,16 +158,6 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, [applyStatus, run]);
 
-  const dismissAway = useCallback(async () => {
-    setAway([]); // optimistic; restore from the server if it refuses
-    try {
-      await api("/sync/away/dismiss", { method: "POST" });
-    } catch {
-      toast.error("Could not dismiss; it will show again next time.");
-      loadStatus().catch(() => {});
-    }
-  }, [loadStatus]);
-
   const value = useMemo<SyncCtx>(
     () => ({
       syncing,
@@ -180,14 +165,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       firstRun,
       lastSyncAt,
       lastSummary,
-      away,
       error,
       warning,
       aiWait,
       syncNow: () => void run(),
-      dismissAway,
     }),
-    [syncing, progress, firstRun, lastSyncAt, lastSummary, away, error, warning, aiWait, run, dismissAway],
+    [syncing, progress, firstRun, lastSyncAt, lastSummary, error, warning, aiWait, run],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

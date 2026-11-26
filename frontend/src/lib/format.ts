@@ -22,7 +22,53 @@ export function formatDateTime(ts: string | null | undefined): string {
   }).format(new Date(ts));
 }
 
+// Same cleanup as backend textclean.tidy: invisible padding and separator rows out, for display only.
+const INVISIBLE = /[\p{Cf}͏­ᅟᅠㅤﾠ]/gu;
+const SEPARATORS = /[-=_*~#]{3,}/g;
+
+/** Stored text made presentable (the database value is not changed). */
+export function tidy(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(INVISIBLE, "")
+    .replace(SEPARATORS, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s\-–—·|]+|[\s\-–—·|]+$/g, "");
+}
+
 /** Today's date (YYYY-MM-DD) in Dubai. */
 export function todayLocal(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago", then a date. For timestamps already in the past. */
+export function relativeTime(ts: string, now: number = Date.now()): string {
+  const s = Math.max(0, Math.round((now - new Date(ts).getTime()) / 1000));
+  if (s < 45) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  if (d < 7) return `${d} d ago`;
+  return formatDate(ts.slice(0, 10));
+}
+
+/** Dubai-local day key "YYYY-MM-DD" and a friendly heading for it. */
+export function dayKey(ts: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(ts));
+}
+
+export function dayHeading(key: string, todayKey: string = todayLocal()): string {
+  if (key === todayKey) return "Today";
+  const y = new Date(`${todayKey}T00:00:00Z`);
+  y.setUTCDate(y.getUTCDate() - 1);
+  if (key === y.toISOString().slice(0, 10)) return "Yesterday";
+  const d = new Date(`${key}T00:00:00Z`);
+  return new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" }).format(d);
+}
+
+/** Time of day in Dubai, "14:27". */
+export function timeOfDay(ts: string): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ts));
 }
