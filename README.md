@@ -1,8 +1,26 @@
 # Job Tracker AI
 
+**[Live demo](LIVE_DEMO_URL)** (invented data, no sign-in)
+
+Built by Sreehari Suresh to run his own AI-engineer job search in the UAE (170+ applications tracked).
+
+**Tech stack:** FastAPI · Python · Next.js · TypeScript · Tailwind · Supabase (Postgres) · Gemini · Gmail API · Google OAuth · SSE
+
 A personal job-search tracker that reads your Gmail, works out what each recruiter e-mail means, and keeps every
 application's status, follow-ups and next steps up to date on its own. Cheap deterministic rules handle most mail,
 and Gemini is asked only when the rules are unsure. It shares its data safely with Claude, which edits the same tracker.
+
+**Highlights**
+- **Rules-first AI:** 84% of real job mail is classified by rules, with no LLM call; Gemini only sees what the rules
+  are unsure about.
+- **Safe coexistence with an AI agent:** Claude edits the same database as the app; optimistic concurrency and a
+  trigger-written audit trail mean neither silently overwrites the other.
+- **Quota-aware Gemini rate limiter:** per-minute and per-day budgets, backoff on 429s, and the sync never fails
+  because of AI.
+- **Isolated public demo:** a separate deployment on invented data that refuses to start with real credentials and
+  cannot reach the database, Gmail or Gemini.
+- **No real data in the repo or its history:** invented fixtures and demo data, a rewritten history, and a local-only
+  check against the real data.
 
 > Every screenshot below comes from the built-in **demo mode**: all names, companies, e-mails and numbers are
 > invented. No real data is in this repository or its history.
@@ -116,12 +134,12 @@ The public demo is a separate deployment of the same code, not a mode of the rea
 
 | What | Value |
 |---|---|
-| Rules on the 57 labelled test e-mails | decide **82%** (47) on their own, **100%** of those correct |
-| Rules' best guess on every labelled e-mail | **95%** (54 of 57) |
-| Real job-related replies handled by rules vs Gemini | **84% rules / 16% Gemini** (149 / 29) |
+| Real job-related replies (my mailbox) handled by rules vs Gemini | **84% rules / 16% Gemini** (149 / 29) |
 | All real incoming mail stored by the sync | 85% rules / 15% Gemini (340 / 59); all 83 sent e-mails by rules |
 | Gemini calls on the first full sync day | 114 (99 succeeded; the rest were "model overloaded" errors) |
-| Backend tests | 942 (including 432 status-precedence combinations) |
+| Small hand-labelled set (57 e-mails): decided by rules alone | **82%** (47), and **all 47 correct** |
+| Same set: the rules' answer, counting the e-mails they would pass to Gemini | right for **95%** (54 of 57) |
+| Status-precedence rules | **432 combinations tested exhaustively** |
 
 Accuracy per class is printed by `pytest tests/test_spec_section11.py -s`. The labelled set has no "Recruiter
 Reply" examples yet: those are the e-mails that usually go to Gemini, so Gemini's own accuracy is not measured here.
@@ -171,3 +189,19 @@ NEXT_PUBLIC_DEMO=true NEXT_PUBLIC_API_URL=http://localhost:8001 npx next dev -p 
 
 Open http://localhost:3001. Everything you change is private to your browser; "Reset demo data" in the account
 menu restores the original data.
+
+## Limitations & next steps
+
+- **Gemini's accuracy isn't measured yet.** The hand-labelled set has no "Recruiter Reply" e-mails, which are the ones
+  that usually go to Gemini. Next: a labelled set of anonymised replies to score the AI path.
+- **Single-user by design.** One allowed Google account; the schema has no per-user separation.
+- **Gmail testing-mode tokens expire after about 7 days**, so Gmail needs reconnecting weekly until the Google app is
+  verified for production.
+- **Ideas for next:** calendar invites for scheduled interviews, configurable follow-up and ghosting thresholds,
+  CSV export, and push notifications for interview invites.
+
+## Author
+
+- Portfolio: https://sreeharisuresh.vercel.app
+- LinkedIn: http://linkedin.com/in/sreeharisureshofficial
+- GitHub: http://github.com/sreeharisureshgithub
