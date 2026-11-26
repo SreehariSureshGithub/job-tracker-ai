@@ -91,7 +91,7 @@ function Tile({
           <span className="text-lg font-semibold tabular-nums">{count}</span>
           <span className="truncate text-[0.8125rem] font-medium">{label}</span>
         </span>
-        <span className="truncate text-xs text-muted-foreground">{hint}</span>
+        <span className="text-xs leading-snug text-muted-foreground">{hint}</span>
       </span>
       {onToggle && <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />}
     </>
@@ -137,7 +137,7 @@ export function TodayStrip() {
   if (error) return <p role="alert" className="text-sm text-red-700 dark:text-red-300">Could not load today&apos;s actions: {error}</p>;
   if (!panel)
     return (
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 @xl:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
           <Skeleton key={i} className="h-14" />
         ))}
@@ -152,7 +152,7 @@ export function TodayStrip() {
 
   return (
     <section aria-label="Today" className="grid gap-2">
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 @xl:grid-cols-3">
         <Tile
           icon={MailWarning}
           label={fu.length === 1 ? "follow-up due" : "follow-ups due"}

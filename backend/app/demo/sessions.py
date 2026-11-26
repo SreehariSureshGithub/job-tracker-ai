@@ -117,7 +117,7 @@ RULES = [
 ]
 ALL_REQUESTS = ("all", 240, 60)          # per visitor, per minute
 PER_IP = ("ip", 600, 60)                 # per address, per minute (many tabs / many visitor ids)
-NEW_SESSIONS_PER_IP = ("new", 20, 3600)  # stops rotating visitor ids to dodge the limits above
+NEW_SESSIONS_PER_IP = ("new", 100, 3600)  # stops rotating visitor ids; roomy enough for a shared office connection
 
 
 def client_ip(headers, peer: str | None) -> str:

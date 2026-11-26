@@ -47,7 +47,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/45 transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 supports-backdrop-filter:backdrop-blur-[2px]" />
           <DialogPrimitive.Popup
             className={cn(
-              "fixed left-1/2 top-1/2 z-50 flex h-[min(40rem,calc(100dvh-2rem))] w-[min(52rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-background text-sm shadow-2xl outline-none md:flex-row",
+              "fixed left-1/2 top-1/2 z-50 flex max-h-[min(44rem,calc(100dvh-2rem))] min-h-[min(22rem,calc(100dvh-2rem))] w-[min(52rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-background text-sm shadow-2xl outline-none md:flex-row",
               "transition-[opacity,scale] duration-200 ease-out data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0",
             )}
           >
@@ -82,7 +82,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                   <X className="size-4" />
                 </DialogPrimitive.Close>
               </div>
-              <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto p-5">
+              <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
                 <Body section={section} />
                 {section === "account" && (
                   <p className="meta">

@@ -30,7 +30,7 @@ function Stat({ label, value, sub, href, accent }: { label: string; value: React
     <>
       <div className="text-xs font-medium text-muted-foreground">{label}</div>
       <div className={`mt-0.5 text-2xl font-semibold tabular-nums tracking-tight ${accent ? "text-primary" : ""}`}>{value}</div>
-      {sub && <div className="truncate text-[0.6875rem] text-muted-foreground">{sub}</div>}
+      {sub && <div className="text-[0.6875rem] leading-snug text-muted-foreground">{sub}</div>}
     </>
   );
   const cls = "surface block min-h-11 px-3.5 py-3";
@@ -105,12 +105,12 @@ export function DashboardView() {
   if (!data)
     return (
       <div className="grid gap-4">
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-[4.625rem]" />
           ))}
         </div>
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-72" />
           ))}
@@ -133,7 +133,7 @@ export function DashboardView() {
 
   return (
     <div className="grid grid-cols-1 gap-5">
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-6">
         <Stat label="Total" value={o.total} sub={`+${o.this_week} this week`} href="/applications" accent />
         <Stat label="Waiting" value={o.waiting} sub="no reply yet" href="/applications?status=Waiting+for+Reply" />
         <Stat label="Replies" value={o.replies} sub={`${(o.response_rate * 100).toFixed(1)}% response rate`} />
@@ -154,7 +154,7 @@ export function DashboardView() {
 
       <InsightLine />
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
         <WeeklyChart data={c.per_week} />
         <FunnelChart data={c.funnel} />
         <PlatformChart data={c.by_platform} />

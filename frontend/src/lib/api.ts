@@ -8,6 +8,8 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public detail?: unknown,
+    /** seconds, from a 429's Retry-After header */
+    public retryAfter?: number,
   ) {
     super(message);
   }
@@ -50,7 +52,8 @@ export async function api<T>(
     if (typeof detail === "string") message = detail;
     else if (detail?.message) message = detail.message;
     else if (Array.isArray(detail) && detail[0]?.msg) message = detail.map((d: { msg: string }) => d.msg).join("; ");
-    throw new ApiError(res.status, message, detail);
+    const retry = Number(res.headers.get("Retry-After"));
+    throw new ApiError(res.status, message, detail, Number.isFinite(retry) && retry > 0 ? retry : undefined);
   }
   return res.json() as Promise<T>;
 }

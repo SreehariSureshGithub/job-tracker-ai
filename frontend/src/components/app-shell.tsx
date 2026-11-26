@@ -79,7 +79,7 @@ function SidebarNav({ reviewCount, collapsed }: { reviewCount: number; collapsed
             href={href}
             aria-current={active ? "page" : undefined}
             aria-label={collapsed ? (badge ? `${label}, ${badge} open` : label) : undefined}
-            title={collapsed ? label : undefined}
+            data-tip={badge ? `${label} (${badge})` : label}
             className={cn(
               ROW,
               PAD(collapsed),
@@ -178,11 +178,25 @@ function useGlobalShortcuts(openActivity: () => void) {
 function Shell({ children }: { children: React.ReactNode }) {
   const { open } = useAddApplication();
   const reviewCount = useReviewCount();
-  const [collapsed, setCollapsed] = useStoredFlag("jt.sidebarCollapsed", false);
+  const [savedCollapsed, setSavedCollapsed] = useStoredFlag("jt.sidebarCollapsed", false);
   const docked = useMedia("(min-width: 1440px)", true);
   const [phase, setPhase] = useState<PanelPhase>("closed");
+  // While the docked activity panel is open the sidebar folds to the rail so the page keeps its room. That is a
+  // temporary state, never written to the saved preference; the menu button can still expand it meanwhile.
+  const [peek, setPeek] = useState(false);
+  const forced = docked && phase === "open";
+  const collapsed = forced ? !peek : savedCollapsed;
+  const toggleSidebar = () => (forced ? setPeek((v) => !v) : setSavedCollapsed(!savedCollapsed));
   const [from, setFrom] = useState<DOMRect | null>(null);
   const asideRef = useRef<HTMLElement>(null);
+  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
+  // Rail tooltips: one fixed-position label (the sidebar clips its overflow), shown on hover AND keyboard focus.
+  const showTip = (target: EventTarget | null) => {
+    const el = (target as HTMLElement | null)?.closest<HTMLElement>("[data-tip]");
+    if (!el || !asideRef.current?.contains(el)) return setTip(null);
+    const r = el.getBoundingClientRect();
+    setTip({ text: el.dataset.tip ?? "", x: r.right + 10, y: r.top + r.height / 2 });
+  };
 
   // No sidebar animation on first paint (the remembered state is applied straight away).
   useEffect(() => {
@@ -193,6 +207,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const openActivity = useCallback(() => {
     const icon = document.querySelector("[data-activity-button-icon]");
     setFrom(icon ? icon.getBoundingClientRect() : null);
+    setPeek(false);
     setPhase("open");
   }, []);
   const closeActivity = useCallback(() => setPhase((p) => (p === "open" ? "closing" : p)), []);
@@ -205,6 +220,11 @@ function Shell({ children }: { children: React.ReactNode }) {
       <aside
         ref={asideRef}
         data-collapsed={collapsed || undefined}
+        onPointerOver={(e) => collapsed && e.pointerType === "mouse" && showTip(e.target)}
+        onPointerLeave={() => setTip(null)}
+        onFocus={(e) => collapsed && e.target.matches(":focus-visible") && showTip(e.target)}
+        onBlur={() => setTip(null)}
+        onClick={() => setTip(null)}
         className={cn(
           "app-sidebar sticky top-0 hidden h-dvh shrink-0 flex-col overflow-hidden border-r bg-sidebar px-2 py-2.5 text-sidebar-foreground md:flex",
           "transition-[width] duration-[220ms] ease-out",
@@ -214,10 +234,10 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div className="mb-2 flex h-10 items-center">
           <button
             type="button"
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={toggleSidebar}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             aria-expanded={!collapsed}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            data-tip="Expand sidebar"
             className={cn(
               "inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[margin] duration-200 hover:bg-sidebar-accent hover:text-foreground",
               collapsed ? "ml-[0.375rem]" : "ml-0", // centred in the rail; in line with the nav icons when open
@@ -234,7 +254,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           type="button"
           onClick={open}
           aria-label={collapsed ? "New application" : undefined}
-          title={collapsed ? "New application (N)" : undefined}
+          data-tip="New application (N)"
           className={cn(ROW, PAD(collapsed), "mb-3 h-9 bg-primary text-[0.8125rem] font-medium text-primary-foreground shadow-sm hover:opacity-90")}
         >
           <Plus className="size-4 shrink-0" />
@@ -247,7 +267,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           </Suspense>
         </nav>
         <div className="mt-auto border-t pt-2">
-          <AccountChip collapsed={collapsed} />
+          <div data-tip="Account">
+            <AccountChip collapsed={collapsed} />
+          </div>
         </div>
       </aside>
 
@@ -278,6 +300,16 @@ function Shell({ children }: { children: React.ReactNode }) {
         <SyncNotice />
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-5 md:px-6 md:pb-10 md:pt-6">{children}</main>
       </div>
+
+      {collapsed && tip && (
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-[60] -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md animate-in fade-in-0 slide-in-from-left-1 duration-150"
+          style={{ left: tip.x, top: tip.y }}
+        >
+          {tip.text}
+        </div>
+      )}
 
       <ActivityPanel phase={phase} from={from} docked={docked} onClose={closeActivity} onClosed={closed} />
 

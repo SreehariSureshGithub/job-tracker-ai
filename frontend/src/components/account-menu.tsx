@@ -164,7 +164,6 @@ export function AccountChip({ collapsed = false }: { collapsed?: boolean }) {
           collapsed ? "pl-[0.5625rem]" : "pl-2",
         )}
         aria-label="Account menu"
-        title={collapsed ? "Account" : undefined}
       >
         <Avatar size={30} />
         <span className={cn("grid min-w-0 flex-1 leading-tight transition-[opacity,transform] duration-200", collapsed && "pointer-events-none -translate-x-1 opacity-0")}>

@@ -214,11 +214,29 @@ def test_sync_and_reset_are_rate_limited(demo):
     assert "Retry-After" in c.post("/demo/reset").headers
 
 
-def test_rotating_visitor_ids_from_one_address_is_limited(demo):
-    codes = [visitor(demo, f"rotating-visitor-{i:08d}", ip="198.51.100.9").get("/health").status_code for i in range(3)]
-    assert codes == [200] * 3  # health is exempt
-    codes = [visitor(demo, f"rotating-visitor-{i:08d}", ip="198.51.100.9").get("/applications").status_code for i in range(21)]
-    assert codes[:20] == [200] * 20 and codes[20] == 429
+def test_new_visitors_per_address_are_limited_and_the_limit_lifts_by_itself(demo):
+    """A shared office connection gets 100 new visitors an hour; past that, new visitors wait, and once the hour
+    has passed they get in again without a restart (an address used to stay blocked until the server restarted)."""
+    t = [0.0]
+    demo.state.demo_limits = sessions.Limiter(clock=lambda: t[0])
+    ip = "198.51.100.9"
+    assert visitor(demo, "health-only-visitor-01", ip=ip).get("/health").status_code == 200  # health is exempt
+    codes = [visitor(demo, f"office-visitor-{i:08d}", ip=ip).get("/applications").status_code for i in range(101)]
+    assert codes[:100] == [200] * 100 and codes[100] == 429
+    blocked = visitor(demo, "office-visitor-late-0001", ip=ip).get("/applications")
+    assert blocked.status_code == 429 and 0 < int(blocked.headers["Retry-After"]) <= 3601
+    assert visitor(demo, "office-visitor-00000003", ip=ip).get("/applications").status_code == 200  # existing visitors carry on
+    t[0] += 3601
+    assert visitor(demo, "office-visitor-late-0001", ip=ip).get("/applications").status_code == 200
+
+
+def test_per_visitor_limits_also_lift_after_their_window(demo):
+    t = [0.0]
+    demo.state.demo_limits = sessions.Limiter(clock=lambda: t[0])
+    c = visitor(demo)
+    assert [c.post("/demo/reset").status_code for _ in range(7)][-1] == 429
+    t[0] += 3601
+    assert c.post("/demo/reset").status_code == 200
 
 
 def test_the_number_of_applications_in_one_copy_is_capped(demo, monkeypatch):
