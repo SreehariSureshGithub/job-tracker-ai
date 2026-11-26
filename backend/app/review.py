@@ -7,8 +7,8 @@ are attributed to you in activity_log and optimistic-concurrency checked):
                           pick. Attaching links the e-mail, adds its thread to the application and, if the e-mail is a
                           reply, records it (last update, reply summary) and applies the status it implies when that is
                           a step forward (or a rejection). A locked status is never changed by attaching.
-- blocked_status_change   Approve: apply the suggested status (your decision, so it applies even to a locked row; the
-                          lock stays on).  Reassign: attach the e-mail to another application instead.
+- blocked_status_change   Approve: apply the suggested status, and the interview time the e-mail stated if the row has
+                          none (your decision, so it applies even to a locked row; the lock stays on).  Reassign: attach the e-mail to another application instead.
 - conflict                Approve: re-apply the proposed changes on top of the CURRENT row (thread lists are merged).
 - new_application         Approve: create the application from the (edited) draft and attach the e-mail to it.
                           Reassign: it is not new after all - attach the e-mail to an existing application.
@@ -185,7 +185,10 @@ def resolve(
         suggested = payload.get("suggested_status")
         if not suggested:
             raise ReviewError("This item has no suggested status.")
-        row = _write(store, app, {"status": suggested} if app["status"] != suggested else {})
+        changes = {"status": suggested} if app["status"] != suggested else {}
+        if payload.get("suggested_interview_at") and not app.get("interview_at"):  # a time the e-mail stated
+            changes["interview_at"] = payload["suggested_interview_at"]
+        row = _write(store, app, changes)
         status = "approved"
     elif kind == "conflict":
         app = _app_or_fail(store, item.get("app_code"))

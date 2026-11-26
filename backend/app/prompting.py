@@ -8,6 +8,7 @@ a sign-off ("Best regards" + name/title/phone block). That is best effort, not a
 scripts/ai_preview.py shows what would still be sent.
 """
 import re
+import secrets
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from .matcher import addresses, domain_of, split_from
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
 PROMPT_NAME = "classify"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"  # v3: a random boundary around the e-mail (v2 used a fixed one)
 PURPOSE = f"{PROMPT_NAME}:{PROMPT_VERSION}"  # logged in ai_usage.purpose
 
 MAX_BODY_CHARS = 2000
@@ -133,21 +134,38 @@ def trim(text: str, limit: int) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip() + " …"
 
 
-def build_prompt(*, from_header: str | None, subject: str | None, body: str, names: list[str]) -> str:
-    """The full prompt for one e-mail."""
+_MARKER_LIKE = re.compile(r"[<>«»‹›＜＞]{3,}")  # anything that could pass for a <<<...>>> boundary
+
+
+def neutralise(text: str) -> str:
+    """E-mail text can never close (or open) the data block: runs of angle brackets are removed."""
+    return _MARKER_LIKE.sub(" ", text)
+
+
+def fill(template: str, values: dict[str, str]) -> str:
+    """Fill {placeholders} in one pass, so text inserted for one placeholder is never treated as another."""
+    return re.sub(r"\{(" + "|".join(map(re.escape, values)) + r")\}", lambda m: values[m.group(1)], template)
+
+
+def build_prompt(*, from_header: str | None, subject: str | None, body: str, names: list[str], nonce: str | None = None) -> str:
+    """The full prompt for one e-mail, its text between boundaries that carry a fresh random code."""
     domain = domain_of(split_from(from_header)[1]) or "unknown"
-    # Replace (not str.format): the e-mail text may contain braces.
-    return (
-        load_prompt()
-        .replace("{sender_domain}", domain)
-        .replace("{subject}", trim(redact(subject or "", names), MAX_SUBJECT_CHARS))
-        .replace("{body}", trim(redact(body, names), MAX_BODY_CHARS))
-    )
+    return fill(load_prompt(), {
+        "nonce": nonce or secrets.token_hex(6),
+        "sender_domain": neutralise(domain),
+        "subject": neutralise(trim(redact(subject or "", names), MAX_SUBJECT_CHARS)),
+        "body": neutralise(trim(redact(body, names), MAX_BODY_CHARS)),
+    })
+
+
+def email_part(prompt_text: str) -> str:
+    """The e-mail text inside a built prompt (after the last opening boundary)."""
+    return re.split(r"<<<EMAIL(?:-[0-9a-f]+)?\n", prompt_text)[-1]
 
 
 def leaks(prompt_text: str, names: list[str]) -> dict[str, int]:
     """What the final prompt still contains that should have been removed (for the preview's leak check)."""
-    body = prompt_text.rsplit("<<<EMAIL\n", 1)[-1]
+    body = email_part(prompt_text)
     return {
         "email_addresses": len(_EMAIL.findall(body)),
         "phone_numbers": len(find_phones(body)),
@@ -155,4 +173,4 @@ def leaks(prompt_text: str, names: list[str]) -> dict[str, int]:
     }
 
 
-__all__ = ["PURPOSE", "build_prompt", "known_names", "leaks", "redact", "addresses"]
+__all__ = ["PURPOSE", "build_prompt", "email_part", "fill", "known_names", "leaks", "neutralise", "redact", "addresses"]

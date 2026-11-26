@@ -4,13 +4,12 @@ None of them reach Google, Gmail, Gemini, Supabase or any URL: they read and wri
 """
 from __future__ import annotations
 
-import json
 import time
 from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import state_repo
@@ -20,6 +19,7 @@ from ..auth import require_user
 from ..config import get_settings
 from ..db import get_client
 from ..routers.ai import DAYS, usage_summary
+from ..sync_job import JOBS
 from . import seed
 from .store import DemoDB, now_iso
 
@@ -50,16 +50,16 @@ def gmail_status(_user: str = Depends(require_user)) -> dict:
 
 
 # ---- sync: a scripted run over the visitor's copy -------------------------------------------------------------------
-def _sse(event: dict[str, Any]) -> str:
-    return f"data: {json.dumps(event, default=str)}\n\n"
+PAUSE = 0.6  # seconds between scripted steps, so the progress bar is visible
 
 
-def scripted_sync(db: DemoDB, pause: float = 0.6) -> Iterator[str]:
+def scripted_sync(db: DemoDB, pause: float | None = None) -> Iterator[dict[str, Any]]:
+    pause = PAUSE if pause is None else pause
     script = state_repo.get_state(db, SYNC_KEY) or {"done": True, "items": []}
     items = [] if script.get("done") else script["items"]
-    yield _sse({"type": "start", "first_run": False})
+    yield {"type": "start", "first_run": False}
     time.sleep(pause)
-    yield _sse({"type": "listed", "in_mailbox": 2481 + len(items), "new": len(items), "relevant": len(items), "total": len(items)})
+    yield {"type": "listed", "in_mailbox": 2481 + len(items), "new": len(items), "relevant": len(items), "total": len(items)}
     changed = 0
     for k, it in enumerate(items, start=1):
         time.sleep(pause)
@@ -78,26 +78,28 @@ def scripted_sync(db: DemoDB, pause: float = 0.6) -> Iterator[str]:
                 "status": it["status"], "last_update_date": today, "latest_reply_summary": it["summary"], "updated_by": "app",
             }).eq("app_code", app["app_code"]).execute()
             changed += 1
-        yield _sse({"type": "progress", "done": k, "total": len(items)})
+        yield {"type": "progress", "done": k, "total": len(items)}
     state_repo.set_state(db, SYNC_KEY, {**script, "done": True})
     summary = {"partial": False, "in_mailbox": 2481 + len(items), "new_messages": len(items), "relevant": len(items), "ignored": 0,
                "matched": len(items), "unmatched": 0, "applications_updated": changed, "status_changes": changed, "review_items": 0,
                "conflicts": 0, "by_rules": len(items), "by_ai": 0, "pending": 0, "errors": 0, "ai": {"configured": False}}
     state_repo.set_state(db, "last_sync_at", {"at": now_iso(), "summary": summary})
-    yield _sse({"type": "done", "summary": summary, "away": []})
+    yield {"type": "done", "summary": summary, "away": []}
 
 
-@router.post("/sync")
-def start_sync(_user: str = Depends(require_user)) -> StreamingResponse:
-    db = get_client()  # captured now: the stream runs after this request's context has been released
-    return StreamingResponse(scripted_sync(db), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+@router.post("/sync", status_code=202)
+def start_sync(request: Request, _user: str = Depends(require_user)) -> dict[str, Any]:
+    db = get_client()  # captured now: the job runs after this request's context has been released
+    job, started = JOBS.start("demo:" + request.state.demo_sid, lambda: scripted_sync(db))
+    return {"started": started, "job": job.public()}
 
 
 @router.get("/sync/status")
-def sync_status(_user: str = Depends(require_user)) -> dict[str, Any]:
+def sync_status(request: Request, _user: str = Depends(require_user)) -> dict[str, Any]:
     last = state_repo.get_state(get_client(), "last_sync_at") or {}
-    return {"syncing": False, "last_sync_at": last.get("at"), "last_summary": last.get("summary"), "away": []}
+    job = JOBS.get("demo:" + request.state.demo_sid)
+    return {"syncing": bool(job and job.running), "last_sync_at": last.get("at"), "last_summary": last.get("summary"),
+            "last_error": None, "away": [], "job": job.public() if job else None}
 
 
 # ---- AI usage: sample history, no AI at all -------------------------------------------------------------------------

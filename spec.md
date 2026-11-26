@@ -154,7 +154,7 @@ Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules
 
 ## 8. Gemini rate limiter
 - Track per-minute calls in memory and per-day calls from `ai_usage` (count today's rows; day resets at midnight America/Los_Angeles).
-- Minute limit hit → pause, stream "Waiting Ns" to the UI, resume automatically.
+- Minute limit hit → pause, show "Waiting Ns" in the UI (the page polls the sync job), resume automatically.
 - Daily limit hit → stop calling Gemini; remaining emails get rule summaries with `summary_source='pending'`; processed first on the next sync after reset.
 - Gemini 429 → retry up to 3 times with exponential backoff (honor retry delay if provided), then treat as daily limit.
 - Priority when quota is low: unmatched-but-job-related replies > replies on tracked applications > confirmations.
@@ -195,7 +195,7 @@ Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules
 
 ## 10. API (FastAPI)
 - `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
-- `POST /sync` (streams progress via SSE) , `GET /sync/status`
+- `POST /sync` (starts a background sync job), `GET /sync/status` (the job's progress, polled every 2 s; last error)
 - `GET /applications` (filters, search, pagination), `POST /applications`, `GET /applications/{code}`, `PATCH /applications/{code}`
 - `GET /applications/{code}/timeline`
 - `GET /stats/overview`, `GET /stats/charts`, `GET /stats/insight`

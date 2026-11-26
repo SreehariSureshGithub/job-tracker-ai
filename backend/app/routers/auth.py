@@ -3,7 +3,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from .. import crypto, oauth, state_repo
+from .. import auth_sessions, crypto, oauth, state_repo
 from ..auth import is_allowed, require_user
 from ..config import get_settings
 from ..db import get_client
@@ -23,21 +23,22 @@ def login(request: Request):
     if s.auth_disabled:
         return _to_frontend("/")
     if not s.allowed_email or not s.session_secret:
-        raise HTTPException(500, "ALLOWED_EMAIL and SESSION_SECRET must be set in backend/.env")
+        raise HTTPException(500, "Sign-in is not configured on the server.")
     try:
         url, state, verifier = oauth.start(s)
     except RuntimeError as e:
-        raise HTTPException(500, str(e)) from e
-    request.session["oauth_state"] = state
-    request.session["oauth_verifier"] = verifier
+        raise HTTPException(500, "Sign-in is not configured on the server.") from e
+    # The state and PKCE verifier stay on the server; the cookie only carries a random id for this attempt.
+    request.session.clear()
+    request.session["oauth"] = auth_sessions.oauth_begin(state, verifier)
     return RedirectResponse(url, status_code=302)
 
 
 @router.get("/callback")
 def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
     s = get_settings()
-    expected_state = request.session.pop("oauth_state", None)
-    verifier = request.session.pop("oauth_verifier", None)
+    pending = auth_sessions.oauth_take(request.session.pop("oauth", None))
+    expected_state, verifier = pending if pending else (None, None)
 
     if error:  # e.g. user pressed Cancel on the consent screen
         return _to_frontend("/login", error="denied")
@@ -63,24 +64,25 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         state_repo.set_state(
             client,
             state_repo.TOKEN_KEY,
-            {"v": 1, "ciphertext": crypto.encrypt(result.refresh_token, s.session_secret)},
+            crypto.seal_token(result.refresh_token, s),
         )
     elif not state_repo.get_state(client, state_repo.TOKEN_KEY):
         return _to_frontend("/login", error="no_refresh_token")
 
     request.session.clear()  # fresh session on login
-    request.session["email"] = result.email
-    request.session["name"] = result.name
-    request.session["picture"] = result.picture
+    request.session["sid"] = auth_sessions.create(result.email, result.name, result.picture)
     return _to_frontend("/")
 
 
 @router.post("/logout")
 def logout(request: Request) -> dict:
+    """Ends this session on the server too: a copy of the old cookie no longer works."""
+    auth_sessions.revoke(request.session.get("sid"))
     request.session.clear()
     return {"ok": True}
 
 
 @router.get("/me")
 def me(request: Request, email: str = Depends(require_user)) -> dict:
-    return {"email": email, "name": request.session.get("name"), "picture": request.session.get("picture")}
+    rec = getattr(request.state, "user", None) or {}
+    return {"email": email, "name": rec.get("name"), "picture": rec.get("picture")}

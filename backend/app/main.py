@@ -5,43 +5,147 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
+from . import logs
 from .config import Settings, get_settings
+from .ratelimit import Limiter, client_ip
 from .routers import ai, applications, auth, extract, feed, gmail, review, stats, sync
+
+SESSION_DAYS = 30  # the cookie's lifetime; the server-side record also ends after 30 days (see auth_sessions)
+BODY_LIMIT = 64_000  # bytes per request body
+BODY_LIMITS = {"/extract-job": 256_000}  # pasted job text may be up to 50,000 characters
+AUTH_LIMIT = ("auth", 20, 60)  # sign-in attempts per address per minute
+_STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+class BodySizeLimit:
+    """Refuse request bodies over the limit with 413, whether or not they declare a Content-Length."""
+
+    def __init__(self, app, default: int = BODY_LIMIT, per_path: dict[str, int] | None = None):
+        self.app, self.default, self.per_path = app, default, per_path or {}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in _STATE_CHANGING:
+            return await self.app(scope, receive, send)
+        limit = self.per_path.get(scope["path"].rstrip("/"), self.default)
+        declared = dict(scope.get("headers") or []).get(b"content-length")
+        if declared and declared.isdigit() and int(declared) > limit:
+            return await self._too_large(scope, receive, send, limit)
+        body, more = b"", True
+        while more:
+            msg = await receive()
+            if msg["type"] == "http.disconnect":
+                return
+            body += msg.get("body", b"")
+            if len(body) > limit:
+                return await self._too_large(scope, receive, send, limit)
+            more = msg.get("more_body", False)
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+    @staticmethod
+    async def _too_large(scope, receive, send, limit):
+        await JSONResponse({"detail": f"Request too large (limit {limit // 1000} KB)."}, status_code=413)(scope, receive, send)
+
+
+def _security_headers(settings: Settings) -> dict[str, str]:
+    h = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",  # JSON only: nothing may load or frame it
+        # Personal data: never stored by a browser or a CDN (the Vercel rewrite honours upstream cache headers).
+        "Cache-Control": "no-store",
+    }
+    if not settings.is_local():
+        h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return h
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="Job Tracker AI (demo)" if settings.demo_mode else "Job Tracker AI")
+    logs.setup()
+    local = settings.is_local()
+    # The interactive API docs list every endpoint: only on a developer's machine.
+    app = FastAPI(
+        title="Job Tracker AI (demo)" if settings.demo_mode else "Job Tracker AI",
+        docs_url="/docs" if local else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if local else None,
+    )
+    frontend = settings.frontend_url.rstrip("/")
+
+    # Middleware runs outermost-last-added. Innermost first: turn any unexpected error into a JSON 500 with an error
+    # id (logged without personal data). Being inside CORS, the browser can read it instead of seeing "Failed to fetch".
+    @app.middleware("http")
+    async def json_errors(request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as e:  # noqa: BLE001
+            eid = logs.failure(f"{request.method} {request.url.path}", e)
+            return JSONResponse({"detail": f"Something went wrong on the server (error {eid}).", "error_id": eid}, status_code=500)
 
     if settings.demo_mode:
         _add_demo(app)
+    else:
+        app.state.auth_limits = Limiter()
+
+        @app.middleware("http")
+        async def limit_sign_in(request: Request, call_next):
+            if request.url.path in ("/auth/login", "/auth/callback"):
+                ip = client_ip(request.headers, request.client.host if request.client else None)
+                if (wait := app.state.auth_limits.allow(ip, *AUTH_LIMIT)) is not None:
+                    return JSONResponse({"detail": "Too many sign-in attempts. Try again in a minute."}, status_code=429,
+                                        headers={"Retry-After": str(int(wait) + 1)})
+            return await call_next(request)
 
     @app.middleware("http")
-    async def reject_foreign_origin(request: Request, call_next):
-        """CSRF defence in depth: state-changing requests from a browser must come from the frontend origin."""
-        origin = request.headers.get("origin")
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin and origin != settings.frontend_url.rstrip("/"):
-            return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+    async def require_own_origin(request: Request, call_next):
+        """CSRF defence in depth: a state-changing request must say it comes from the frontend origin. Browsers always
+        send Origin on these requests; one without it is not from our page."""
+        if request.method in _STATE_CHANGING:
+            origin = request.headers.get("origin")
+            if origin != frontend:
+                return JSONResponse({"detail": "Forbidden origin" if origin else "Missing Origin header"}, status_code=403)
         return await call_next(request)
 
-    # Signed, HttpOnly session cookie. An unset SESSION_SECRET falls back to a random per-process key,
-    # so sessions simply don't survive a restart (and login refuses to start without a real secret).
+    # Signed, HttpOnly cookie holding only random ids (see auth_sessions). An unset SESSION_SECRET is only possible
+    # on localhost (config refuses it elsewhere): then a random per-process key is used and sessions end on restart.
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.session_secret or secrets.token_urlsafe(32),
         session_cookie="jt_session",
-        max_age=60 * 60 * 24 * 14,
+        max_age=60 * 60 * 24 * SESSION_DAYS,
         same_site="lax",
         https_only=settings.frontend_url.startswith("https://"),
     )
+    app.add_middleware(BodySizeLimit, default=BODY_LIMIT, per_path=BODY_LIMITS)
 
-    # CORS limited to the frontend origin only (added last so it wraps everything, incl. error responses).
+    headers = _security_headers(settings)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for k, v in headers.items():
+            if k == "Content-Security-Policy" and request.url.path in ("/docs", "/openapi.json"):
+                continue  # the local docs page loads its own scripts
+            response.headers.setdefault(k, v)
+        return response
+
+    # CORS limited to the frontend origin only (added last so it wraps everything, incl. the JSON errors above).
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.frontend_url.rstrip("/")],
+        allow_origins=[frontend],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH"],
-        allow_headers=["*"],
+        allow_headers=["Content-Type", "X-Demo-Session"],
         expose_headers=["Retry-After"],
     )
 
@@ -82,7 +186,11 @@ def _add_demo(app: FastAPI) -> None:
             return await call_next(request)
         pool, lim = app.state.demo_pool, app.state.demo_limits
         ip = ds.client_ip(request.headers, request.client.host if request.client else None)
-        sid = ds.visitor_id(request.headers.get("x-demo-session"), ip)
+        sid = ds.visitor_id(request.headers.get("x-demo-session"))
+        if sid is None:
+            if request.method == "GET" and request.url.path == "/auth/login":  # a plain link, not an API call
+                return await call_next(request)
+            return JSONResponse({"detail": "Missing or invalid X-Demo-Session header."}, status_code=400)
 
         def too_many(wait: float, what: str) -> JSONResponse:
             return JSONResponse({"detail": f"Demo limit reached ({what}). Try again in {int(wait // 60) + 1} min."},
@@ -97,11 +205,16 @@ def _add_demo(app: FastAPI) -> None:
             if request.method == method and pattern.match(request.url.path):
                 if (wait := lim.allow(sid, rule, limit, window)) is not None:
                     return too_many(wait, rule)
-        db = pool.get(sid)
+        try:
+            db = pool.get(sid)
+        except ds.PoolFull:
+            return JSONResponse({"detail": "The demo is busy right now. Try again in a few minutes."}, status_code=503,
+                                headers={"Retry-After": "300"})
         if request.method == "POST" and ds.RULES[0][2].match(request.url.path) and len(db.tables["applications"]) >= ds.MAX_APPLICATIONS:
             return JSONResponse({"detail": f"The demo holds at most {ds.MAX_APPLICATIONS} applications. Reset it to start over."},
                                 status_code=422)
         request.state.demo_sid = sid
+        request.state.demo_db = db
         token = ds.use_store(db)
         try:
             return await call_next(request)

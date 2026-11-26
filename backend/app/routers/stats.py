@@ -45,8 +45,18 @@ def actions(_user: str = Depends(require_user)) -> dict:
 
 
 @router.get("/insight")
-def insight(refresh: bool = False, _user: str = Depends(require_user)) -> dict:
+def insight(_user: str = Depends(require_user)) -> dict:
     """This week's one-line insight (cached per week). Built from aggregated numbers only."""
+    return _insight(refresh=False)
+
+
+@router.post("/insight/refresh")
+def refresh_insight(_user: str = Depends(require_user)) -> dict:
+    """A fresh insight (may spend one AI call): a POST, so a link on another site cannot trigger it."""
+    return _insight(refresh=True)
+
+
+def _insight(*, refresh: bool) -> dict:
     from .. import insights, state_repo
     from ..ai import AiService
 

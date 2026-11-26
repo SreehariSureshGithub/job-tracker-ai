@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -60,7 +61,7 @@ def mark_read(body: ReadIn, _user: str = Depends(require_user)) -> dict[str, Any
 
 @router.get("/activity")
 def activity(
-    limit: int = Query(80, ge=1, le=300), before: str | None = None, _user: str = Depends(require_user)
+    limit: int = Query(80, ge=1, le=300), before: datetime | None = None, _user: str = Depends(require_user)
 ) -> dict[str, Any]:
     """Everything that happened, newest first: application changes (with who made them), e-mails in and out, review
     decisions. Page with ?before=<the last item's `at`>."""
@@ -69,7 +70,7 @@ def activity(
 
     def page(q, col):
         q = q.order(col, desc=True).limit(limit)
-        return (q.lt(col, before) if before else q).execute().data
+        return (q.lt(col, before.isoformat()) if before else q).execute().data
 
     log = page(client.table("activity_log").select("id,app_code,actor,action,changes,created_at"), "created_at")
     emails = page(client.table("emails").select(_EMAIL_COLS).not_.is_("received_at", "null"), "received_at")

@@ -51,7 +51,10 @@ def demo(monkeypatch):
     monkeypatch.setattr(requests.Session, "request", _no_network)
     import supabase
 
+    from app.demo import router as demo_router
+
     monkeypatch.setattr(supabase, "create_client", _no_network)
+    monkeypatch.setattr(demo_router, "PAUSE", 0)  # the scripted sync without its cosmetic pauses
     app = create_app()
     yield app
     config.get_settings.cache_clear()
@@ -60,6 +63,21 @@ def demo(monkeypatch):
 
 def visitor(app, sid="visitor-aaaaaaaaaaaaaaaa", ip="203.0.113.7"):
     return TestClient(app, headers={"X-Demo-Session": sid, "Origin": ORIGIN, "X-Forwarded-For": ip})
+
+
+def finished_sync(c, timeout=10.0):
+    """Start a sync and poll /sync/status (as the page does) until its job has finished."""
+    import time
+
+    r = c.post("/sync")
+    assert r.status_code == 202, r.text
+    job_id, deadline = r.json()["job"]["id"], time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = c.get("/sync/status").json()["job"]
+        if job and job["id"] == job_id and not job["running"]:
+            return job
+        time.sleep(0.02)
+    raise AssertionError("the demo sync did not finish")
 
 
 # ---- isolation from real services ----------------------------------------------------------------------------------
@@ -83,9 +101,9 @@ def test_every_screen_works_without_network_or_supabase(demo):
     assert c.post("/notifications/read", json={"ids": ["followups"]}).status_code == 200
     item = c.get("/review").json()["items"][0]
     assert c.post(f"/review/{item['id']}/resolve", json={"action": "dismiss"}).status_code == 200
-    body = c.post("/sync").text
-    assert '"type": "done"' in body and '"new_messages": 2' in body
-    assert '"new_messages": 0' in c.post("/sync").text  # the scripted mail arrives once
+    job = finished_sync(c)
+    assert job["error"] is None and job["summary"]["new_messages"] == 2 and job["progress"] == {"done": 2, "total": 2}
+    assert finished_sync(c)["summary"]["new_messages"] == 0  # the scripted mail arrives once
     assert c.post("/auth/logout").status_code == 200
 
 
@@ -187,15 +205,42 @@ def test_visitors_have_private_copies_and_reset_restores_the_seed(demo):
 
 def test_idle_copies_expire_and_the_pool_is_capped():
     t = [0.0]
-    pool = sessions.Pool(idle=60, cap=2, clock=lambda: t[0])
+    pool = sessions.Pool(idle=600, cap=2, clock=lambda: t[0], active=60)
     first = pool.get("a" * 16)
     first.tables["applications"][0]["notes"] = "edited"
     t[0] = 30
     assert pool.get("a" * 16) is first  # still within the idle window
-    t[0] = 200
+    t[0] = 1000
     assert pool.get("a" * 16).tables["applications"][0]["notes"] != "edited"  # idle too long: fresh copy
-    pool.get("b" * 16), pool.get("c" * 16)
-    assert len(pool.sessions) == 2 and "a" * 16 not in pool.sessions  # least recently used dropped
+    t[0] = 1100
+    pool.get("b" * 16)
+    t[0] = 1200
+    pool.get("c" * 16)
+    assert len(pool.sessions) == 2 and "a" * 16 not in pool.sessions  # least recently used (and not active) dropped
+
+
+def test_a_copy_in_active_use_is_never_evicted_to_make_room(demo):
+    """Someone rotating visitor ids cannot push active visitors out: when every copy is in use, the newcomer waits."""
+    t = [0.0]
+    demo.state.demo_pool = sessions.Pool(cap=2, clock=lambda: t[0], active=300)
+    a, b = visitor(demo, "visitor-aaaaaaaaaaaaaaaa"), visitor(demo, "visitor-bbbbbbbbbbbbbbbb", ip="203.0.113.9")
+    row = a.get("/applications/APP-003").json()
+    a.patch("/applications/APP-003", json={"notes": "mine", "expected_updated_at": row["updated_at"]})
+    b.get("/applications")
+    t[0] = 100
+    late = visitor(demo, "visitor-cccccccccccccccc", ip="203.0.113.10").get("/applications")
+    assert late.status_code == 503 and late.headers["Retry-After"] == "300"
+    assert a.get("/applications/APP-003").json()["notes"] == "mine"
+    t[0] = 1000  # both copies now idle for over five minutes: the least recently used one makes room
+    assert visitor(demo, "visitor-cccccccccccccccc", ip="203.0.113.10").get("/applications").status_code == 200
+
+
+def test_a_request_without_a_visitor_id_is_refused_not_given_a_shared_copy(demo):
+    anon = TestClient(demo, headers={"Origin": ORIGIN, "X-Forwarded-For": "203.0.113.7"})
+    assert anon.get("/applications").status_code == 400
+    assert TestClient(demo, headers={"X-Demo-Session": "ip-0123456789abcdef01234567!", "Origin": ORIGIN}).get("/applications").status_code == 400
+    assert anon.get("/health").status_code == 200
+    assert anon.get("/auth/login", follow_redirects=False).status_code == 302  # a plain link from the page still works
 
 
 def test_adding_applications_is_rate_limited_per_visitor(demo):
@@ -215,14 +260,14 @@ def test_sync_and_reset_are_rate_limited(demo):
 
 
 def test_new_visitors_per_address_are_limited_and_the_limit_lifts_by_itself(demo):
-    """A shared office connection gets 100 new visitors an hour; past that, new visitors wait, and once the hour
+    """A shared office connection gets 30 new visitors an hour; past that, new visitors wait, and once the hour
     has passed they get in again without a restart (an address used to stay blocked until the server restarted)."""
     t = [0.0]
     demo.state.demo_limits = sessions.Limiter(clock=lambda: t[0])
     ip = "198.51.100.9"
     assert visitor(demo, "health-only-visitor-01", ip=ip).get("/health").status_code == 200  # health is exempt
-    codes = [visitor(demo, f"office-visitor-{i:08d}", ip=ip).get("/applications").status_code for i in range(101)]
-    assert codes[:100] == [200] * 100 and codes[100] == 429
+    codes = [visitor(demo, f"office-visitor-{i:08d}", ip=ip).get("/applications").status_code for i in range(31)]
+    assert codes[:30] == [200] * 30 and codes[30] == 429
     blocked = visitor(demo, "office-visitor-late-0001", ip=ip).get("/applications")
     assert blocked.status_code == 429 and 0 < int(blocked.headers["Retry-After"]) <= 3601
     assert visitor(demo, "office-visitor-00000003", ip=ip).get("/applications").status_code == 200  # existing visitors carry on

@@ -4,7 +4,7 @@
 
 Built by Sreehari Suresh to run his own AI-engineer job search in the UAE (170+ applications tracked).
 
-**Tech stack:** FastAPI · Python · Next.js · TypeScript · Tailwind · Supabase (Postgres) · Gemini · Gmail API · Google OAuth · SSE
+**Tech stack:** FastAPI · Python · Next.js · TypeScript · Tailwind · Supabase (Postgres) · Gemini · Gmail API · Google OAuth
 
 A personal job-search tracker that reads your Gmail, works out what each recruiter e-mail means, and keeps every
 application's status, follow-ups and next steps up to date on its own. Cheap deterministic rules handle most mail,
@@ -42,8 +42,9 @@ flowchart LR
   subgraph Browser
     UI["Next.js app<br/>(dashboard, board, review,<br/>notifications, activity)"]
   end
+  PROXY["Vercel: /api/* rewrite<br/>(same origin as the app)"]
   subgraph Backend["FastAPI backend"]
-    API["REST API + sync stream (SSE)"]
+    API["REST API + sync job<br/>(progress polled every 2 s)"]
     SYNC["Sync pipeline<br/>pre-filter → match → rules"]
     AI["AI fallback<br/>rate limiter + redaction"]
   end
@@ -52,7 +53,7 @@ flowchart LR
   GEMINI["Gemini<br/>(only when rules are unsure)"]
   CLAUDE["Claude<br/>(Supabase connector)"]
 
-  UI -- "session cookie, CORS-locked" --> API
+  UI -- "first-party session cookie" --> PROXY --> API
   API --> SYNC
   SYNC -- "list + read mail" --> GMAIL
   SYNC -- "unsure e-mails" --> AI --> GEMINI
@@ -87,10 +88,22 @@ decides those for free and only when it is sure. Everything else is stored as **
 ### Rate limiter
 Gemini's free tier has per-minute and per-day quotas. The limiter tracks calls per minute in memory and per day from
 the `ai_usage` table, with the day resetting at midnight Los Angeles time (Google's quota day, including the 25-hour
-day when daylight saving ends). Hitting the minute limit pauses the sync and streams "resuming in 0:42" to the UI.
+day when daylight saving ends). Hitting the minute limit pauses the sync and shows "resuming in 0:42" in the UI.
 Hitting the daily limit stops AI calls for the day. A 429 is retried with backoff (honouring the server's delay), then
 counts as the daily limit. When quota is low, unmatched job replies go first, then replies on tracked applications,
 then confirmations. Every call is logged, and Settings shows the usage meter.
+
+### Prompt injection
+E-mail is untrusted input. The tests assume the worst, a Gemini that obeys every instruction an e-mail contains
+(`tests/fixtures/adversarial_emails.json`), and check that nothing wrong can follow:
+- the answer format has no "Offer" class, and extra keys ("status", "app_code") are ignored;
+- the e-mail sits between boundaries carrying a random code it cannot fake, and marker-like text in it is removed;
+- a status changes on a match outside the application's own thread only when Gmail verified the sender's domain
+  (DMARC, or aligned DKIM/SPF, read from Gmail's own `Authentication-Results` header), so "From: hr@company" written
+  by anyone else changes nothing. 99% of the real mail linked to applications passes this check;
+- the AI's reading of an e-mail outside a tracked thread is only a suggestion in Needs review;
+- an interview time is kept only when the e-mail itself states that date, within the next 180 days;
+- nothing else is in the prompt to leak: one redacted e-mail and the sender's domain.
 
 ### Coexistence with Claude
 The same `applications` table is edited by the app, by you in the UI, and by Claude through the Supabase connector.
@@ -123,6 +136,23 @@ The public demo is a separate deployment of the same code, not a mode of the rea
 - Each visitor gets a private copy of the seed (reset on demand, dropped after an hour idle), with per-visitor rate
   limits. Sync is scripted, the insight is the template, and link extraction only works for four sample links.
 
+### Security
+- **Sign-in:** Google OAuth with PKCE; only `ALLOWED_EMAIL` (verified) gets a session. The cookie (HttpOnly, Secure,
+  SameSite=Lax) holds only a random id; the session lives on the server, ends on logout (a copied cookie stops
+  working), after 14 days unused, and 30 days after sign-in at the latest.
+- **One origin:** the browser calls `/api` on the frontend's own domain, which Vercel rewrites to the backend, so the
+  cookie is first-party. Every state-changing request must carry the frontend's `Origin`.
+- **Secrets:** outside localhost the backend refuses to start with a missing, short or placeholder `SESSION_SECRET`
+  or `TOKEN_ENCRYPTION_KEY`. The Gmail refresh token is encrypted with its own key and never logged or returned.
+- **Fetching job links (SSRF):** http(s) on standard ports only; the host must resolve only to public addresses
+  (IPv4 hidden in IPv6 included); the connection goes to the address that was checked, so DNS rebinding cannot swap
+  in an internal one; every redirect is re-checked; 15 s and 1.5 MB at most.
+- **Limits and headers:** request bodies are capped (64 KB), text fields have lengths, sign-in is rate limited, and
+  both apps send HSTS, a CSP, `X-Frame-Options: DENY` and `nosniff`. API responses are `no-store`.
+- **Errors and logs:** an unexpected error returns a JSON 500 with an error id; the log line holds the exception type
+  and code location only (never messages, e-mail text, tokens or query strings). A failed sync is shown in the app
+  until a later sync succeeds.
+
 ### Privacy: no real data in the repository
 - Test fixtures and the demo seed use invented names, `.example` domains and placeholder phone numbers.
 - The git history was rewritten early on so that no real names, companies or addresses appear in any commit.
@@ -140,6 +170,7 @@ The public demo is a separate deployment of the same code, not a mode of the rea
 | Small hand-labelled set (57 e-mails): decided by rules alone | **82%** (47), and **all 47 correct** |
 | Same set: the rules' answer, counting the e-mails they would pass to Gemini | right for **95%** (54 of 57) |
 | Status-precedence rules | **432 combinations tested exhaustively** |
+| Real mail linked to applications whose sender Gmail verified (DMARC / DKIM / SPF) | **99%** (176 / 178) |
 
 Accuracy per class is printed by `pytest tests/test_spec_section11.py -s`. The labelled set has no "Recruiter
 Reply" examples yet: those are the e-mails that usually go to Gemini, so Gemini's own accuracy is not measured here.
@@ -159,7 +190,8 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
    python -m venv .venv
    .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
    pip install -r requirements-dev.txt
-   cp .env.example .env              # fill in Supabase, Google, ALLOWED_EMAIL, SESSION_SECRET, optional GEMINI_API_KEY
+   cp .env.example .env              # fill in Supabase, Google, ALLOWED_EMAIL, SESSION_SECRET, TOKEN_ENCRYPTION_KEY,
+                                     # optional GEMINI_API_KEY
    uvicorn app.main:app --reload --port 8000
    pytest
    ```
@@ -172,6 +204,51 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
    ```
 
 Never commit `.env*` files other than the `.env.example` templates.
+
+## Deploy (Render + Vercel)
+
+| Service | Settings |
+|---|---|
+| Render, real backend | `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://<frontend>/api/auth/callback`, `ALLOWED_EMAIL`, `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY` (two different random values of 48+ characters), `FRONTEND_URL=https://<frontend>`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_THINKING_LEVEL`, `GEMINI_RPM_LIMIT`, `GEMINI_RPD_LIMIT`, `GHOSTED_AFTER_DAYS`, `FOLLOW_UP_AFTER_DAYS`, optional `OWN_NAME`, `PYTHON_VERSION`. Never `AUTH_DISABLED` or `DEMO_MODE`. |
+| Render, demo backend | `DEMO_MODE=true`, `FRONTEND_URL=https://<demo frontend>`, `PYTHON_VERSION`. Nothing else (it refuses to start with any real credential). |
+| Vercel, real frontend | `NEXT_PUBLIC_API_URL=/api`, `API_PROXY_TARGET=https://<backend>.onrender.com`, `NEXT_PUBLIC_DEMO_URL` |
+| Vercel, demo frontend | `NEXT_PUBLIC_DEMO=true`, `NEXT_PUBLIC_API_URL=https://<demo backend>.onrender.com` |
+
+`NEXT_PUBLIC_*` values end up in the public JavaScript bundle, so they never hold a secret. Use the same
+`TOKEN_ENCRYPTION_KEY` locally and in production, or each side asks you to reconnect Gmail after the other stored the
+token.
+
+**Rolling back.** Render: the service's Events page lists every deploy; "Rollback" on an earlier one redeploys that
+build (turn auto-deploy off on the real service to choose when to deploy). Vercel: Deployments, then "Instant Rollback"
+(or "Promote" on an earlier deployment). A bad migration is never edited or deleted: take a backup first, then undo it
+with a new forward migration (for example, re-adding the previous check constraint), shown and applied like any other.
+
+## Backups
+
+The data lives only in Supabase, so back it up yourself; do not count on the free plan's own backups.
+Never put a backup in this repository or in a GitHub Actions artifact (artifacts of a public repository can be
+downloaded by any signed-in GitHub user).
+
+- **Weekly `pg_dump`** (needs the PostgreSQL 17 client tools; the database runs Postgres 17), scheduled with Windows Task
+  Scheduler into a folder outside the repository. The password is read from `%APPDATA%\postgresql\pgpass.conf`, so it
+  is not in the script:
+  ```powershell
+  # backup.ps1 (kept next to the backups, outside the repository)
+  $dir = "E:\Job Tracker Backups"
+  $file = Join-Path $dir ("jobtracker_{0}.dump" -f (Get-Date -Format "yyyy-MM-dd_HHmm"))
+  & "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" --host=<session-pooler-host> --port=5432 `
+      --username=postgres.<project-ref> --dbname=postgres --schema=public --format=custom --no-owner --no-privileges --file=$file
+  if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
+  Get-ChildItem $dir -Filter "jobtracker_*.dump" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 12 | Remove-Item
+  ```
+- **Before every migration:** run the same script once by hand.
+- **Without the client tools:** `python -m scripts.export_backup "E:\Job Tracker Backups"` (from `backend/`) writes a
+  read-only JSON export of every table.
+- **Restore** (test it once into a throwaway project): apply `supabase/migrations/` to the new project, then
+  ```powershell
+  $env:PGOPTIONS = "-c session_replication_role=replica"   # triggers off while loading: the activity log stays as it was
+  & "C:\Program Files\PostgreSQL\17\bin\pg_restore.exe" --data-only --no-owner --no-privileges --dbname "<new project connection string>" <file>.dump
+  ```
 
 ## Run the demo
 
@@ -197,6 +274,8 @@ menu restores the original data.
 - **Single-user by design.** One allowed Google account; the schema has no per-user separation.
 - **Gmail testing-mode tokens expire after about 7 days**, so Gmail needs reconnecting weekly until the Google app is
   verified for production.
+- **Sign-in through the Vercel rewrite is verified only locally** (Next's own proxy). The first production deploy
+  must confirm sign-in and a full sync through `/api` before the real data is used there.
 - **Ideas for next:** calendar invites for scheduled interviews, configurable follow-up and ghosting thresholds,
   CSV export, and push notifications for interview invites.
 

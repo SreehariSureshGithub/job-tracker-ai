@@ -139,71 +139,7 @@ def test_what_the_insight_prompt_contains_is_only_the_numbers():
     assert "Co A0" not in prompt and "hr@co.example" not in prompt and '"applied_this_week": 6' in prompt
 
 
-# ---- extraction: URL safety ----------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("url,ips", [
-    ("http://127.0.0.1/admin", ["127.0.0.1"]),
-    ("http://localhost:8000/", ["127.0.0.1"]),
-    ("http://internal.example/", ["10.0.0.5"]),
-    ("http://metadata.example/", ["169.254.169.254"]),
-    ("http://v6.example/", ["::1"]),
-    ("http://mapped.example/", ["::ffff:192.168.1.1"]),
-    ("http://mixed.example/", ["93.184.216.34", "192.168.0.10"]),  # one private answer is enough to refuse
-])
-def test_private_and_internal_addresses_are_refused(url, ips):
-    with pytest.raises(extract.ExtractError):
-        extract.check_url(url, resolve=lambda h: ips)
-
-
-@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://x.example/a", "http://user:pw@x.example/", "http://x.example:6379/", "javascript:alert(1)"])
-def test_only_plain_web_urls_are_allowed(url):
-    with pytest.raises(extract.ExtractError):
-        extract.check_url(url, resolve=lambda h: ["93.184.216.34"])
-
-
-def test_a_public_url_is_allowed():
-    assert extract.check_url("https://careers.globex.example/jobs/1", resolve=lambda h: ["93.184.216.34"])
-
-
-class R:
-    def __init__(self, status, body=b"", headers=None, encoding="utf-8"):
-        self.status_code, self._body, self.headers, self.encoding = status, body, headers or {"Content-Type": "text/html"}, encoding
-
-    def iter_content(self, n):
-        yield self._body
-
-
-class S:
-    def __init__(self, responses):
-        self.responses, self.urls = list(responses), []
-
-    def get(self, url, **kw):
-        assert kw["allow_redirects"] is False
-        self.urls.append(url)
-        return self.responses.pop(0)
-
-
-def test_a_redirect_to_a_private_address_is_refused():
-    ips = {"jobs.example": ["93.184.216.34"], "evil.example": ["10.0.0.1"]}
-    s = S([R(302, headers={"Location": "http://evil.example/x"})])
-    with pytest.raises(extract.ExtractError):
-        extract.fetch_page("https://jobs.example/1", session=s, resolve=lambda h: ips[h])
-    assert s.urls == ["https://jobs.example/1"]
-
-
-def test_redirects_are_followed_a_few_times_then_refused():
-    s = S([R(302, headers={"Location": "/next"})] * 10)
-    with pytest.raises(extract.ExtractError, match="Too many"):
-        extract.fetch_page("https://jobs.example/1", session=s, resolve=lambda h: ["93.184.216.34"])
-
-
-def test_non_html_and_errors_are_refused():
-    with pytest.raises(extract.ExtractError):
-        extract.fetch_page("https://jobs.example/cv.pdf", session=S([R(200, headers={"Content-Type": "application/pdf"})]),
-                           resolve=lambda h: ["93.184.216.34"])
-    with pytest.raises(extract.ExtractError, match="999"):
-        extract.fetch_page("https://www.linkedin.com/jobs/view/1", session=S([R(999)]), resolve=lambda h: ["93.184.216.34"])
+# URL safety (SSRF) is tested in test_ssrf.py.
 
 
 # ---- extraction: fields --------------------------------------------------------------------------------------------

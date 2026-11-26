@@ -133,11 +133,30 @@ export type AiUsage = {
   demo?: boolean;
 };
 
+/** A sync running (or just finished) on the server; the page polls /sync/status for it. */
+export type SyncJob = {
+  id: string;
+  running: boolean;
+  started_at: string;
+  finished_at: string | null;
+  first_run: boolean;
+  progress: { done: number; total: number } | null;
+  /** the AI limiter is pausing the sync for this many more seconds */
+  ai_wait: { seconds: number; reason: "minute" | "retry" } | null;
+  warning: string | null;
+  error: { message: string; reconnect_required: boolean } | null;
+  summary: SyncSummary | null;
+  away: AwayItem[];
+};
+
 export type SyncStatus = {
   syncing: boolean;
   last_sync_at: string | null;
   last_summary: SyncSummary | null;
+  /** the last sync failed (and none has succeeded since) */
+  last_error?: { at: string; message: string; error_id: string | null } | null;
   away: AwayItem[];
+  job?: SyncJob | null;
 };
 
 export type ReviewType = "unmatched_email" | "blocked_status_change" | "conflict" | "new_application";

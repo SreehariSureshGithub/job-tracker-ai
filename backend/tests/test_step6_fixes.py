@@ -109,9 +109,9 @@ def test_rejections_and_interviews_from_mailers_still_count():
 # ---- the prompt --------------------------------------------------------------------------------------------------
 
 
-def test_prompt_v2_rules_out_the_automated_mail_that_was_misread():
+def test_the_prompt_rules_out_the_automated_mail_that_was_misread():
     p = load_prompt()
-    assert PURPOSE == "classify:v2"
+    assert PURPOSE == "classify:v3"  # v3 kept every v2 rule and only changed the boundary around the e-mail
     for phrase in ("NEVER Recruiter Reply", "candidate profile", "match scores", "we have received your application",
                    "platform marketing", "When unsure whether a person wrote it"):
         assert phrase in p, phrase

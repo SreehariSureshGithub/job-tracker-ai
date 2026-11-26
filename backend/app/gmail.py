@@ -31,7 +31,7 @@ def load_refresh_token(client, s: Settings) -> str | None:
     stored = state_repo.get_state(client, state_repo.TOKEN_KEY)
     if not stored:
         return None
-    return crypto.decrypt(stored["ciphertext"], s.session_secret)
+    return crypto.open_token(stored, s)
 
 
 def get_credentials(client, s: Settings) -> Credentials:
@@ -102,6 +102,7 @@ class MailMeta:
     received_at: datetime  # UTC (for sent mail: when it was sent)
     labels: list[str]
     to_header: str = ""  # To + Cc (recipients), used for sent mail
+    auth_results: str = ""  # Gmail's own (topmost) Authentication-Results header: was the sender verified? (trust.py)
 
     @property
     def is_sent(self) -> bool:
@@ -157,6 +158,7 @@ def _meta(msg: dict[str, Any]) -> MailMeta:
         received_at=datetime.fromtimestamp(ms / 1000, tz=timezone.utc),
         labels=msg.get("labelIds", []),
         to_header=", ".join(h for h in (_header(msg, "To"), _header(msg, "Cc")) if h),
+        auth_results=_header(msg, "Authentication-Results"),  # the first one listed is the one Gmail added
     )
 
 
@@ -234,7 +236,7 @@ class GmailSource:
 
     def metadata(self, ids: list[str]) -> dict[str, MailMeta]:
         """From / Subject / date / labels for many messages."""
-        raw = self._batch_get(ids, format="metadata", metadataHeaders=["From", "Subject", "To", "Cc"])
+        raw = self._batch_get(ids, format="metadata", metadataHeaders=["From", "Subject", "To", "Cc", "Authentication-Results"])
         return {i: _meta(m) for i, m in raw.items()}
 
     def fetch_full(self, ids: list[str]) -> dict[str, tuple[MailMeta, MailBody]]:

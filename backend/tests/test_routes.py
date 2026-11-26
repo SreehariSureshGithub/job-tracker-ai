@@ -27,7 +27,7 @@ def client(monkeypatch):
     from app.main import app
 
     monkeypatch.setattr(routes, "get_client", lambda: object())
-    yield TestClient(app)
+    yield TestClient(app, headers={"Origin": "http://localhost:3000"})
     config.get_settings.cache_clear()
 
 
@@ -37,7 +37,8 @@ def test_requires_auth_when_bypass_off(monkeypatch):
     from app.main import app
 
     assert TestClient(app).get("/applications").status_code == 401
-    assert TestClient(app).patch("/applications/APP-001", json={"notes": "x", "expected_updated_at": "t"}).status_code == 401
+    c = TestClient(app, headers={"Origin": "http://localhost:3000"})
+    assert c.patch("/applications/APP-001", json={"notes": "x", "expected_updated_at": "t"}).status_code == 401
     config.get_settings.cache_clear()
 
 

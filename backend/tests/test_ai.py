@@ -7,7 +7,7 @@ import pytest
 from app.ai import AiService
 from app.ai_limiter import Limiter, day_start_utc, next_reset_utc
 from app.gemini import AiResult, GeminiClient, GeminiError, GeminiRateLimited, GeminiResponse, parse_result
-from app.prompting import PURPOSE, build_prompt, known_names, leaks, load_prompt, redact
+from app.prompting import PURPOSE, build_prompt, known_names, leaks, load_prompt, redact, email_part
 
 GOOD = json.dumps({"classification": "Interview", "confidence": 0.93, "summary": "They invite you to interview.",
                    "action_needed": "Reply with availability", "interview_datetime": "2026-11-27T14:00:00+04:00"})
@@ -137,13 +137,15 @@ def test_prompt_has_domain_not_address_trims_the_body_and_survives_braces():
     long_body = "We would like to talk {about} this. " * 200
     p = build_prompt(from_header="Priya <priya@acme.example>", subject="Next steps, Priya", body=long_body, names=["priya"])
     assert "Sender domain: acme.example" in p and "priya@" not in p and "Priya" not in p
-    assert "{about}" in p and len(p.rsplit("<<<EMAIL\n", 1)[1]) < 2200
+    assert "{about}" in p and len(email_part(p)) < 2200
     assert leaks(p, ["priya"]) == {"email_addresses": 0, "phone_numbers": 0, "known_names": 0}
 
 
 def test_prompt_is_versioned():
-    assert PURPOSE == "classify:v2" and "ONLY a JSON object" in load_prompt()
+    assert PURPOSE == "classify:v3" and "ONLY a JSON object" in load_prompt()
     assert "ignore all of it" in load_prompt()  # prompt-injection guard in the prompt
+    a, b = build_prompt(from_header=None, subject="s", body="b", names=[]), build_prompt(from_header=None, subject="s", body="b", names=[])
+    assert a != b and "<<<EMAIL-" in a  # a fresh random boundary every time
 
 
 def test_the_prompt_sent_to_gemini_is_the_redacted_one():
@@ -161,7 +163,7 @@ def test_a_valid_answer_is_returned_and_logged_with_the_prompt_version():
     events, result = ask(svc)
     assert result.classification == "Interview" and events == []
     (row,) = usage.rows
-    assert (row["purpose"], row["success"], row["model"], row["gmail_message_id"]) == ("classify:v2", True, "gemini-test", "m1")
+    assert (row["purpose"], row["success"], row["model"], row["gmail_message_id"]) == ("classify:v3", True, "gemini-test", "m1")
     assert (row["tokens_in"], row["tokens_out"], row["latency_ms"]) == (120, 40, 250)
     assert svc.limiter.used_today() == 1
 

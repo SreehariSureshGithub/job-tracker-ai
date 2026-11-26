@@ -5,25 +5,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
-import { API_URL, api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
-import { authReady } from "@/lib/auth-ready";
-import { demoHeaders } from "@/lib/demo";
-import type { AwayItem, SyncStatus, SyncSummary } from "@/lib/types";
+import type { AwayItem, SyncJob, SyncStatus, SyncSummary } from "@/lib/types";
 
 /** Opening the app syncs automatically unless the last successful sync was this recent. */
 const AUTO_SYNC_AFTER_MIN = 10;
-
-type SyncEvent =
-  | { type: "start"; first_run: boolean }
-  | { type: "listed"; in_mailbox: number; new: number; relevant: number; backlog?: number; total?: number }
-  | { type: "ai_wait"; seconds: number; reason: "minute" | "retry" }
-  | { type: "ai_resume" }
-  | { type: "progress"; done: number; total: number }
-  | { type: "warning"; message: string }
-  | { type: "busy"; message: string }
-  | { type: "error"; message: string; reconnect_required: boolean }
-  | { type: "done"; summary: SyncSummary; away: AwayItem[] };
+/** While a sync runs on the server, its progress is read this often. */
+const POLL_MS = 2000;
 
 export type SyncCtx = {
   syncing: boolean;
@@ -47,32 +36,16 @@ export function useSync(): SyncCtx {
   return v;
 }
 
-/** Reads a Server-Sent Events body and calls `onEvent` for every `data:` message. */
-async function readEvents(res: Response, onEvent: (e: SyncEvent) => void) {
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let i: number;
-    while ((i = buf.indexOf("\n\n")) >= 0) {
-      const block = buf.slice(0, i);
-      buf = buf.slice(i + 2);
-      const data = block
-        .split("\n")
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).trim())
-        .join("");
-      if (data) onEvent(JSON.parse(data) as SyncEvent);
-    }
-  }
-}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The sync runs on the server as a background job (it carries on if this tab closes). POST /sync starts it, then this
+ * provider reads /sync/status every 2 s and shows the job's progress, rate-limit pause and outcome.
+ */
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const running = useRef(false);
+  const watching = useRef<string | null>(null); // the job id being followed
+  const handled = useRef<Set<string>>(new Set()); // finished jobs whose outcome has been shown
   const [syncing, setSyncing] = useState(false);
   const [progress, setProgress] = useState<SyncCtx["progress"]>(null);
   const [firstRun, setFirstRun] = useState(false);
@@ -81,13 +54,6 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<SyncCtx["error"]>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [aiWait, setAiWait] = useState<SyncCtx["aiWait"]>(null);
-
-  const applyStatus = useCallback((s: SyncStatus) => {
-    setLastSyncAt(s.last_sync_at);
-    setLastSummary(s.last_summary);
-    return s;
-  }, []);
-  const loadStatus = useCallback(() => api<SyncStatus>("/sync/status").then(applyStatus), [applyStatus]);
 
   const celebrate = useCallback(
     (items: AwayItem[]) => {
@@ -107,57 +73,106 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     [router],
   );
 
-  const run = useCallback(async () => {
-    if (running.current) return;
-    running.current = true;
-    setSyncing(true);
-    setProgress(null);
-    setError(null);
-    setWarning(null);
-    try {
-      await authReady;
-      const res = await fetch(`${API_URL}/sync`, { method: "POST", credentials: "include", headers: demoHeaders() });
-      if (res.status === 401) {
-        window.location.replace("/login");
-        return;
-      }
-      if (!res.ok || !res.body) throw new Error(`Sync failed (${res.status})`);
-      await readEvents(res, (ev) => {
-        if (ev.type === "start") setFirstRun(ev.first_run);
-        else if (ev.type === "listed") setProgress({ done: 0, total: ev.total ?? ev.relevant });
-        else if (ev.type === "ai_wait") setAiWait({ seconds: ev.seconds, at: Date.now(), reason: ev.reason });
-        else if (ev.type === "ai_resume") setAiWait(null);
-        else if (ev.type === "progress") setProgress({ done: ev.done, total: ev.total });
-        else if (ev.type === "warning" || ev.type === "busy") setWarning(ev.message);
-        else if (ev.type === "error") setError({ message: ev.message, reconnect: ev.reconnect_required });
-        else if (ev.type === "done") {
-          setLastSummary(ev.summary);
-          celebrate(ev.away);
-          if (ev.summary.applications_updated > 0) window.dispatchEvent(new Event(APPLICATIONS_CHANGED));
+  /** Show a job's current state; returns true once it has finished. */
+  const show = useCallback(
+    (job: SyncJob): boolean => {
+      setFirstRun(job.first_run);
+      setProgress(job.progress);
+      setWarning(job.warning);
+      setAiWait(job.ai_wait ? { seconds: job.ai_wait.seconds, at: Date.now(), reason: job.ai_wait.reason } : null);
+      if (job.running) return false;
+      if (!handled.current.has(job.id)) {
+        handled.current.add(job.id);
+        if (job.error) setError({ message: job.error.message, reconnect: job.error.reconnect_required });
+        if (job.summary) {
+          setLastSummary(job.summary);
+          celebrate(job.away);
+          if (job.summary.applications_updated > 0) window.dispatchEvent(new Event(APPLICATIONS_CHANGED));
           window.dispatchEvent(new Event(REVIEW_CHANGED)); // the sync may have added review items
         }
-      });
-      await loadStatus();
-    } catch (e) {
-      setError({ message: e instanceof Error ? e.message : "Sync failed", reconnect: false });
-    } finally {
-      running.current = false;
-      setSyncing(false);
-      setProgress(null);
-      setAiWait(null);
-    }
-  }, [celebrate, loadStatus]);
+      }
+      return true;
+    },
+    [celebrate],
+  );
 
-  // On open: read the status, then sync unless a recent sync already ran.
+  const applyStatus = useCallback((s: SyncStatus) => {
+    setLastSyncAt(s.last_sync_at);
+    setLastSummary(s.last_summary);
+    return s;
+  }, []);
+
+  /** Follow a job on the server until it finishes (or the server forgets it, e.g. after a restart). */
+  const follow = useCallback(
+    async (jobId: string) => {
+      if (watching.current) return;
+      watching.current = jobId;
+      setSyncing(true);
+      try {
+        for (let misses = 0; ; ) {
+          await sleep(POLL_MS);
+          let s: SyncStatus;
+          try {
+            s = await api<SyncStatus>("/sync/status");
+          } catch (e) {
+            // A brief network blip or a waking server: keep trying for a while before giving up.
+            if (e instanceof ApiError && e.status === 401) return;
+            if (++misses >= 15) throw e;
+            continue;
+          }
+          misses = 0;
+          applyStatus(s);
+          if (!s.job || s.job.id !== jobId) {
+            setError({ message: "The sync was interrupted (the server restarted). It continues on the next sync.", reconnect: false });
+            return;
+          }
+          if (show(s.job)) return;
+        }
+      } catch (e) {
+        setError({ message: e instanceof Error ? e.message : "Lost touch with the sync", reconnect: false });
+      } finally {
+        watching.current = null;
+        setSyncing(false);
+        setProgress(null);
+        setAiWait(null);
+      }
+    },
+    [applyStatus, show],
+  );
+
+  const run = useCallback(async () => {
+    if (watching.current) return;
+    setError(null);
+    setWarning(null);
+    setProgress(null);
+    setSyncing(true);
+    try {
+      const { job } = await api<{ started: boolean; job: SyncJob }>("/sync", { method: "POST" });
+      show(job);
+      if (job.running) await follow(job.id);
+      else setSyncing(false);
+    } catch (e) {
+      setSyncing(false);
+      setError({ message: e instanceof Error ? e.message : "Sync failed", reconnect: false });
+    }
+  }, [follow, show]);
+
+  // On open: read the status; follow a sync that is already running, otherwise sync unless one ran recently.
   useEffect(() => {
     api<SyncStatus>("/sync/status")
       .then((s) => {
         applyStatus(s);
+        if (s.job && !s.job.running) handled.current.add(s.job.id); // finished before this page opened
+        if (s.last_error && !(s.job && s.job.running)) setError({ message: s.last_error.message, reconnect: false });
+        if (s.job?.running) {
+          show(s.job);
+          return follow(s.job.id);
+        }
         const stale = !s.last_sync_at || Date.now() - new Date(s.last_sync_at).getTime() > AUTO_SYNC_AFTER_MIN * 60_000;
         if (!s.syncing && stale) return run();
       })
       .catch(() => {});
-  }, [applyStatus, run]);
+  }, [applyStatus, follow, run, show]);
 
   const value = useMemo<SyncCtx>(
     () => ({

@@ -1,7 +1,8 @@
 """Gmail sync (spec section 6): fetch -> pre-filter -> match -> classify -> store -> apply coexistence rules.
 
-`run_sync` is a generator of progress events (the route turns them into Server-Sent Events). It talks to Gmail
-through a `source` and to the database through a `store`, both injectable, so the whole pipeline is unit-testable.
+`run_sync` is a generator of progress events (a background job keeps the latest state for the page to poll; see
+sync_job.py). It talks to Gmail through a `source` and to the database through a `store`, both injectable, so the whole
+pipeline is unit-testable.
 
 Guarantees:
 - Idempotent: emails are deduplicated by gmail_message_id; re-running changes nothing.
@@ -28,6 +29,7 @@ from .outbound import finalize_follow_ups, process_outbound
 from .senders import sender_is_human
 from .matcher import Index, Match, build_index, domain_of, is_platform_sender, match_email, prefilter, role_matches, split_from
 from .status_rules import APPLY, REVIEW, decide_status, needs_status_actor
+from .trust import interview_time_is_plausible, sender_verified
 
 BACKLOG_LIMIT = 150  # stored 'pending' e-mails looked at per sync
 CHUNK = 40  # emails fetched, processed and committed per round: bounded memory, resumable after a stop
@@ -297,7 +299,12 @@ def process_email(
     if app is not None:
         counters.bump("matched")
         code = app["app_code"]
-        if not app.get("status_locked"):
+        # A tracked thread is trusted (only its real participants can reply there). Any other match needs a sender that
+        # Gmail verified, or anyone could write "From: hr@<company>" and move the application (see trust.py).
+        trusted = match.method == "thread" or sender_verified(meta.from_header, meta.auth_results)
+        if not trusted:
+            counters.bump("unverified_senders")
+        if not app.get("status_locked") and trusted:
             # Remember the thread so future replies match instantly (only for mail that earned the link).
             if match.method != "thread" and meta.thread_id not in (app.get("gmail_thread_ids") or []):
                 changes["gmail_thread_ids"] = [*(app.get("gmail_thread_ids") or []), meta.thread_id]
@@ -307,25 +314,41 @@ def process_email(
             if not older:
                 newer = received_date.isoformat() > last_update
                 proposed = cls.status
-                actor = store.status_actor(code) if needs_status_actor(app["status"], proposed) else "app"
-                d = decide_status(app["status"], proposed, locked=bool(app.get("status_locked")), updated_by=actor)
-                if d.action == APPLY:
-                    changes["status"] = proposed
-                    status_from, status_to = app["status"], proposed
-                elif d.action == REVIEW:
-                    review.append(
-                        ("blocked_status_change", code, {**base_payload, "current_status": app["status"], "suggested_status": proposed}, d.reason)
-                    )
-                if not app.get("status_locked"):
-                    if newer:
-                        changes["last_update_date"] = received_date.isoformat()
-                    # Same-day mail: keep a richer summary someone already wrote.
-                    if summary and (newer or not app.get("latest_reply_summary")):
-                        changes["latest_reply_summary"] = summary
-                    # Only the AI can read a specific interview time; never overwrite one that is already set.
-                    if use_ai and cls.classification == "Interview" and not app.get("interview_at"):
-                        when = ai.interview_at()
-                        if when is not None:
+                status_payload = {**base_payload, "current_status": app["status"], "suggested_status": proposed}
+                # Only the AI can read a specific interview time, and only one the e-mail itself states is kept.
+                when = ai.interview_at() if use_ai and cls.classification == "Interview" else None
+                if when is not None and not interview_time_is_plausible(when, meta.received_at, f"{meta.subject}\n{body}"):
+                    counters.bump("interview_times_rejected")
+                    when = None
+                if not trusted:
+                    if proposed and proposed != app["status"]:
+                        review.append(("blocked_status_change", code, status_payload,
+                                       "The sender could not be verified (Gmail found no passing DMARC, DKIM or SPF result "
+                                       "for its domain) and the e-mail is not on a tracked thread, so nothing was changed."))
+                else:
+                    actor = store.status_actor(code) if needs_status_actor(app["status"], proposed) else "app"
+                    d = decide_status(app["status"], proposed, locked=bool(app.get("status_locked")), updated_by=actor)
+                    ai_off_thread = use_ai and match.method != "thread"
+                    if d.action == APPLY and ai_off_thread:
+                        # The AI's reading of an e-mail outside a tracked thread is a suggestion, not a decision.
+                        if when is not None and not app.get("interview_at"):
+                            status_payload["suggested_interview_at"] = when.isoformat()
+                        review.append(("blocked_status_change", code, status_payload,
+                                       "Suggested by the AI from an e-mail that is not on a tracked thread: confirm before "
+                                       "it changes the status."))
+                    elif d.action == APPLY:
+                        changes["status"] = proposed
+                        status_from, status_to = app["status"], proposed
+                    elif d.action == REVIEW:
+                        review.append(("blocked_status_change", code, status_payload, d.reason))
+                    if not app.get("status_locked"):
+                        if newer:
+                            changes["last_update_date"] = received_date.isoformat()
+                        # Same-day mail: keep a richer summary someone already wrote.
+                        if summary and (newer or not app.get("latest_reply_summary")):
+                            changes["latest_reply_summary"] = summary
+                        # Never overwrite an interview time that is already set.
+                        if when is not None and not app.get("interview_at") and not ai_off_thread:
                             changes["interview_at"] = when.isoformat()
     else:
         counters.bump("irrelevant" if cls.classification == "Irrelevant" else "unmatched")
@@ -642,7 +665,7 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
         **{k: counters.get(k, 0) for k in
            ("matched", "unmatched", "irrelevant", "automated_replies_ignored", "sent", "sent_matched", "followups_updated", "followups_skipped_locked",
             "applications_updated", "status_changes", "review_items", "conflicts", "by_rules", "by_ai", "pending",
-            "backlog_resolved", "backlog_irrelevant", "errors")},
+            "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "errors")},
         "sent_backfill": {"ran": backfill, "listed": backfill_listed, "completed": bool(backfill and clean)},
         "ai": ai.stats() if ai is not None else {"configured": False},
         "pending_left": store.count_pending(),

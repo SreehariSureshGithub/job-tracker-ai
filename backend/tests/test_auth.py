@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
 
-from app import config, crypto, gmail, oauth, state_repo
+from app import auth_sessions, config, crypto, gmail, oauth, state_repo
 from app.oauth import GMAIL_SCOPE, OAuthResult
 from app.routers import auth as auth_routes
 
@@ -34,15 +34,25 @@ def store(monkeypatch):
     monkeypatch.setattr(state_repo, "get_state", lambda c, k: data.get(k))
     monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: data.__setitem__(k, v))
     monkeypatch.setattr(auth_routes, "get_client", lambda: object())
+    monkeypatch.setattr(auth_sessions, "get_client", lambda: object())
+    auth_sessions._cache.clear()
     return data
+
+
+def stored_secrets(data):
+    """What a refused login must not leave behind: a Gmail token or a signed-in session."""
+    return {k: v for k, v in data.items() if k == state_repo.TOKEN_KEY or (k == auth_sessions.KEY and v.get("sessions"))}
 
 
 @pytest.fixture
 def client(env, store, monkeypatch):
     from app.main import app
 
+    from app.ratelimit import Limiter
+
+    app.state.auth_limits = Limiter()  # the sign-in limit counts per process: start every test with a clean slate
     monkeypatch.setattr(oauth, "start", lambda s: ("https://accounts.google.com/o/oauth2/auth?x=1", "STATE", "VERIFIER"))
-    return TestClient(app, follow_redirects=False)
+    return TestClient(app, follow_redirects=False, headers={"Origin": FRONT})
 
 
 def result(**kw):
@@ -90,13 +100,13 @@ def test_owner_login_stores_encrypted_token_and_creates_session(client, store, m
 def test_other_google_account_is_refused_and_nothing_stored(client, store, monkeypatch):
     r = do_login(client, monkeypatch, result(email="stranger@example.com"))
     assert r.headers["location"] == f"{FRONT}/login?error=not_allowed"
-    assert store == {}
+    assert stored_secrets(store) == {}
     assert client.get("/auth/me").status_code == 401
 
 
 def test_unverified_email_is_refused(client, store, monkeypatch):
     r = do_login(client, monkeypatch, result(email_verified=False))
-    assert "error=not_allowed" in r.headers["location"] and store == {}
+    assert "error=not_allowed" in r.headers["location"] and stored_secrets(store) == {}
 
 
 def test_email_match_is_case_insensitive(client, monkeypatch):
@@ -107,7 +117,7 @@ def test_email_match_is_case_insensitive(client, monkeypatch):
 def test_missing_gmail_scope_is_refused(client, store, monkeypatch):
     r = do_login(client, monkeypatch, result(granted_scopes={"openid"}))
     assert "error=gmail_scope" in r.headers["location"]
-    assert store == {} and client.get("/auth/me").status_code == 401
+    assert stored_secrets(store) == {} and client.get("/auth/me").status_code == 401
 
 
 def test_state_mismatch_and_user_denied(client, monkeypatch):
@@ -154,6 +164,11 @@ def test_tampered_session_cookie_is_rejected(client, monkeypatch):
 def test_state_changing_request_from_foreign_origin_is_blocked(client):
     assert client.post("/auth/logout", headers={"Origin": "https://evil.example"}).status_code == 403
     assert client.post("/auth/logout", headers={"Origin": FRONT}).status_code == 200
+
+
+def test_state_changing_request_without_an_origin_is_blocked(client):
+    r = client.post("/auth/logout", headers={"Origin": ""})
+    assert r.status_code == 403 and r.json()["detail"] == "Missing Origin header"
 
 
 # ---- gmail connection ----------------------------------------------------------------------------------------

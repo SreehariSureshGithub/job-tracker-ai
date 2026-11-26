@@ -5,28 +5,35 @@ allows) to fill what is still missing. Nothing is saved: the result only prefill
 
 Fetching a user-supplied URL from the server is the risky part (SSRF). `fetch_page`:
 - http/https only, standard ports only, no credentials in the URL;
-- the host must resolve ONLY to public addresses (no private, loopback, link-local, multicast, reserved or
-  unspecified IPs), checked again for every redirect hop (redirects are followed manually, at most 3);
-- 10 s timeout, 1.5 MB cap, HTML/text only.
+- the host must resolve ONLY to globally routable addresses: no private, loopback, link-local, shared (100.64/10),
+  multicast, reserved or unspecified IPs, including IPv4 hidden inside IPv6 (mapped, 6to4, Teredo, NAT64);
+- the connection goes to the address that was checked (the name is not looked up a second time, so DNS rebinding
+  cannot swap in an internal address), with the original name kept for TLS and the Host header;
+- every redirect hop is checked again (followed manually, at most 3);
+- 5 s to connect, 5 s per read, 15 s for the whole fetch, 1.5 MB after decompression, HTML/text only.
 Many boards (LinkedIn in particular) refuse server-side fetches or need a login; the caller then asks for the text.
 """
+import codecs
 import ipaddress
 import json
 import re
 import socket
-from typing import Any
+import time
+from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
-import requests
+import urllib3
 
 from .constants import PLATFORMS
 from .mail_text import html_to_text
-from .prompting import load_prompt, redact
+from .prompting import fill, load_prompt, neutralise, redact
 from .demo.guard import forbid_in_demo
 
 PURPOSE = "extract:v1"
 MAX_BYTES = 1_500_000
-TIMEOUT = 10
+CONNECT_TIMEOUT = 5
+READ_TIMEOUT = 5
+TOTAL_TIMEOUT = 15
 MAX_REDIRECTS = 3
 MAX_TEXT_FOR_AI = 4000
 FIELDS = ("company", "role", "location", "platform")
@@ -52,57 +59,111 @@ class ExtractError(Exception):
 def _resolve(host: str) -> list[str]:
     try:
         return list({ai[4][0] for ai in socket.getaddrinfo(host, None)})
-    except socket.gaierror as e:
+    except (socket.gaierror, UnicodeError) as e:
         raise ExtractError("That address could not be found.") from e
 
 
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
+
+def _embedded_v4(a: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """IPv4 addresses an IPv6 address can lead to: mapped, 6to4, Teredo (both ends) and NAT64."""
+    out = [x for x in (a.ipv4_mapped, a.sixtofour) if x]
+    if a.teredo:
+        out.extend(a.teredo)
+    if any(a in n for n in _NAT64):
+        out.append(ipaddress.IPv4Address(int(a) & 0xFFFFFFFF))
+    return out
+
+
 def is_public_ip(ip: str) -> bool:
-    a = ipaddress.ip_address(ip)
-    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
-        a = a.ipv4_mapped
-    return not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved or a.is_unspecified)
+    try:
+        a = ipaddress.ip_address(ip.split("%", 1)[0])  # drop an IPv6 zone id ("fe80::1%eth0")
+    except ValueError:
+        return False
+    candidates = [a, *(_embedded_v4(a) if isinstance(a, ipaddress.IPv6Address) else [])]
+    return all(c.is_global and not c.is_multicast for c in candidates)
 
 
-def check_url(url: str, resolve=_resolve) -> str:
-    """Raise ExtractError unless `url` is an http(s) URL on a standard port whose host resolves only to public IPs."""
+def check_url(url: str, resolve=_resolve) -> tuple[str, str]:
+    """(normalised URL, the vetted IP to connect to). Raises ExtractError unless `url` is an http(s) URL on a standard
+    port whose host resolves only to public addresses."""
     u = urlparse(url.strip())
     if u.scheme not in ("http", "https") or not u.hostname:
         raise ExtractError("Only http:// and https:// links can be read.")
     if u.username or u.password:
         raise ExtractError("Links with a username or password are not read.")
-    if u.port not in (None, 80, 443):
+    try:
+        port = u.port
+    except ValueError as e:
+        raise ExtractError("Only standard web ports are allowed.") from e
+    if port not in (None, 80, 443):
         raise ExtractError("Only standard web ports are allowed.")
     ips = resolve(u.hostname)
     if not ips or not all(is_public_ip(ip) for ip in ips):
         raise ExtractError("That address is not a public website.")
-    return u.geturl()
+    return u.geturl(), sorted(ips)[0]
 
 
-def fetch_page(url: str, *, session: Any = None, resolve=_resolve) -> tuple[str, str]:
-    """(final URL, HTML or text). Every hop is checked by check_url."""
+def _open(url: str, ip: str, timeout: urllib3.Timeout) -> urllib3.BaseHTTPResponse:
+    """One GET to `ip`, sending the URL's own host name for TLS (SNI + certificate check) and as the Host header."""
+    u = urlparse(url)
+    host = u.hostname or ""
+    port = u.port or (443 if u.scheme == "https" else 80)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    headers = {"Host": host if port in (80, 443) else f"{host}:{port}",
+               "User-Agent": "Mozilla/5.0 (job-tracker personal tool)", "Accept": "text/html,text/plain",
+               "Accept-Encoding": "gzip, deflate"}
+    if u.scheme == "https":
+        pool = urllib3.HTTPSConnectionPool(ip, port, server_hostname=host, assert_hostname=host, cert_reqs="CERT_REQUIRED",
+                                           timeout=timeout, retries=False, maxsize=1)
+    else:
+        pool = urllib3.HTTPConnectionPool(ip, port, timeout=timeout, retries=False, maxsize=1)
+    return pool.urlopen("GET", path, headers=headers, redirect=False, preload_content=False, retries=False)
+
+
+def _charset(ctype: str) -> str:
+    m = re.search(r"charset=([\w.-]+)", ctype or "", re.I)
+    try:
+        return codecs.lookup(m.group(1)).name if m else "utf-8"
+    except LookupError:  # a made-up charset name
+        return "utf-8"
+
+
+def fetch_page(url: str, *, opener: Callable[..., Any] = _open, resolve=_resolve, clock=time.monotonic) -> tuple[str, str]:
+    """(final URL, HTML or text). Every hop is checked by check_url and connected to the checked address."""
     forbid_in_demo("Fetching job links")
-    s = session or requests.Session()
+    deadline = clock() + TOTAL_TIMEOUT
+    timeout = urllib3.Timeout(connect=CONNECT_TIMEOUT, read=READ_TIMEOUT)
     for _ in range(MAX_REDIRECTS + 1):
-        url = check_url(url, resolve)
+        url, ip = check_url(url, resolve)
         try:
-            r = s.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True,
-                      headers={"User-Agent": "Mozilla/5.0 (job-tracker personal tool)", "Accept": "text/html,text/plain"})
-        except requests.RequestException as e:
+            r = opener(url, ip, timeout)
+        except (urllib3.exceptions.HTTPError, OSError) as e:
             raise ExtractError("The page could not be reached.") from e
-        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
-            url = urljoin(url, r.headers["Location"])
-            continue
-        if r.status_code != 200:
-            raise ExtractError(f"The site answered {r.status_code}; paste the job text instead.")
-        ctype = r.headers.get("Content-Type", "")
-        if ctype and not ("html" in ctype or "text/plain" in ctype):
-            raise ExtractError("That link is not a web page.")
-        body = b""
-        for chunk in r.iter_content(65536):
-            body += chunk
-            if len(body) > MAX_BYTES:
-                break
-        return url, body[:MAX_BYTES].decode(r.encoding or "utf-8", errors="replace")
+        try:
+            if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                url = urljoin(url, r.headers["Location"])
+                continue
+            if r.status != 200:
+                raise ExtractError(f"The site answered {r.status}; paste the job text instead.")
+            ctype = r.headers.get("Content-Type", "")
+            if ctype and not ("html" in ctype or "text/plain" in ctype):
+                raise ExtractError("That link is not a web page.")
+            body = b""
+            try:
+                for chunk in r.stream(65536, decode_content=True):
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        break
+                    if clock() > deadline:
+                        raise ExtractError("The page took too long to load; paste the job text instead.")
+            except (urllib3.exceptions.HTTPError, OSError) as e:
+                raise ExtractError("The page could not be read.") from e
+            return url, body[:MAX_BYTES].decode(_charset(ctype), errors="replace")
+        finally:
+            if hasattr(r, "release_conn"):
+                r.release_conn()
     raise ExtractError("Too many redirects.")
 
 
@@ -202,8 +263,10 @@ def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=f
     source = "page" if any(fields[k] for k in ("company", "role")) else "none"
     missing = [k for k in ("company", "role", "location") if not fields[k]]
     if missing and ai is not None and ai.available and text and text.strip():
-        prompt = (load_prompt("extract", "v1").replace("{url}", url or "(pasted text)")
-                  .replace("{text}", redact(re.sub(r"\s+", " ", text), [])[:MAX_TEXT_FOR_AI]))
+        prompt = fill(load_prompt("extract", "v1"), {
+            "url": neutralise(url or "(pasted text)"),
+            "text": neutralise(redact(re.sub(r"\s+", " ", text), [])[:MAX_TEXT_FOR_AI]),
+        })
         got = ask_json(ai, prompt, parse=_parse_ai, schema=SCHEMA, purpose=PURPOSE)
         if got:
             for k in FIELDS:

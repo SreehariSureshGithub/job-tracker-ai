@@ -13,7 +13,7 @@ from app import emails_repo, gmail
 from app.config import get_settings
 from app.db import get_client
 from app.mail_text import clean_body
-from app.prompting import build_prompt, known_names, leaks
+from app.prompting import build_prompt, email_part, known_names, leaks
 
 
 def main() -> int:
@@ -42,7 +42,7 @@ def main() -> int:
             totals[k] += v
         sizes.append(len(prompt))
         if show:
-            tail = prompt.rsplit("<<<EMAIL\n", 1)[-1]
+            tail = email_part(prompt)
             head = prompt.split("Subject: ", 1)[1].split("\n", 1)[0]
             print(f"--- {r['gmail_message_id'][:8]}  subject: {head}\n{tail[:400].strip()}\n")
         if any(found.values()):

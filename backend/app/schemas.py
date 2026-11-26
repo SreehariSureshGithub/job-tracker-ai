@@ -9,6 +9,12 @@ from .constants import PLATFORMS, STATUSES
 Status = Literal[tuple(STATUSES)]  # type: ignore[valid-type]
 Platform = Literal[tuple(PLATFORMS)]  # type: ignore[valid-type]
 
+# Generous limits (the longest real values are well under a third of these); they keep one request, and one demo
+# copy, from growing without bound.
+SHORT_TEXT = 300
+SUMMARY_TEXT = 2000
+NOTES_TEXT = 5000
+
 _NULLABLE_TEXT = ("location", "job_ref", "contact", "latest_reply_summary", "notes")
 _NOT_NULL = (
     "date_applied",
@@ -34,18 +40,18 @@ class _Base(BaseModel):
 
 
 class ApplicationCreate(_Base):
-    company: str = Field(min_length=1)
-    role: str = Field(min_length=1)
+    company: str = Field(min_length=1, max_length=SHORT_TEXT)
+    role: str = Field(min_length=1, max_length=SHORT_TEXT)
     date_applied: date | None = None  # DB default: today
-    location: str | None = None
+    location: str | None = Field(default=None, max_length=SHORT_TEXT)
     platform: Platform = "Other"
-    job_ref: str | None = None
-    contact: str | None = None
+    job_ref: str | None = Field(default=None, max_length=SHORT_TEXT)
+    contact: str | None = Field(default=None, max_length=SHORT_TEXT)
     status: Status = "Waiting for Reply"
     last_update_date: date | None = None
-    latest_reply_summary: str | None = None
-    notes: str | None = None
-    follow_up_count: int = Field(0, ge=0)
+    latest_reply_summary: str | None = Field(default=None, max_length=SUMMARY_TEXT)
+    notes: str | None = Field(default=None, max_length=NOTES_TEXT)
+    follow_up_count: int = Field(0, ge=0, le=1000)
     last_follow_up_date: date | None = None
     status_locked: bool = False
     interview_at: datetime | None = None
@@ -54,20 +60,20 @@ class ApplicationCreate(_Base):
 class ApplicationUpdate(_Base):
     """Partial update. Only fields present in the request body are written."""
 
-    expected_updated_at: str = Field(min_length=1)
+    expected_updated_at: str = Field(min_length=1, max_length=64)
 
-    company: str | None = Field(default=None, min_length=1)
-    role: str | None = Field(default=None, min_length=1)
+    company: str | None = Field(default=None, min_length=1, max_length=SHORT_TEXT)
+    role: str | None = Field(default=None, min_length=1, max_length=SHORT_TEXT)
     date_applied: date | None = None
-    location: str | None = None
+    location: str | None = Field(default=None, max_length=SHORT_TEXT)
     platform: Platform | None = None
-    job_ref: str | None = None
-    contact: str | None = None
+    job_ref: str | None = Field(default=None, max_length=SHORT_TEXT)
+    contact: str | None = Field(default=None, max_length=SHORT_TEXT)
     status: Status | None = None
     last_update_date: date | None = None
-    latest_reply_summary: str | None = None
-    notes: str | None = None
-    follow_up_count: int | None = Field(default=None, ge=0)
+    latest_reply_summary: str | None = Field(default=None, max_length=SUMMARY_TEXT)
+    notes: str | None = Field(default=None, max_length=NOTES_TEXT)
+    follow_up_count: int | None = Field(default=None, ge=0, le=1000)
     last_follow_up_date: date | None = None
     status_locked: bool | None = None
     interview_at: datetime | None = None

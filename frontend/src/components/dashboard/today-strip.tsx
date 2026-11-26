@@ -247,7 +247,7 @@ export function InsightLine() {
   async function refresh() {
     setBusy(true);
     try {
-      setInsight(await api<Insight>("/stats/insight", { query: { refresh: true } }));
+      setInsight(await api<Insight>("/stats/insight/refresh", { method: "POST" }));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {

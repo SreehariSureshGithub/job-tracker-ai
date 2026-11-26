@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     google_redirect_uri: str = "http://localhost:8000/auth/callback"
     allowed_email: str = ""
     session_secret: str = ""
+    # Encrypts the stored Gmail refresh token. Separate from SESSION_SECRET so either can be rotated on its own.
+    # Optional on localhost (falls back to the older SESSION_SECRET-derived key); required everywhere else.
+    token_encryption_key: str = ""
     frontend_url: str = "http://localhost:3000"
 
     own_name: str = ""  # optional: your full name, always stripped from what is sent to Gemini
@@ -52,6 +55,23 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "AUTH_DISABLED=true is only allowed when FRONTEND_URL points at localhost"
                 )
+        return self
+
+    def is_local(self) -> bool:
+        return (urlparse(self.frontend_url).hostname or "") in LOCAL_HOSTS
+
+    @model_validator(mode="after")
+    def _production_secrets_are_strong(self) -> "Settings":
+        """Outside demo mode and localhost, refuse to start with a missing, short or placeholder secret."""
+        if self.demo_mode or self.is_local():
+            return self
+        for name in ("session_secret", "token_encryption_key"):
+            problem = weak_secret(getattr(self, name))
+            if problem:
+                raise ValueError(f"{name.upper()} {problem}. Generate one with: "
+                                 'python -c "import secrets; print(secrets.token_urlsafe(48))"')
+        if self.session_secret == self.token_encryption_key:
+            raise ValueError("SESSION_SECRET and TOKEN_ENCRYPTION_KEY must be different")
         return self
 
     @model_validator(mode="after")
@@ -79,6 +99,22 @@ class Settings(BaseSettings):
             raise RuntimeError(f"Missing required env vars: {', '.join(missing)} (see backend/.env.example)")
 
 
+MIN_SECRET_LENGTH = 32
+_PLACEHOLDER_WORDS = ("change", "replace", "placeholder", "example", "secret", "random", "password")  # long words only: no false alarms on random values
+
+
+def weak_secret(value: str) -> str | None:
+    """Why `value` is not a usable secret, or None when it is fine."""
+    v = (value or "").strip()
+    if not v:
+        return "is not set"
+    if len(v) < MIN_SECRET_LENGTH:
+        return f"must be at least {MIN_SECRET_LENGTH} characters"
+    if len(set(v)) < 12 or any(w in v.lower() for w in _PLACEHOLDER_WORDS):
+        return "looks like a placeholder, not a random value"
+    return None
+
+
 # Anything that could identify the owner or reach a real service. A demo process must have none of them.
 FORBIDDEN_IN_DEMO = (
     "supabase_url",
@@ -88,6 +124,7 @@ FORBIDDEN_IN_DEMO = (
     "google_client_secret",
     "allowed_email",
     "session_secret",
+    "token_encryption_key",
     "own_name",
 )
 

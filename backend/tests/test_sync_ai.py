@@ -5,11 +5,14 @@ from test_ai import GOOD, Clock, FakeClient, FakeUsage, drive, service  # noqa: 
 from test_sync import FakeSource, FakeStore, app, mail, run
 
 from app import sync
+from app.prompting import email_part
 from app.ai import AiService
 from app.ai_limiter import Limiter
 from app.gemini import GeminiError, GeminiRateLimited
 
 UNSURE = "Thanks for the interview yesterday. We will get back to you soon."  # rules: weak 'interview' only
+# The same, but stating a time (an interview time is only kept when the e-mail itself states its date).
+UNSURE_DATED = "Thanks for the interview yesterday. Could we speak again on 27 November at 2 pm? We will confirm soon."
 REJECT = "Unfortunately we will not be moving forward with your application."
 
 
@@ -32,7 +35,7 @@ def unsure_mail(mid="m1", thread="t1", frm="hr@globex.example", at="2026-11-24T0
 
 
 def test_an_unsure_reply_is_resolved_by_the_ai_and_the_status_follows():
-    store, svc, usage, _, done = go([app("APP-001", "Globex", threads=["t1"])], [unsure_mail()],
+    store, svc, usage, _, done = go([app("APP-001", "Globex", threads=["t1"])], [unsure_mail(body=UNSURE_DATED)],
                                     [ai_json("Interview", 0.93, "They invite you to interview.", "Reply with availability", "2026-11-27T14:00:00+04:00")])
     a = store.apps["APP-001"]
     assert a["status"] == "Interview Scheduled" and a["latest_reply_summary"] == "They invite you to interview."
@@ -40,7 +43,7 @@ def test_an_unsure_reply_is_resolved_by_the_ai_and_the_status_follows():
     row = store.emails["m1"]
     assert (row["classification"], row["summary_source"], row["confidence"]) == ("Interview", "ai", 0.93)
     assert done["summary"]["by_ai"] == 1 and done["away"][0]["action_needed"] == "Reply with availability"
-    assert len(usage.rows) == 1 and usage.rows[0]["purpose"] == "classify:v2"
+    assert len(usage.rows) == 1 and usage.rows[0]["purpose"] == "classify:v3"
 
 
 def test_a_confident_rule_answer_never_calls_the_ai():
@@ -249,4 +252,4 @@ def test_the_owners_name_is_learned_from_the_to_header_and_stripped_from_every_p
     store, svc, _, _, _ = go(apps, [m1, m2], [ai_json("Recruiter Reply", 0.9)] * 2)
     assert "Doe" in svc.own_names[-1] and len(svc.client.prompts) == 2
     for p in svc.client.prompts:
-        assert "doe" not in p.rsplit("<<<EMAIL\n", 1)[-1].lower()
+        assert "doe" not in email_part(p).lower()

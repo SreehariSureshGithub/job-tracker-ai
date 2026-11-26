@@ -1,7 +1,7 @@
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import review
 from ..auth import require_user
@@ -58,7 +58,7 @@ def count_review(_user: str = Depends(require_user)) -> dict[str, int]:
 class Resolve(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["approve", "reassign", "dismiss"]
-    app_code: str | None = None
+    app_code: str | None = Field(default=None, max_length=40)
     application: ApplicationCreate | None = None  # for approving a new_application: the edited draft
 
 

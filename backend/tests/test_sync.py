@@ -109,8 +109,20 @@ class FakeSource:
         return {i: (self.mails[i][0], MailBody(text=self.mails[i][1], html=None, attachments=self.mails[i][2])) for i in ids}
 
 
-def mail(mid, thread, frm, subject, body, *, at="2026-11-24T08:00:00+00:00", labels=("INBOX",), to="", files=()):
-    return (MailMeta(mid, thread, frm, subject, datetime.fromisoformat(at), list(labels), to_header=to), body, list(files))
+def gmail_verdict(frm, result="pass"):
+    """The Authentication-Results header Gmail adds for a sender whose domain checks out (or fails)."""
+    from app.matcher import domain_of, split_from
+
+    d = domain_of(split_from(frm)[1]) or "unknown.example"
+    return (f"mx.google.com; dkim={result} header.i=@{d} header.s=s1; spf={result} (google.com: domain of bounce@{d}) "
+            f"smtp.mailfrom=bounce@{d}; dmarc={result} (p=NONE sp=NONE dis=NONE) header.from={d}")
+
+
+def mail(mid, thread, frm, subject, body, *, at="2026-11-24T08:00:00+00:00", labels=("INBOX",), to="", files=(), auth="pass"):
+    """auth: "pass" (Gmail verified the sender's domain, as for most real employer mail), "fail", or None (no header)."""
+    ar = gmail_verdict(frm, auth) if auth else ""
+    return (MailMeta(mid, thread, frm, subject, datetime.fromisoformat(at), list(labels), to_header=to, auth_results=ar),
+            body, list(files))
 
 
 def app(code, company, *, status="Waiting for Reply", last="2026-11-10", threads=(), locked=False, by="app",

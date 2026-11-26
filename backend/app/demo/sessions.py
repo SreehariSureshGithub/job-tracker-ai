@@ -2,26 +2,29 @@
 
 Each visitor sends a random id in the `X-Demo-Session` header (kept in their browser). The first request with a new id
 gets a private copy of the seed; edits change only that copy. Copies live in this process's memory only:
-- a copy idle for IDLE_SECONDS is dropped; at most MAX_SESSIONS are kept (the least recently used goes first);
+- a copy idle for IDLE_SECONDS is dropped; at most MAX_SESSIONS are kept. When full, the least recently used copy
+  goes first, but never one used in the last ACTIVE_SECONDS: then a new visitor is told the demo is busy instead;
+- a request without a valid visitor id is refused (there is no shared fallback copy);
 - "Reset demo" replaces the visitor's copy with a fresh one;
 - a restart (or the host putting the service to sleep) clears every copy, and visitors simply get fresh seed data.
 """
 from __future__ import annotations
 
 import contextvars
-import hashlib
 import re
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 from ..logic import today_local
+from ..ratelimit import Limiter, client_ip  # noqa: F401  (re-exported for the demo middleware and tests)
 from . import seed
 from .store import DemoDB
 
 IDLE_SECONDS = 60 * 60
-MAX_SESSIONS = 200
+MAX_SESSIONS = 500  # a fresh copy is about 230 KB, and request and field size limits keep it near that
+ACTIVE_SECONDS = 5 * 60  # a copy used this recently is never evicted to make room
 MAX_APPLICATIONS = 150  # a copy cannot grow without bound
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
@@ -43,9 +46,13 @@ def release(token: contextvars.Token) -> None:
     _current.reset(token)
 
 
+class PoolFull(Exception):
+    """Every copy is in active use: a new visitor has to wait."""
+
+
 class Pool:
-    def __init__(self, idle: int = IDLE_SECONDS, cap: int = MAX_SESSIONS, clock=time.monotonic):
-        self.idle, self.cap, self.clock = idle, cap, clock
+    def __init__(self, idle: int = IDLE_SECONDS, cap: int = MAX_SESSIONS, clock=time.monotonic, active: int = ACTIVE_SECONDS):
+        self.idle, self.cap, self.clock, self.active = idle, cap, clock, active
         self.sessions: OrderedDict[str, tuple[DemoDB, float]] = OrderedDict()
         self.lock = threading.Lock()
         self._base: tuple[str, DemoDB] | None = None
@@ -68,9 +75,12 @@ class Pool:
             if sid in self.sessions:
                 db, _ = self.sessions.pop(sid)
             else:
-                db = self._fresh()
                 while len(self.sessions) >= self.cap:
-                    self.sessions.popitem(last=False)
+                    oldest, (_, used) = next(iter(self.sessions.items()))
+                    if now - used < self.active:
+                        raise PoolFull()
+                    del self.sessions[oldest]
+                db = self._fresh()
             self.sessions[sid] = (db, now)
             return db
 
@@ -80,30 +90,6 @@ class Pool:
             self.sessions.pop(sid, None)
             self.sessions[sid] = (db, self.clock())
             return db
-
-
-class Limiter:
-    """Sliding-window counters: (key, rule) -> recent hit times."""
-
-    def __init__(self, clock=time.monotonic):
-        self.clock = clock
-        self.hits: dict[tuple[str, str], deque] = {}
-        self.lock = threading.Lock()
-
-    def allow(self, key: str, rule: str, limit: int, window: float) -> float | None:
-        """None when allowed (and counted); otherwise seconds until the next hit would be allowed."""
-        now = self.clock()
-        with self.lock:
-            q = self.hits.setdefault((key, rule), deque())
-            while q and now - q[0] > window:
-                q.popleft()
-            if len(q) >= limit:
-                return max(1.0, window - (now - q[0]))
-            q.append(now)
-            if len(self.hits) > 50_000:  # keep memory bounded on a long-lived process
-                for k in [k for k, v in self.hits.items() if not v or now - v[-1] > 3600][:25_000]:
-                    del self.hits[k]
-            return None
 
 
 # (rule name, method, path pattern, limit per visitor, window seconds)
@@ -117,18 +103,12 @@ RULES = [
 ]
 ALL_REQUESTS = ("all", 240, 60)          # per visitor, per minute
 PER_IP = ("ip", 600, 60)                 # per address, per minute (many tabs / many visitor ids)
-NEW_SESSIONS_PER_IP = ("new", 100, 3600)  # stops rotating visitor ids; roomy enough for a shared office connection
+NEW_SESSIONS_PER_IP = ("new", 30, 3600)  # stops rotating visitor ids (and evicting others); fine for a shared office
 
 
-def client_ip(headers, peer: str | None) -> str:
-    """The address the host's proxy saw. Render appends the client address as the LAST X-Forwarded-For entry."""
-    xff = headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[-1].strip()
-    return peer or "unknown"
-
-
-def visitor_id(header: str | None, ip: str) -> str:
+def visitor_id(header: str | None) -> str | None:
+    """The visitor's own random id, or None. There is no fallback id derived from the address: one would be
+    guessable (and shared by everyone behind that address)."""
     if header and SESSION_RE.match(header):
         return header
-    return "ip-" + hashlib.sha256(ip.encode()).hexdigest()[:24]
+    return None
