@@ -1,154 +1,173 @@
 # Job Tracker AI
 
-Personal job-application tracker: reads Gmail, classifies recruiter replies (rules first, Gemini fallback),
-updates application statuses in Supabase, and shows a dashboard. See [spec.md](spec.md) for the full spec.
+A personal job-search tracker that reads your Gmail, works out what each recruiter e-mail means, and keeps every
+application's status, follow-ups and next steps up to date on its own. Cheap deterministic rules handle most mail,
+and Gemini is asked only when the rules are unsure. It shares its data safely with Claude, which edits the same tracker.
 
-> Work in progress: build step 4 (Google login + Gmail access).
+> Every screenshot below comes from the built-in **demo mode**: all names, companies, e-mails and numbers are
+> invented. No real data is in this repository or its history.
 
-## Layout
-- `backend/` FastAPI (Python 3.11+)
-- `frontend/` Next.js (App Router) + TypeScript + Tailwind
-- `supabase/migrations/` schema changes (new files only, never edit applied ones)
-- `prompts/` versioned Gemini prompts
+![Dashboard](docs/images/dashboard.png)
 
-## Run locally
+| | |
+|---|---|
+| ![Board](docs/images/board.png) **Board**: drag a card, or use its menu, to move it between stages. | ![Application with its timeline](docs/images/detail.png) **Application**: details, latest reply and a timeline of every change and e-mail. |
+| ![Notifications](docs/images/bell.png) **Notifications**: only things that need you, grouped (e.g. "5 follow-ups due"). | ![Activity panel](docs/images/activity-panel.png) **Activity**: everything that happened, by day, with who did it (you, Claude or the app). |
+| ![Settings](docs/images/settings.png) **Settings**: Gmail connection and the AI usage meter. | ![Activity panel, dark mode](docs/images/activity-panel-dark.png) **Dark mode**, with the sidebar folded into an icon rail. |
 
-Backend:
-```bash
-cd backend
-python -m venv .venv
-.venv\Scripts\activate            # Windows (macOS/Linux: source .venv/bin/activate)
-pip install -r requirements-dev.txt
-cp .env.example .env              # then fill SUPABASE_URL and SUPABASE_SECRET_KEY
-# Until Google login exists (build step 4), set AUTH_DISABLED=true in .env (localhost only)
-uvicorn app.main:app --reload --port 8000
-pytest
+<img src="docs/images/phone-dashboard.png" alt="Phone view" width="280">
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["Next.js app<br/>(dashboard, board, review,<br/>notifications, activity)"]
+  end
+  subgraph Backend["FastAPI backend"]
+    API["REST API + sync stream (SSE)"]
+    SYNC["Sync pipeline<br/>pre-filter → match → rules"]
+    AI["AI fallback<br/>rate limiter + redaction"]
+  end
+  DB[("Supabase Postgres<br/>applications · emails · review_items<br/>activity_log (trigger) · ai_usage")]
+  GMAIL["Gmail API<br/>(read-only)"]
+  GEMINI["Gemini<br/>(only when rules are unsure)"]
+  CLAUDE["Claude<br/>(Supabase connector)"]
+
+  UI -- "session cookie, CORS-locked" --> API
+  API --> SYNC
+  SYNC -- "list + read mail" --> GMAIL
+  SYNC -- "unsure e-mails" --> AI --> GEMINI
+  API -- "updated_by + optimistic concurrency" --> DB
+  CLAUDE -- "edits the same rows" --> DB
+
+  subgraph Demo["Demo deployment (separate)"]
+    DUI["Same Next.js app<br/>NEXT_PUBLIC_DEMO=true"] --> DAPI["Same FastAPI app<br/>DEMO_MODE=true"]
+    DAPI --> MEM[("In-memory copy of invented seed data,<br/>one per visitor")]
+  end
 ```
 
-Frontend:
+Layout: `backend/` (FastAPI, Python 3.11+), `frontend/` (Next.js App Router, TypeScript, Tailwind),
+`supabase/migrations/` (schema, applied in order, never edited once applied), `backend/prompts/` (versioned Gemini
+prompts), `spec.md` (the full specification and build plan).
+
+## Design decisions
+
+### Rules first, Gemini as a fallback
+Most job mail is formulaic: confirmations, "we received your application", rejections, interview invites. A rules
+classifier (word-boundary phrases, with conditional sentences such as "if you are shortlisted…" down-weighted)
+decides those for free and only when it is sure. Everything else is stored as **pending** and sent to Gemini:
+- The AI is never required. With no key, no quota, a retired model or an outage, the sync still finishes, rule-based
+  status updates still apply, and pending mail is picked up first on the next sync with quota.
+- What leaves the machine is minimised: e-mail addresses, phone numbers and personal names are redacted before a
+  prompt is sent (dates are kept). Sent mail never goes to the AI.
+- Gemini answers are validated strictly (JSON schema, allowed classes, confidence). A "Recruiter Reply" may only move
+  a status when the sender looks like a person, so an automated "your application is under review" cannot.
+- The weekly insight uses only aggregated numbers (the same ones the dashboard shows), and an answer that quotes a
+  number not in the input is rejected.
+
+### Rate limiter
+Gemini's free tier has per-minute and per-day quotas. The limiter tracks calls per minute in memory and per day from
+the `ai_usage` table, with the day resetting at midnight Los Angeles time (Google's quota day, including the 25-hour
+day when daylight saving ends). Hitting the minute limit pauses the sync and streams "resuming in 0:42" to the UI.
+Hitting the daily limit stops AI calls for the day. A 429 is retried with backoff (honouring the server's delay), then
+counts as the daily limit. When quota is low, unmatched job replies go first, then replies on tracked applications,
+then confirmations. Every call is logged, and Settings shows the usage meter.
+
+### Coexistence with Claude
+The same `applications` table is edited by the app, by you in the UI, and by Claude through the Supabase connector.
+- Every write records who made it (`updated_by`: `app`, `user` or `claude`), and a database trigger writes an
+  `activity_log` row with the exact field-by-field diff.
+- Writes are atomic optimistic-concurrency updates (`… WHERE app_code = $1 AND updated_at = $2`). If the row changed
+  in between, the automated write is dropped and becomes a **conflict** review item instead.
+- Automation never moves a status backwards, never touches a locked row, never writes "Ghosted" (it is computed from
+  21 days of silence), and asks first before letting a rejection overwrite an interview or offer that you or Claude
+  set. These rules are checked exhaustively in the tests.
+- Anything uncertain (an e-mail matching two applications, a detected new application, a blocked status change)
+  waits in **Needs review** instead of being guessed.
+
+### Follow-up detection
+Sent mail has its own path and never counts as a reply. A follow-up is a message you sent in the original
+application's thread, on a later day than the application, before anyone else wrote in that thread. Forwards,
+drafts and scheduled-but-unsent mail never count. The count is derived from stored sent mail and written as
+`max(stored, derived)`, so re-syncs never double count and never lower a count you or Claude set. A follow-up is
+**due** for Direct Email applications with no reply 7 days after your last message, and recording one takes two
+clicks so it can't happen by accident.
+
+### Demo mode isolation
+The public demo is a separate deployment of the same code, not a mode of the real one.
+- `DEMO_MODE=true` is explicit and never a fallback: a real backend with missing settings fails to start.
+- A demo process never reads `backend/.env`, and refuses to start if any real credential is set (Supabase, Gemini,
+  Google client, allowed e-mail, session secret, owner name).
+- Its database client is an in-memory store that mirrors the real schema's defaults and triggers. Supabase, Gmail,
+  Google sign-in, Gemini and URL fetching all raise in demo mode, and the real sign-in/Gmail/sync/AI routes are not
+  mounted. A test runs every endpoint in demo mode with network connections blocked.
+- Each visitor gets a private copy of the seed (reset on demand, dropped after an hour idle), with per-visitor rate
+  limits. Sync is scripted, the insight is the template, and link extraction only works for four sample links.
+
+### Privacy: no real data in the repository
+- Test fixtures and the demo seed use invented names, `.example` domains and placeholder phone numbers.
+- The git history was rewritten early on so that no real names, companies or addresses appear in any commit.
+- A local-only test reads the real data at run time (never in CI) and fails if an invented demo name happens to
+  match a real one; it stores nothing.
+- Gmail access is read-only; the refresh token is stored encrypted; only summaries are kept, never full bodies.
+
+## Metrics
+
+| What | Value |
+|---|---|
+| Rules on the 57 labelled test e-mails | decide **82%** (47) on their own, **100%** of those correct |
+| Rules' best guess on every labelled e-mail | **95%** (54 of 57) |
+| Real job-related replies handled by rules vs Gemini | **84% rules / 16% Gemini** (149 / 29) |
+| All real incoming mail stored by the sync | 85% rules / 15% Gemini (340 / 59); all 83 sent e-mails by rules |
+| Gemini calls on the first full sync day | 114 (99 succeeded; the rest were "model overloaded" errors) |
+| Backend tests | 942 (including 432 status-precedence combinations) |
+
+Accuracy per class is printed by `pytest tests/test_spec_section11.py -s`. The labelled set has no "Recruiter
+Reply" examples yet: those are the e-mails that usually go to Gemini, so Gemini's own accuracy is not measured here.
+
+## Run the real app
+
+You need a Supabase project, a Google Cloud project and (optionally) a Gemini API key.
+
+1. **Database:** apply the files in `supabase/migrations/` to your Supabase project in order.
+2. **Google:** enable the Gmail API and create an OAuth client (type Web application) with the redirect URI
+   `http://localhost:8000/auth/callback`. Consent screen: External, Testing, with your account as a test user;
+   scopes `openid`, `email`, `profile`, `gmail.readonly`. (Testing-mode tokens expire after about 7 days, after
+   which Settings shows "Reconnect Gmail".)
+3. **Backend:**
+   ```bash
+   cd backend
+   python -m venv .venv
+   .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+   pip install -r requirements-dev.txt
+   cp .env.example .env              # fill in Supabase, Google, ALLOWED_EMAIL, SESSION_SECRET, optional GEMINI_API_KEY
+   uvicorn app.main:app --reload --port 8000
+   pytest
+   ```
+4. **Frontend:**
+   ```bash
+   cd frontend
+   npm install
+   cp .env.example .env.local        # NEXT_PUBLIC_API_URL=http://localhost:8000
+   npm run dev                       # http://localhost:3000
+   ```
+
+Never commit `.env*` files other than the `.env.example` templates.
+
+## Run the demo
+
+No accounts or keys needed. Make sure no real credentials are set in the shell (the demo refuses to start if they are).
+
 ```bash
+# backend (PowerShell: $env:DEMO_MODE="true"; $env:FRONTEND_URL="http://localhost:3001")
+cd backend
+DEMO_MODE=true FRONTEND_URL=http://localhost:3001 uvicorn app.main:app --port 8001
+
+# frontend (PowerShell: $env:NEXT_PUBLIC_DEMO="true"; $env:NEXT_PUBLIC_API_URL="http://localhost:8001")
 cd frontend
-npm install
-cp .env.example .env.local
-npm run dev                       # http://localhost:3000
+NEXT_PUBLIC_DEMO=true NEXT_PUBLIC_API_URL=http://localhost:8001 npx next dev -p 3001
 ```
 
-## Google sign-in (build step 4)
-
-1. In Google Cloud Console, enable the Gmail API and create an OAuth client (type: Web application) with the
-   authorized redirect URI `http://localhost:8000/auth/callback` (add the production URI when deploying).
-2. Consent screen: External, publishing status Testing, with the owner's Google account as a test user;
-   scopes `openid`, `email`, `profile`, `gmail.readonly`.
-3. In `backend/.env` set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL`, a random `SESSION_SECRET`
-   (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) and `AUTH_DISABLED=false`.
-4. Testing-mode refresh tokens expire after about 7 days; Settings then shows "Reconnect Gmail".
-
-Never commit `.env*` files other than `.env.example`.
-
-## Gmail sync (build step 5)
-
-Opening the app runs a sync (unless one finished in the last 10 minutes); "Sync now" runs one on demand.
-
-1. List mail since the last sync (first run: since the earliest `date_applied`).
-2. Pre-filter without AI: tracked thread, tracked contact/company domain, or a known job platform / ATS sender.
-3. Match to an application: thread ID, then contact e-mail/domain, then company name. Several equally good
-   candidates, or only a weak match (company named in the body, or a near-miss spelling), is never guessed: it
-   becomes a review item.
-4. Classify with rules (word-boundary phrases, conditional sentences such as "if you are shortlisted…" are
-   down-weighted). Unsure emails are stored as `summary_source = pending` for the AI step.
-5. Apply the coexistence rules: never touch a locked row, never regress a status, never overwrite a status you or
-   Claude set with something less advanced, ask (review item) when a rejection would overwrite an advanced status.
-   Writes go through one helper that always sets `updated_by = 'app'` and is optimistic-concurrency checked; a lost
-   race becomes a `conflict` review item.
-
-Sent mail has its own path (`backend/app/outbound.py`), separate from incoming replies. It is stored with
-`direction = 'out'`, never counts as a reply, never changes a status or reply summary, and never reaches the AI.
-A follow-up is a message you sent in the original application's thread (the thread of the first mail you sent
-there, which is the application), on a later day than the application, before anyone else has written in that thread.
-Mail in other threads, after the company replied, or forwarded ("Fwd:" / "FW:") is never a follow-up. They are counted in order. The count is
-derived from the stored sent mail and written as `max(stored, derived)`, so a re-sync or a scheduled task that already
-recorded the same follow-up never double counts, and a lower derived value never lowers the stored one. Drafts and
-scheduled mail are ignored until actually sent. An application e-mail you sent that matches nothing becomes a `new_application` review
-draft (company from the recipient domain, role from the subject).
-
-## AI fallback (build step 6)
-
-Rules classify most mail for free. Gemini is asked only about incoming mail the rules are unsure about (confidence
-below 0.8, or two competing strong classes), never about sent mail, and never required: with no key, no quota, a wrong
-model or an outage the sync still finishes, rule-based status updates still apply, and the unsure mail waits as
-`pending` (shown as "Pending") until AI is available. Pending mail from earlier syncs is picked up first on the next
-sync with quota.
-
-- **What is sent** (`backend/app/prompting.py`): the sender's domain (never the address), the subject and at most
-  ~2,000 characters of the cleaned body, with e-mail addresses, phone numbers, known names (yours, the sender's,
-  recipients'), greeting names and signature blocks removed. Best effort, not a guarantee: set `OWN_NAME` in
-  `backend/.env` to always strip your name, and run `python -m scripts.ai_preview` to see exactly what would be sent
-  and a leak check (it calls nothing and uses no quota).
-- **Prompt** is versioned in `backend/prompts/` (current: `classify_v2.md`); the version is logged in `ai_usage.purpose`.
-  v2 spells out that acknowledgements, account / candidate-profile invitations, match scores and platform marketing are
-  never a "Recruiter Reply" (v1 let the AI promote three such mails to Under Review). The
-  e-mail text is treated as data (the prompt says to ignore instructions inside it) and the answer must validate against
-  a strict schema (fixed class list, confidence 0-1) or it is discarded after one retry. A hostile e-mail can still
-  mislead the classification, so AI-driven status changes go through the same coexistence rules as rule-driven ones
-  (never touches locked rows, never regresses a status, asks before overwriting an advanced one).
-- **A "Recruiter Reply" needs a person** (`backend/app/senders.py`): it only moves an application when the sender looks
-  human (a personal name or a personal address, not noreply / info / shortlist / careers / system mailboxes). Job-board
-  relays of a person's message ("New Message from <Company>", "<Name> sent you a message") count as a person. Otherwise
-  the e-mail is stored with its summary and the application is left alone. Rejections, interviews and assessments from
-  ATS mailers still count as before.
-- **One call per e-mail, written immediately**: AI answers are requested one e-mail at a time in date order and each is
-  written before the next call, so an interrupted sync never pays twice for the same e-mail. When quota is low, the
-  most important e-mails are chosen first (see priority below); progress updates per e-mail.
-- **Rate limiter** (`ai_limiter.py`, `ai.py`): per-minute calls in memory (the sync pauses, shows "resuming in 0:42"
-  and resumes), per-day calls counted from `ai_usage` with the day ending at midnight America/Los_Angeles. HTTP 429:
-  retry up to 3 times with exponential backoff (Gemini's own delay when given), then treated as the daily limit. 5xx:
-  retried with backoff. 401/403/404 (bad key, model not available to your key): stop at once. Every HTTP request is
-  logged to `ai_usage`. Priority when quota is low: unmatched job-related replies, then replies on tracked
-  applications, then everything else.
-- **Config** (`backend/.env`): `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.5-flash-lite`: high free-tier
-  limits and enough for classification; model names retire, `gemini-2.5-flash` no longer works for new keys),
-  `GEMINI_THINKING_LEVEL` (default `minimal`; the older `thinkingBudget: 0` is rejected by Flash-Lite with HTTP 400 and
-  full Flash spends ~350 thinking tokens per e-mail without it; blank sends no thinking setting),
-  `GEMINI_RPM_LIMIT` and `GEMINI_RPD_LIMIT` (set about 20% below the limits AI Studio shows for your project and model;
-  0 turns AI off). Settings shows today's usage ("47 / 200 today, resets in 6 h"), a 7-day chart and the last AI error.
-- Free-tier data can be used by Google to improve its products; that is the trade-off accepted for the free tier.
-
-**One-time sent-mail backfill.** Sent mail used to be skipped, and the incremental window (since the last sync) never
-reaches back to it. Until it has completed once, a sync also lists all sent mail from the earliest `date_applied`
-(already-stored mail is skipped) and, after a clean run, records `sent_backfill_done` in `sync_state` so it never
-repeats. A rate-limited or failed run does not record it and simply resumes next time. Follow-ups are counted once at the
-end of a clean run from all stored mail of an application, never while mail is still arriving: the stored count is never
-lowered, so a count made from half-fetched data (a follow-up that looks like it came before the company replied only
-because the reply had not been fetched yet) would otherwise stay wrong forever. After an unclean run the affected
-applications are remembered (`followups_dirty`) and counted by the next clean one.
-
-Preview what a sync would do without writing anything (reads Gmail and Supabase, prints counts only):
-
-```bash
-cd backend
-python -m scripts.sync_dry_run
-```
-
-Migrations live in `supabase/migrations/`. The first two (`initial_schema`, `revoke_public_rpc_rls_auto_enable`)
-are reconstructions of what is already applied on the live project and are for recreating the schema elsewhere;
-do not re-apply them to the live project.
-
-Backend tests: `cd backend && python -m pytest`. The classifier is tested against a small labelled fixture set
-(`backend/tests/fixtures/emails.json`).
-
-## Review, Kanban, follow-ups, insight, job extraction (build step 7)
-
-- **Needs review** (`/review`): every item the sync left for you, with Approve / Reassign / Dismiss. Approving an
-  unmatched e-mail attaches it (thread added; a reply's status applies when it is a step forward or a rejection, never on
-  a locked row); a blocked status change applies the suggested status as your decision; a conflict re-applies the change
-  on top of the current row (thread lists merged); a detected application opens the add form prefilled and creates it.
-  Every write is yours (`updated_by='user'`), optimistic-concurrency checked, and nothing is ever deleted.
-- **Kanban** (Applications → Board): one column per status; drag a card on a laptop or use its "Move to" menu anywhere,
-  with Undo. On a phone the columns scroll one at a time.
-- **Dashboard action panel**: Direct Email follow-ups due (no reply `FOLLOW_UP_AFTER_DAYS` after your last contact) with
-  "Mark followed up", upcoming interviews, open review items.
-- **Weekly insight**: one sentence from aggregated numbers only (never e-mail content), written by Gemini when quota allows
-  and rejected if it contains any number not in the input; otherwise a template. Cached per week.
-- **Paste a job link or text** in Add application to prefill company, role, location and platform (page structured data
-  first, then Gemini). The server fetches only public http(s) pages: private, loopback and link-local addresses are refused,
-  also after redirects, with size and time limits. Sites that block fetching (LinkedIn usually) need the text pasted.
+Open http://localhost:3001. Everything you change is private to your browser; "Reset demo data" in the account
+menu restores the original data.

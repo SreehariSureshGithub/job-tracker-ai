@@ -26,7 +26,7 @@ def notifications(_user: str = Depends(require_user)) -> dict[str, Any]:
     since = (feed.utcnow() - feed.timedelta(days=feed.RECENT_DAYS)).isoformat()
     emails = (client.table("emails").select(_EMAIL_COLS).gte("received_at", since)
               .in_("classification", ["Interview", "Assessment", "Recruiter Reply"]).execute().data)
-    reviews = client.table("review_items").select("id,type,app_code,payload,reason,created_at").eq("status", "open").execute().data
+    reviews = client.table("review_items").select("id,type,app_code,gmail_message_id,payload,reason,created_at").eq("status", "open").execute().data
     read = (state_repo.get_state(client, feed.READ_KEY) or {}).get("ids", {})
     closed = [a for a in rows if a["status"] in feed.CLOSED]
     closed_at = {}

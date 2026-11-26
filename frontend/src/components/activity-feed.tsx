@@ -293,8 +293,14 @@ export function ActivityPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [phase, onClose]);
 
+  // Give focus back to the header button after the panel closes (not on first load, when it never opened).
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (phase === "closed") document.getElementById("activity-button")?.focus({ preventScroll: true });
+    if (phase !== "closed") wasOpen.current = true;
+    else if (wasOpen.current) {
+      wasOpen.current = false;
+      document.getElementById("activity-button")?.focus({ preventScroll: true });
+    }
   }, [phase]);
 
   if (phase === "closed") return null;

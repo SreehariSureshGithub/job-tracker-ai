@@ -10,11 +10,12 @@ import { AccountSection, AppearanceSection, GmailCard } from "@/components/setti
 import { DEMO } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
-const SECTIONS: { id: SettingsSection; label: string; icon: React.ElementType }[] = [
-  { id: "account", label: "Account", icon: UserRound },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "gmail", label: "Gmail", icon: Mail },
-  { id: "ai", label: "AI usage", icon: Sparkles },
+// `short` is the phone tab label (four equal columns, icon above the label).
+const SECTIONS: { id: SettingsSection; label: string; short: string; icon: React.ElementType }[] = [
+  { id: "account", label: "Account", short: "Account", icon: UserRound },
+  { id: "appearance", label: "Appearance", short: "Theme", icon: Palette },
+  { id: "gmail", label: "Gmail", short: "Gmail", icon: Mail },
+  { id: "ai", label: "AI usage", short: "AI", icon: Sparkles },
 ];
 
 function Body({ section }: { section: SettingsSection }) {
@@ -54,20 +55,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             {/* section list: a column on laptops, a scrolling row on phones */}
             <nav aria-label="Settings sections" className="shrink-0 border-b bg-sidebar p-2 md:w-52 md:border-b-0 md:border-r md:p-3">
               <DialogPrimitive.Title className="hidden px-2 pb-3 pt-1 text-base font-semibold tracking-tight md:block">Settings</DialogPrimitive.Title>
-              <div className="flex gap-1 overflow-x-auto md:grid md:overflow-visible">
-                {SECTIONS.map(({ id, label, icon: Icon }) => (
+              <div className="grid grid-cols-4 gap-1 md:grid-cols-1">
+                {SECTIONS.map(({ id, label, short, icon: Icon }) => (
                   <button
                     key={id}
                     type="button"
                     aria-current={section === id ? "page" : undefined}
+                    aria-label={label}
                     onClick={() => setSection(id)}
                     className={cn(
-                      "flex min-h-11 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent md:min-h-9",
+                      "flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 text-[0.6875rem] text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent",
+                      "md:min-h-9 md:flex-row md:justify-start md:gap-2.5 md:px-2.5 md:text-sm",
                       section === id && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
                     )}
                   >
-                    <Icon className={cn("size-4", section === id ? "text-primary" : "text-muted-foreground")} />
-                    {label}
+                    <Icon className={cn("size-4 shrink-0", section === id ? "text-primary" : "text-muted-foreground")} />
+                    <span className="max-w-full truncate md:hidden">{short}</span>
+                    <span className="hidden md:inline">{label}</span>
                   </button>
                 ))}
               </div>

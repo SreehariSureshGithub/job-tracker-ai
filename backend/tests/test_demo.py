@@ -328,3 +328,13 @@ def test_the_seed_stays_believable_whatever_day_it_is_built(offset):
     assert all(status[c] not in ("Rejected", "Withdrawn") for c in item["payload"]["candidates"])
     rows = [with_computed(a, today, 21) for a in apps]
     assert len(follow_ups_due(rows, today, 7)) == 5
+
+
+def test_an_email_waiting_in_needs_review_is_one_bell_item_through_the_real_endpoint(demo):
+    """The fold needs the review item's gmail_message_id from the query, not just in a unit-test fixture."""
+    c = visitor(demo)
+    items = c.get("/notifications").json()["items"]
+    review_mails = {r["gmail_message_id"] for r in c.get("/review").json()["items"] if r.get("gmail_message_id")}
+    assert review_mails
+    assert not [i for i in items if i["id"].startswith("email:") and i["id"][6:] in review_mails]
+    assert any(i["title"].startswith("E-mail needs matching · ") for i in items)

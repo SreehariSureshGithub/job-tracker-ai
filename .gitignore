@@ -27,3 +27,6 @@ Thumbs.db
 # Local tooling
 .claude/
 .mcp.json
+
+# Working screenshots (README images live in docs/images/)
+screenshots/
