@@ -41,13 +41,20 @@ function useNotifications() {
     api<{ unread: number; items: NotificationItem[] }>("/notifications")
       .then((r) => setItems(r.items))
       .catch(() => {});
-    window.addEventListener(REVIEW_CHANGED, load);
-    window.addEventListener(APPLICATIONS_CHANGED, load);
+    // A finished sync fires both events at once: reload once for the pair, not twice.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const reload = () => {
+      clearTimeout(soon);
+      soon = setTimeout(load, 50);
+    };
+    window.addEventListener(REVIEW_CHANGED, reload);
+    window.addEventListener(APPLICATIONS_CHANGED, reload);
     const t = setInterval(load, 5 * 60_000);
     return () => {
-      window.removeEventListener(REVIEW_CHANGED, load);
-      window.removeEventListener(APPLICATIONS_CHANGED, load);
+      window.removeEventListener(REVIEW_CHANGED, reload);
+      window.removeEventListener(APPLICATIONS_CHANGED, reload);
       clearInterval(t);
+      clearTimeout(soon);
     };
   }, [load]);
   return { items, setItems };

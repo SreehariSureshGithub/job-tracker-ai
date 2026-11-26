@@ -102,25 +102,7 @@ export function DashboardView() {
       </div>
     );
 
-  if (!data)
-    return (
-      <div className="grid gap-4">
-        <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-6">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-[4.625rem]" />
-          ))}
-        </div>
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-72" />
-          ))}
-        </div>
-      </div>
-    );
-
-  const { overview: o, charts: c } = data;
-
-  if (o.total === 0)
+  if (data && data.overview.total === 0)
     return (
       <div className="surface grid justify-items-center gap-1 p-10 text-center">
         <p className="section-title">No applications yet</p>
@@ -131,20 +113,30 @@ export function DashboardView() {
       </div>
     );
 
+  const o = data?.overview;
+  const c = data?.charts;
+  // Today and the insight load their own data: they are rendered from the start (in the same place in the tree), so
+  // their requests go out together with the stats and charts instead of waiting for them.
   return (
     <div className="grid grid-cols-1 gap-5">
       <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-6">
-        <Stat label="Total" value={o.total} sub={`+${o.this_week} this week`} href="/applications" accent />
-        <Stat label="Waiting" value={o.waiting} sub="no reply yet" href="/applications?status=Waiting+for+Reply" />
-        <Stat label="Replies" value={o.replies} sub={`${(o.response_rate * 100).toFixed(1)}% response rate`} />
-        <Stat
-          label="In progress"
-          value={o.in_progress}
-          sub="review, next stage, interview"
-          href="/applications?status=Under+Review&status=Moved+to+Next+Stage&status=Interview+Scheduled"
-        />
-        <Stat label="Rejected" value={o.rejected} href="/applications?status=Rejected" />
-        <Stat label="Ghosted" value={o.ghosted} sub={`silent ${o.ghosted_after_days}+ days`} href="/applications?status=Ghosted" />
+        {o ? (
+          <>
+            <Stat label="Total" value={o.total} sub={`+${o.this_week} this week`} href="/applications" accent />
+            <Stat label="Waiting" value={o.waiting} sub="no reply yet" href="/applications?status=Waiting+for+Reply" />
+            <Stat label="Replies" value={o.replies} sub={`${(o.response_rate * 100).toFixed(1)}% response rate`} />
+            <Stat
+              label="In progress"
+              value={o.in_progress}
+              sub="review, next stage, interview"
+              href="/applications?status=Under+Review&status=Moved+to+Next+Stage&status=Interview+Scheduled"
+            />
+            <Stat label="Rejected" value={o.rejected} href="/applications?status=Rejected" />
+            <Stat label="Ghosted" value={o.ghosted} sub={`silent ${o.ghosted_after_days}+ days`} href="/applications?status=Ghosted" />
+          </>
+        ) : (
+          Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-[4.625rem]" />)
+        )}
       </div>
 
       <div className="grid gap-2">
@@ -155,13 +147,19 @@ export function DashboardView() {
       <InsightLine />
 
       <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-        <WeeklyChart data={c.per_week} />
-        <FunnelChart data={c.funnel} />
-        <PlatformChart data={c.by_platform} />
-        <StatusBars data={c.status_breakdown} />
+        {c ? (
+          <>
+            <WeeklyChart data={c.per_week} />
+            <FunnelChart data={c.funnel} />
+            <PlatformChart data={c.by_platform} />
+            <StatusBars data={c.status_breakdown} />
+          </>
+        ) : (
+          Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-72" />)
+        )}
       </div>
 
-      <DaysTile d={c.days_to_first_reply} />
+      {c && <DaysTile d={c.days_to_first_reply} />}
     </div>
   );
 }

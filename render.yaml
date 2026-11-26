@@ -1,0 +1,72 @@
+# Render Blueprint: the real API and the public demo API, both free web services built from backend/.
+# Secrets are never in this file: every real setting is `sync: false`, so Render asks for its value in the dashboard
+# when the Blueprint is first created (later changes are made on the service's Environment page).
+# Singapore is the Render region closest to the Supabase project (ap-southeast-1). See README "Deploy".
+
+services:
+  - type: web
+    name: job-tracker-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: false # deploy the real app by hand ("Manual Deploy"), after the checks pass locally
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.15.2" # the version the test suite runs on
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI # https://<frontend>/api/auth/callback (through the Vercel rewrite)
+        sync: false
+      - key: ALLOWED_EMAIL
+        sync: false
+      - key: SESSION_SECRET # 48+ random characters; the server refuses to start with a weak one
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY # a different 48+ character value; the same one you use locally
+        sync: false
+      - key: FRONTEND_URL # https://<frontend>, exact origin, no trailing slash
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: GEMINI_THINKING_LEVEL
+        sync: false
+      - key: GEMINI_RPM_LIMIT
+        sync: false
+      - key: GEMINI_RPD_LIMIT
+        sync: false
+      - key: OWN_NAME
+        sync: false
+      - key: GHOSTED_AFTER_DAYS
+        sync: false
+      - key: FOLLOW_UP_AFTER_DAYS
+        sync: false
+      # Never AUTH_DISABLED or DEMO_MODE on this service.
+
+  - type: web
+    name: job-tracker-demo-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.15.2"
+      - key: DEMO_MODE
+        value: "true"
+      - key: FRONTEND_URL # https://<demo frontend>, exact origin, no trailing slash
+        sync: false
+      # Nothing else: a demo process refuses to start if any real credential is set.

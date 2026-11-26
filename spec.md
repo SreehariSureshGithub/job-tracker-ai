@@ -18,7 +18,7 @@ Key principles:
 ## 2. Tech stack
 - **Backend:** Python 3.11+, FastAPI, `supabase` Python client (or `psycopg`), `google-api-python-client`, `google-auth-oauthlib`, `google-genai`
 - **Frontend:** Next.js (App Router) + TypeScript + Tailwind + shadcn/ui; Recharts for charts
-- **Database:** Supabase Postgres (existing project "Job Tracker", ref `<project-ref>`)
+- **Database:** Supabase Postgres (an existing project; its URL and keys live only in `backend/.env` and the host's settings)
 - **AI:** Gemini API free tier (Flash / Flash-Lite model, configurable)
 - **Auth:** Google OAuth (same flow grants Gmail read access). Single-user app: only the owner's email may log in
 - **Hosting (after local works):** Vercel (frontend), Render free tier (backend)

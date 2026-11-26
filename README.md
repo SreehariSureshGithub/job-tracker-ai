@@ -207,19 +207,60 @@ Never commit `.env*` files other than the `.env.example` templates.
 
 ## Deploy (Render + Vercel)
 
-| Service | Settings |
-|---|---|
-| Render, real backend | `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://<frontend>/api/auth/callback`, `ALLOWED_EMAIL`, `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY` (two different random values of 48+ characters), `FRONTEND_URL=https://<frontend>`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_THINKING_LEVEL`, `GEMINI_RPM_LIMIT`, `GEMINI_RPD_LIMIT`, `GHOSTED_AFTER_DAYS`, `FOLLOW_UP_AFTER_DAYS`, optional `OWN_NAME`, `PYTHON_VERSION`. Never `AUTH_DISABLED` or `DEMO_MODE`. |
-| Render, demo backend | `DEMO_MODE=true`, `FRONTEND_URL=https://<demo frontend>`, `PYTHON_VERSION`. Nothing else (it refuses to start with any real credential). |
-| Vercel, real frontend | `NEXT_PUBLIC_API_URL=/api`, `API_PROXY_TARGET=https://<backend>.onrender.com`, `NEXT_PUBLIC_DEMO_URL` |
-| Vercel, demo frontend | `NEXT_PUBLIC_DEMO=true`, `NEXT_PUBLIC_API_URL=https://<demo backend>.onrender.com` |
+Four deployments: two FastAPI services on Render (the real API and the demo API, both from `backend/`) and two Next.js
+projects on Vercel (the real app and the demo, both from `frontend/`).
 
-`NEXT_PUBLIC_*` values end up in the public JavaScript bundle, so they never hold a secret. Use the same
-`TOKEN_ENCRYPTION_KEY` locally and in production, or each side asks you to reconnect Gmail after the other stored the
-token.
+### Render: with the Blueprint
+
+`render.yaml` defines both services (free plan, region Singapore, next to the Supabase project). In Render:
+New → Blueprint → pick this repository. Render reads the file and asks for every value marked `sync: false`
+(nothing secret is in the file). Both services build with `pip install -r requirements.txt`, start with
+`uvicorn app.main:app --host 0.0.0.0 --port $PORT` and use `/health` as the health check. The real API does not deploy
+on every push (`autoDeploy: false`): use "Manual Deploy" after the checks pass locally.
+
+### Render: by hand (the same settings)
+
+| | Real API (`job-tracker-api`) | Demo API (`job-tracker-demo-api`) |
+|---|---|---|
+| Type, plan, region | Web Service, Free, Singapore | Web Service, Free, Singapore |
+| Root directory | `backend` | `backend` |
+| Runtime | Python 3 | Python 3 |
+| Build command | `pip install -r requirements.txt` | `pip install -r requirements.txt` |
+| Start command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
+| Health check path | `/health` | `/health` |
+| Auto-deploy | Off | On |
+| Environment | `PYTHON_VERSION=3.15.2`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://<frontend>/api/auth/callback`, `ALLOWED_EMAIL`, `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY` (two different random values of 48+ characters), `FRONTEND_URL=https://<frontend>`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_THINKING_LEVEL`, `GEMINI_RPM_LIMIT`, `GEMINI_RPD_LIMIT`, `GHOSTED_AFTER_DAYS`, `FOLLOW_UP_AFTER_DAYS`, optional `OWN_NAME`. Never `AUTH_DISABLED` or `DEMO_MODE`. | `PYTHON_VERSION=3.15.2`, `DEMO_MODE=true`, `FRONTEND_URL=https://<demo frontend>`. Nothing else: it refuses to start with any real credential. |
+
+### Vercel
+
+| | Real app | Demo |
+|---|---|---|
+| Root directory | `frontend` | `frontend` |
+| Framework | Next.js (defaults for build and output) | Next.js |
+| Environment | `NEXT_PUBLIC_API_URL=/api`, `API_PROXY_TARGET=https://<real API>.onrender.com`, `NEXT_PUBLIC_DEMO_URL=https://<demo frontend>` | `NEXT_PUBLIC_DEMO=true`, `NEXT_PUBLIC_API_URL=https://<demo API>.onrender.com` |
+| How it reaches the API | Through its own `/api/*`, rewritten to the real API (the session cookie is first-party) | Directly (no cookies: each visitor sends a random id) |
+
+`NEXT_PUBLIC_*` values end up in the public JavaScript bundle, so they never hold a secret (`API_PROXY_TARGET` is read
+at build time only). Use the same `TOKEN_ENCRYPTION_KEY` locally and in production, or each side asks you to reconnect
+Gmail after the other stored the token. In Google Cloud, add `https://<frontend>/api/auth/callback` to the OAuth
+client's redirect URIs.
+
+### Waking up
+
+Free Render services sleep after a while without traffic; the first request then waits while the server starts.
+Both apps check `GET /health` on load. If it has not answered within 1.5 s, a full-screen loading screen explains what
+is happening and ticks off what really happened: the server answered `/health`, the database answered `/health/ready`
+(only `{"ok": true, "db": true}`, no data or error text), and the first data request came back. After 90 s it offers
+Retry and a link to this README. Its text lives in `frontend/src/lib/wake-copy.ts`.
+
+To wake the demo before a visitor gets there, a page that links to it (a portfolio, say) can ping it on load:
+
+```html
+<script>fetch("https://<demo API>.onrender.com/health", { mode: "no-cors", keepalive: true }).catch(() => {});</script>
+```
 
 **Rolling back.** Render: the service's Events page lists every deploy; "Rollback" on an earlier one redeploys that
-build (turn auto-deploy off on the real service to choose when to deploy). Vercel: Deployments, then "Instant Rollback"
+build (the real API never deploys by itself: auto-deploy is off). Vercel: Deployments, then "Instant Rollback"
 (or "Promote" on an earlier deployment). A bad migration is never edited or deleted: take a backup first, then undo it
 with a new forward migration (for example, re-adding the previous check constraint), shown and applied like any other.
 

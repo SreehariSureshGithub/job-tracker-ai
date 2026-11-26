@@ -1,6 +1,7 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 import { authReady } from "@/lib/auth-ready";
+import { backendUp, isBackendUp, markBackendUp, noteApiResponse, trackRequest } from "@/lib/backend-status";
 import { demoHeaders } from "@/lib/demo";
 
 export class ApiError extends Error {
@@ -29,19 +30,43 @@ function qs(query?: Query): string {
   return s ? `?${s}` : "";
 }
 
-export async function api<T>(
+export function api<T>(
+  path: string,
+  opts: { method?: string; query?: Query; body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+  return trackRequest(request<T>(path, opts));
+}
+
+async function request<T>(
   path: string,
   opts: { method?: string; query?: Query; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
   // Everything except the auth endpoints themselves waits for the session check (see auth-ready.ts).
   if (!path.startsWith("/auth/")) await authReady;
-  const res = await fetch(`${API_URL}${path}${qs(opts.query)}`, {
-    method: opts.method ?? "GET",
-    credentials: "include",
-    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...demoHeaders() },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-    signal: opts.signal,
-  });
+  const send = () =>
+    fetch(`${API_URL}${path}${qs(opts.query)}`, {
+      method: opts.method ?? "GET",
+      credentials: "include",
+      headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...demoHeaders() },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: opts.signal,
+    });
+  // A sleeping free-tier backend: a request that fails before the backend is known to be up waits for the wake-up
+  // screen to see it answer, then goes once more. A warm backend never waits here.
+  let res: Response;
+  try {
+    res = await send();
+  } catch (e) {
+    if (isBackendUp() || opts.signal?.aborted) throw e;
+    await backendUp;
+    res = await send();
+  }
+  if (!isBackendUp() && [502, 503, 504].includes(res.status)) {
+    await backendUp;
+    res = await send();
+  }
+  if (res.status < 500) markBackendUp();
+  noteApiResponse();
   if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/me") && !window.location.pathname.startsWith("/login")) {
     window.location.replace("/login"); // session expired: hard redirect clears all client state
   }

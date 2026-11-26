@@ -15,13 +15,32 @@ import { cn } from "@/lib/utils";
 
 type Gmail = { connected: boolean; reconnect_required?: boolean } | null;
 
-/** Gmail health for the chip's subtitle: checked once per page load (and after each sync, via the sync event). */
+// One check shared by every copy of the menu (the phone and laptop layouts both render one). On the real backend each
+// check refreshes the Google token and asks Gmail, so it is not repeated within a minute.
+let gmailCheck: { at: number; result: Promise<NonNullable<Gmail>> } | null = null;
+
+function checkGmail(): Promise<NonNullable<Gmail>> {
+  if (!gmailCheck || Date.now() - gmailCheck.at > 60_000) {
+    gmailCheck = {
+      at: Date.now(),
+      result: api<{ connected: boolean; reconnect_required?: boolean }>("/gmail/status").catch(() => ({
+        connected: false,
+        reconnect_required: false,
+      })),
+    };
+  }
+  return gmailCheck.result;
+}
+
+/** Gmail health for the chip's subtitle: checked once per page load. */
 function useGmailStatus(): Gmail {
   const [g, setG] = useState<Gmail>(null);
   useEffect(() => {
-    api<{ connected: boolean; reconnect_required?: boolean }>("/gmail/status")
-      .then(setG)
-      .catch(() => setG({ connected: false, reconnect_required: false }));
+    let live = true;
+    checkGmail().then((r) => live && setG(r));
+    return () => {
+      live = false;
+    };
   }, []);
   return g;
 }

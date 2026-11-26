@@ -63,6 +63,12 @@ class Pool:
             self._base = (day, seed.build(today_local(), datetime.now(timezone.utc)))
         return self._base[1].clone()
 
+    def warm(self) -> bool:
+        """Readiness: today's seed is built (and cached, so the first visitor's copy is quick). Always True once it is."""
+        with self.lock:
+            self._fresh()
+        return True
+
     def exists(self, sid: str) -> bool:
         with self.lock:
             return sid in self.sessions

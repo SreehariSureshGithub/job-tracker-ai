@@ -1,6 +1,8 @@
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
@@ -14,6 +16,27 @@ SESSION_DAYS = 30  # the cookie's lifetime; the server-side record also ends aft
 BODY_LIMIT = 64_000  # bytes per request body
 BODY_LIMITS = {"/extract-job": 256_000}  # pasted job text may be up to 50,000 characters
 AUTH_LIMIT = ("auth", 20, 60)  # sign-in attempts per address per minute
+READY_LIMIT = ("ready", 60, 60)  # readiness checks per address per minute (the wake-up screen polls every 2 s)
+READY_TIMEOUT = 5.0  # seconds the database gets to answer the readiness check
+_ready_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ready")
+
+
+def _database_answers() -> bool:
+    """One tiny query (a single key from sync_state). False on any error or after READY_TIMEOUT; never raises."""
+    from .db import get_client
+
+    def probe() -> None:
+        get_client().table("sync_state").select("key").limit(1).execute()
+
+    try:
+        _ready_pool.submit(probe).result(timeout=READY_TIMEOUT)
+        return True
+    except FutureTimeout:
+        logs.log.warning("readiness check: the database did not answer within %ss", READY_TIMEOUT)
+        return False
+    except Exception as e:  # noqa: BLE001 - only the type and location are logged, nothing is returned
+        logs.failure("readiness check", e)
+        return False
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -99,11 +122,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.middleware("http")
         async def limit_sign_in(request: Request, call_next):
-            if request.url.path in ("/auth/login", "/auth/callback"):
+            path = request.url.path
+            rule = AUTH_LIMIT if path in ("/auth/login", "/auth/callback") else READY_LIMIT if path == "/health/ready" else None
+            if rule:
                 ip = client_ip(request.headers, request.client.host if request.client else None)
-                if (wait := app.state.auth_limits.allow(ip, *AUTH_LIMIT)) is not None:
-                    return JSONResponse({"detail": "Too many sign-in attempts. Try again in a minute."}, status_code=429,
-                                        headers={"Retry-After": str(int(wait) + 1)})
+                if (wait := app.state.auth_limits.allow(ip, *rule)) is not None:
+                    message = "Too many sign-in attempts. Try again in a minute." if rule is AUTH_LIMIT else "Too many requests."
+                    return JSONResponse({"detail": message}, status_code=429, headers={"Retry-After": str(int(wait) + 1)})
             return await call_next(request)
 
     @app.middleware("http")
@@ -168,7 +193,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict:
+        """Liveness, for Render's health check and the wake-up screen: answers without touching the database."""
         return {"ok": True, "demo": settings.demo_mode}
+
+    @app.get("/health/ready")
+    def ready(response: Response) -> dict:
+        """Readiness, for the wake-up screen: can the app reach its data? Only {ok, db}; never data or error text.
+        The real app runs one tiny query; the demo checks that its in-memory seed is built."""
+        db = app.state.demo_pool.warm() if settings.demo_mode else _database_answers()
+        if not db:
+            response.status_code = 503
+        return {"ok": db, "db": db}
 
     return app
 
@@ -182,7 +217,7 @@ def _add_demo(app: FastAPI) -> None:
     @app.middleware("http")
     async def demo_session(request: Request, call_next):
         """Pick the visitor's private copy, enforce per-visitor limits, and make get_client() return that copy."""
-        if request.method == "OPTIONS" or request.url.path == "/health":
+        if request.method == "OPTIONS" or request.url.path in ("/health", "/health/ready"):
             return await call_next(request)
         pool, lim = app.state.demo_pool, app.state.demo_limits
         ip = ds.client_ip(request.headers, request.client.host if request.client else None)
