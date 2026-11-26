@@ -5,10 +5,12 @@ import { CheckCircle2, TriangleAlert } from "lucide-react";
 
 import { Avatar } from "@/components/account-menu";
 import { AiUsageCard } from "@/components/ai-usage-card";
+import { useDemoReset } from "@/components/demo-banner";
 import { useSignOut, useUser } from "@/components/auth-gate";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { API_URL, api } from "@/lib/api";
+import { DEMO } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
 type GmailStatus =
@@ -94,6 +96,7 @@ function GmailCard() {
 export function SettingsView() {
   const user = useUser();
   const signOut = useSignOut();
+  const demo = useDemoReset();
   return (
     <div className="grid min-w-0 max-w-2xl grid-cols-1 gap-4">
       <h1 className="page-title">Settings</h1>
@@ -105,14 +108,22 @@ export function SettingsView() {
             <span className="truncate text-sm font-medium">{user?.name || "Signed in"}</span>
             <span className="meta [overflow-wrap:anywhere]">{user?.email}</span>
           </div>
-          <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-8" onClick={signOut}>
-            Sign out
-          </Button>
+          {DEMO ? (
+            <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-8" disabled={demo.busy} onClick={() => void demo.reset()}>
+              Reset demo data
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-8" onClick={signOut}>
+              Sign out
+            </Button>
+          )}
         </div>
       </section>
       <GmailCard />
       <AiUsageCard />
-      <p className="meta">Thresholds, demo mode and CSV export arrive in later steps.</p>
+      <p className="meta">
+        {DEMO ? "This is the demo: invented data, no Gmail, no AI calls." : "Thresholds and CSV export arrive in later steps."}
+      </p>
     </div>
   );
 }

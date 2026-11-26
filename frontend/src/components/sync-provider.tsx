@@ -8,6 +8,7 @@ import { APPLICATIONS_CHANGED } from "@/components/add-application";
 import { API_URL, api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
 import { authReady } from "@/lib/auth-ready";
+import { demoHeaders } from "@/lib/demo";
 import type { AwayItem, SyncStatus, SyncSummary } from "@/lib/types";
 
 /** Opening the app syncs automatically unless the last successful sync was this recent. */
@@ -115,7 +116,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     setWarning(null);
     try {
       await authReady;
-      const res = await fetch(`${API_URL}/sync`, { method: "POST", credentials: "include" });
+      const res = await fetch(`${API_URL}/sync`, { method: "POST", credentials: "include", headers: demoHeaders() });
       if (res.status === 401) {
         window.location.replace("/login");
         return;

@@ -57,7 +57,7 @@ class AiService:
 
     @classmethod
     def from_settings(cls, db_client, s: Settings, own_names: list[str]) -> "AiService":
-        key = (s.gemini_api_key or "").strip()
+        key = "" if s.demo_mode else (s.gemini_api_key or "").strip()  # demo: never an AI client, never quota
         client = GeminiClient(key, s.gemini_model, thinking_level=s.gemini_thinking_level) if key else None
         return cls(client, process_limiter(s), ai_usage_repo.SupabaseUsage(db_client), own_names)
 

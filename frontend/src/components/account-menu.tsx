@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
-import { ChevronsUpDown, LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { ChevronsUpDown, LogOut, Monitor, Moon, RotateCcw, Settings, Sun } from "lucide-react";
 
 import { useSignOut, useUser } from "@/components/auth-gate";
+import { useDemoReset } from "@/components/demo-banner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { api } from "@/lib/api";
+import { DEMO } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
 type Gmail = { connected: boolean; reconnect_required?: boolean } | null;
@@ -77,6 +79,7 @@ const THEMES = [
 function MenuBody({ gmail, onNavigate }: { gmail: Gmail; onNavigate: () => void }) {
   const user = useUser();
   const signOut = useSignOut();
+  const demo = useDemoReset();
   const { theme, setTheme } = useTheme();
   const itemCls = "flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-8";
   return (
@@ -117,9 +120,15 @@ function MenuBody({ gmail, onNavigate }: { gmail: Gmail; onNavigate: () => void 
         ))}
       </div>
       <div className="my-1 h-px bg-border" />
-      <button type="button" className={itemCls} onClick={() => void signOut()}>
-        <LogOut className="size-4 text-muted-foreground" /> Sign out
-      </button>
+      {DEMO ? (
+        <button type="button" className={itemCls} disabled={demo.busy} onClick={() => void demo.reset()}>
+          <RotateCcw className="size-4 text-muted-foreground" /> Reset demo data
+        </button>
+      ) : (
+        <button type="button" className={itemCls} onClick={() => void signOut()}>
+          <LogOut className="size-4 text-muted-foreground" /> Sign out
+        </button>
+      )}
       <p className="hidden px-2.5 pt-1 text-[11px] leading-relaxed text-muted-foreground md:block">
         Shortcuts: <kbd>/</kbd> search · <kbd>N</kbd> add · <kbd>G</kbd> then <kbd>D</kbd> <kbd>A</kbd> <kbd>R</kbd> <kbd>V</kbd> <kbd>S</kbd>
       </p>

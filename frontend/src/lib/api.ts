@@ -1,6 +1,7 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 import { authReady } from "@/lib/auth-ready";
+import { demoHeaders } from "@/lib/demo";
 
 export class ApiError extends Error {
   constructor(
@@ -35,7 +36,7 @@ export async function api<T>(
   const res = await fetch(`${API_URL}${path}${qs(opts.query)}`, {
     method: opts.method ?? "GET",
     credentials: "include",
-    headers: opts.body ? { "Content-Type": "application/json" } : undefined,
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...demoHeaders() },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     signal: opts.signal,
   });

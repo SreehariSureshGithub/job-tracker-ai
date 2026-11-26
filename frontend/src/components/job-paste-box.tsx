@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { DEMO } from "@/lib/demo";
 import { PLATFORMS, type Extracted } from "@/lib/types";
 import type { FormValues } from "@/components/application-form";
 
@@ -22,6 +23,13 @@ export function JobPasteBox({ onFill }: { onFill: (patch: Partial<FormValues>) =
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const [samples, setSamples] = useState<string[]>([]);
+  useEffect(() => {
+    if (!DEMO) return;
+    api<{ sample_links: string[] }>("/demo/info")
+      .then((r) => setSamples(r.sample_links))
+      .catch(() => {});
+  }, []);
 
   async function fill() {
     const value = input.trim();
@@ -57,6 +65,23 @@ export function JobPasteBox({ onFill }: { onFill: (patch: Partial<FormValues>) =
         value={input}
         onChange={(e) => setInput(e.target.value)}
       />
+      {samples.length > 0 && (
+        <div className="grid gap-1">
+          <span className="meta">Demo: link extraction only works for these sample links.</span>
+          <div className="flex flex-wrap gap-1.5">
+            {samples.map((u) => (
+              <button
+                key={u}
+                type="button"
+                onClick={() => setInput(u)}
+                className="inline-flex min-h-11 max-w-full items-center truncate rounded-md border bg-background px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-7"
+              >
+                {new URL(u).hostname.replace(/^www\./, "")}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" className="h-11 md:h-8" disabled={busy || !input.trim()} onClick={() => void fill()}>
           <Sparkles /> {busy ? "Reading…" : "Fill in"}

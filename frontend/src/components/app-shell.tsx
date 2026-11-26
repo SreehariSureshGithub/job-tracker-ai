@@ -8,6 +8,7 @@ import { Activity, BriefcaseBusiness, ClipboardCheck, LayoutDashboard, Plus } fr
 import { AccountChip, MobileAccountButton } from "@/components/account-menu";
 import { ActivityButton, ActivityRail, useRailState } from "@/components/activity-feed";
 import { AddApplicationProvider, useAddApplication } from "@/components/add-application";
+import { DemoBanner } from "@/components/demo-banner";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { SyncNotice, SyncStatus } from "@/components/sync-bar";
 import { api } from "@/lib/api";
@@ -182,6 +183,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        <DemoBanner />
         {/* Top bar: sync on the left, activity + notifications floating right; on phones also brand + avatar */}
         <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b bg-background/85 px-2 backdrop-blur-md md:h-12 md:px-4">
           <span className="flex items-center gap-2 pl-2 md:hidden">

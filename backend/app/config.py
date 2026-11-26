@@ -1,4 +1,10 @@
-"""Environment-driven settings. Loaded once; secrets never leave the backend."""
+"""Environment-driven settings. Loaded once; secrets never leave the backend.
+
+Demo mode (DEMO_MODE=true in the process environment) is a separate, credential-free deployment: it never reads
+backend/.env, and it refuses to start if any real credential is present. It is never a fallback: a real backend with
+missing Supabase settings fails, it does not switch to demo data.
+"""
+import os
 from functools import lru_cache
 from urllib.parse import urlparse
 
@@ -35,6 +41,9 @@ class Settings(BaseSettings):
     # Dev-only bypass for steps 1-3 (OAuth arrives in step 4).
     auth_disabled: bool = False
 
+    # Public demo: invented seed data in memory, no Supabase / Gmail / Google sign-in / Gemini / URL fetching.
+    demo_mode: bool = False
+
     @model_validator(mode="after")
     def _auth_bypass_is_local_only(self) -> "Settings":
         if self.auth_disabled:
@@ -43,6 +52,18 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "AUTH_DISABLED=true is only allowed when FRONTEND_URL points at localhost"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _demo_holds_no_real_credentials(self) -> "Settings":
+        if self.demo_mode:
+            present = [name.upper() for name in FORBIDDEN_IN_DEMO if str(getattr(self, name) or "").strip()]
+            if present:
+                raise ValueError(
+                    "DEMO_MODE=true refuses to start while real credentials are set: " + ", ".join(present)
+                )
+            if self.auth_disabled:
+                raise ValueError("DEMO_MODE and AUTH_DISABLED cannot be combined")
         return self
 
     def require_supabase(self) -> None:
@@ -58,6 +79,27 @@ class Settings(BaseSettings):
             raise RuntimeError(f"Missing required env vars: {', '.join(missing)} (see backend/.env.example)")
 
 
+# Anything that could identify the owner or reach a real service. A demo process must have none of them.
+FORBIDDEN_IN_DEMO = (
+    "supabase_url",
+    "supabase_secret_key",
+    "gemini_api_key",
+    "google_client_id",
+    "google_client_secret",
+    "allowed_email",
+    "session_secret",
+    "own_name",
+)
+
+
+def demo_requested() -> bool:
+    return os.environ.get("DEMO_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 @lru_cache
 def get_settings() -> Settings:
+    # A demo process never reads backend/.env (where the real credentials live); only its own environment.
+    # If .env itself says DEMO_MODE=true while holding credentials, the validator above refuses to start.
+    if demo_requested():
+        return Settings(_env_file=None)
     return Settings()

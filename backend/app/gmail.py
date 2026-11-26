@@ -14,6 +14,7 @@ from googleapiclient.errors import HttpError
 from . import crypto, state_repo
 from .config import Settings
 from .oauth import GMAIL_SCOPE
+from .demo.guard import forbid_in_demo
 
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 
@@ -35,6 +36,7 @@ def load_refresh_token(client, s: Settings) -> str | None:
 
 def get_credentials(client, s: Settings) -> Credentials:
     """Return fresh credentials, or raise ReconnectRequired."""
+    forbid_in_demo("Gmail")
     try:
         token = load_refresh_token(client, s)
     except crypto.DecryptError as e:
@@ -57,6 +59,7 @@ def get_credentials(client, s: Settings) -> Credentials:
 
 
 def gmail_service(creds: Credentials):
+    forbid_in_demo("Gmail")
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 

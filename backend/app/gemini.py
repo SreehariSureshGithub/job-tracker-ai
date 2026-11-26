@@ -12,6 +12,7 @@ import requests
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from .constants import DISPLAY_TZ
+from .demo.guard import forbid_in_demo
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 CLASSES = [
@@ -124,6 +125,7 @@ class GeminiClient:
         # `thinkingLevel` is accepted by the Gemini 3.x Flash and Flash-Lite models; the older `thinkingBudget: 0` is
         # REJECTED by Flash-Lite (HTTP 400) and omitting it makes full Flash spend ~350 thinking tokens per e-mail.
         # An empty level sends no thinkingConfig at all (for models that accept neither).
+        forbid_in_demo("Gemini")
         self.api_key, self.model, self.thinking_level = api_key, model, (thinking_level or "").strip()
         self.session = session or requests.Session()
         self.timeout = timeout

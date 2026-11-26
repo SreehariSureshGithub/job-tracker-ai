@@ -129,6 +129,8 @@ export type AiUsage = {
   days: { date: string; calls: number; failed: number }[];
   last_error: { at: string; message: string } | null;
   day_boundary: string;
+  /** demo build: invented sample history, no AI calls */
+  demo?: boolean;
 };
 
 export type SyncStatus = {

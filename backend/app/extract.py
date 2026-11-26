@@ -22,6 +22,7 @@ import requests
 from .constants import PLATFORMS
 from .mail_text import html_to_text
 from .prompting import load_prompt, redact
+from .demo.guard import forbid_in_demo
 
 PURPOSE = "extract:v1"
 MAX_BYTES = 1_500_000
@@ -79,6 +80,7 @@ def check_url(url: str, resolve=_resolve) -> str:
 
 def fetch_page(url: str, *, session: Any = None, resolve=_resolve) -> tuple[str, str]:
     """(final URL, HTML or text). Every hop is checked by check_url."""
+    forbid_in_demo("Fetching job links")
     s = session or requests.Session()
     for _ in range(MAX_REDIRECTS + 1):
         url = check_url(url, resolve)

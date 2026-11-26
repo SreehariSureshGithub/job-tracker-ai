@@ -7,6 +7,7 @@ from google.oauth2 import id_token
 from google_auth_oauthlib.flow import Flow
 
 from .config import Settings
+from .demo.guard import forbid_in_demo
 
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 SCOPES = [
@@ -60,6 +61,7 @@ def _flow(s: Settings, state: str | None = None, code_verifier: str | None = Non
 
 def start(s: Settings) -> tuple[str, str, str]:
     """Return (authorization_url, state, code_verifier)."""
+    forbid_in_demo("Google sign-in")
     flow = _flow(s)
     url, state = flow.authorization_url(
         access_type="offline",  # issue a refresh token
@@ -70,6 +72,7 @@ def start(s: Settings) -> tuple[str, str, str]:
 
 
 def exchange_code(s: Settings, code: str, state: str, code_verifier: str) -> OAuthResult:
+    forbid_in_demo("Google sign-in")
     flow = _flow(s, state=state, code_verifier=code_verifier)
     flow.fetch_token(code=code)
     creds = flow.credentials

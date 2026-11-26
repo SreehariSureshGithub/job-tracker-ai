@@ -14,7 +14,10 @@ def is_allowed(email: str | None) -> bool:
 
 def require_user(request: Request) -> str:
     """Return the authenticated user's email, or raise 401."""
-    if get_settings().auth_disabled:
+    s = get_settings()
+    if s.demo_mode:  # the public demo has one invented user and no sign-in
+        return "alex.morgan@mail.example"
+    if s.auth_disabled:
         return "dev@localhost"
     email = request.session.get("email")
     if is_allowed(email):

@@ -92,6 +92,11 @@ export function AiUsageCard() {
           </>
         )}
         {!usage && !error && <Skeleton className="h-20 w-full" />}
+        {usage?.demo && (
+          <p className="rounded-md bg-primary/[0.06] px-3 py-2 text-xs text-muted-foreground">
+            Sample data: the demo never calls Gemini, so this history is invented.
+          </p>
+        )}
         {usage && !usage.configured && (
           <p className="text-sm text-muted-foreground">
             AI is off (no <code>GEMINI_API_KEY</code>, or <code>GEMINI_RPD_LIMIT=0</code>). Sync still works: emails the quick rules
