@@ -229,7 +229,7 @@ All endpoints require an authenticated session whose email = ALLOWED_EMAIL (exce
 7. Needs review page, Kanban, follow-ups, insights, paste-URL extraction
 8a. Demo mode with seeded, invented data (applications, recruiters, e-mails, review items, activity), as described in section 11. Must be finished before the repo is made public.
 8b. Tests, README (all screenshots taken in demo mode)
-9. Deploy (Render + Vercel), add production redirect URI
+9. Deploy (Render + Vercel), add production redirect URI. The demo frontend shows a "Waking up the demo server, about 30–60 seconds" screen while the sleeping free-tier demo backend starts (it checks `/health` and continues as soon as it answers).
 
 Before the repo is made public: 8a is done, README and portfolio screenshots come only from demo mode, and a scan of the files and full git history finds no real recruiter names, e-mail addresses, phone numbers or company names.
 

@@ -135,7 +135,7 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
                     key={a.app_code}
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", a.app_code)}
-                    className={cn("surface grid cursor-grab gap-1 p-2.5 text-[13px] transition-shadow hover:shadow-md active:cursor-grabbing", saving === a.app_code && "opacity-50")}
+                    className={cn("surface grid cursor-grab gap-1 p-2.5 text-[0.8125rem] transition-shadow hover:shadow-md active:cursor-grabbing", saving === a.app_code && "opacity-50")}
                   >
                     <div className="flex items-start gap-1">
                       <Link href={`/applications/${a.app_code}`} className="inline-flex min-h-11 min-w-0 flex-1 items-center font-medium hover:underline md:min-h-0">
@@ -164,13 +164,13 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
                       </DropdownMenu>
                     </div>
                     <div className="line-clamp-2 text-muted-foreground">{a.role}</div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-[0.6875rem] text-muted-foreground">
                       {a.app_code} · {a.platform} · {formatDate(a.last_update_date)}
                     </div>
                     {a.is_ghosted && a.status !== "Ghosted" && (
                       <div className="text-xs text-amber-700 dark:text-amber-300">No reply for a while (status is still Waiting for Reply)</div>
                     )}
-                    <label className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground md:hidden">
+                    <label className="mt-0.5 flex items-center gap-2 text-[0.6875rem] text-muted-foreground md:hidden">
                       Move to
                       <select
                         aria-label={`Move ${a.app_code} to`}

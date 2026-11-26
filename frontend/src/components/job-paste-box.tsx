@@ -74,7 +74,7 @@ export function JobPasteBox({ onFill }: { onFill: (patch: Partial<FormValues>) =
                 key={u}
                 type="button"
                 onClick={() => setInput(u)}
-                className="inline-flex min-h-11 max-w-full items-center truncate rounded-md border bg-background px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-7"
+                className="inline-flex min-h-11 max-w-full items-center truncate rounded-md border bg-background px-2 text-[0.6875rem] text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-7"
               >
                 {new URL(u).hostname.replace(/^www\./, "")}
               </button>

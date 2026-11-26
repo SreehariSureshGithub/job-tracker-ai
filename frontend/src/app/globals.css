@@ -147,6 +147,9 @@
   }
   html {
     @apply font-sans;
+    /* The base size: everything sized in rem (Tailwind's spacing and type scale) grows with it.
+       Media queries are unaffected (rem there means the browser default). */
+    font-size: 110%;
   }
 }
 /* ---- Data-viz tokens (validated palette; dark steps are their own values, not an auto-flip) ---- */
@@ -198,6 +201,12 @@
   --st-progress-2: #5a9be8;
   --st-good-2: #4ccc4c;
   --st-neutral: #52514e;
+}
+
+/* The sidebar applies its remembered collapsed/expanded state on first paint without animating. */
+.app-sidebar:not([data-animate]),
+.app-sidebar:not([data-animate]) * {
+  transition: none !important;
 }
 
 /* Shared surface styles (one card style everywhere) */

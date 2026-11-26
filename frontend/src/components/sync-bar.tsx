@@ -76,7 +76,7 @@ export function SyncStatus() {
         title="Sync now"
         className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-70 md:size-8"
       >
-        <RefreshCw className={cn("size-[17px]", s.syncing && "animate-spin text-primary")} />
+        <RefreshCw className={cn("size-[1.0625rem]", s.syncing && "animate-spin text-primary")} />
       </button>
       <span role="status" aria-live="polite" className={cn("hidden truncate text-xs md:inline", s.error ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
         {text}

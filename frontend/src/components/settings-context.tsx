@@ -1,0 +1,14 @@
+"use client";
+
+import { createContext, useContext } from "react";
+
+export type SettingsSection = "account" | "appearance" | "gmail" | "ai";
+
+export const SettingsContext = createContext<{ open: (section?: SettingsSection) => void } | null>(null);
+
+/** Open the Settings window (a modal over the current page) at a section. */
+export function useSettings() {
+  const v = useContext(SettingsContext);
+  if (!v) throw new Error("useSettings must be used inside <SettingsProvider>");
+  return v;
+}

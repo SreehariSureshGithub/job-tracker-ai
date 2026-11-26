@@ -1,0 +1,99 @@
+"use client";
+
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { useMemo, useState } from "react";
+import { Mail, Palette, Sparkles, UserRound, X } from "lucide-react";
+
+import { AiUsageCard } from "@/components/ai-usage-card";
+import { SettingsContext, type SettingsSection } from "@/components/settings-context";
+import { AccountSection, AppearanceSection, GmailCard } from "@/components/settings-view";
+import { DEMO } from "@/lib/demo";
+import { cn } from "@/lib/utils";
+
+const SECTIONS: { id: SettingsSection; label: string; icon: React.ElementType }[] = [
+  { id: "account", label: "Account", icon: UserRound },
+  { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "gmail", label: "Gmail", icon: Mail },
+  { id: "ai", label: "AI usage", icon: Sparkles },
+];
+
+function Body({ section }: { section: SettingsSection }) {
+  if (section === "account") return <AccountSection />;
+  if (section === "appearance") return <AppearanceSection />;
+  if (section === "gmail") return <GmailCard />;
+  return <AiUsageCard />;
+}
+
+/** Settings as a centred window over a dimmed page, with its own section list (like a desktop app's preferences). */
+export function SettingsProvider({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [section, setSection] = useState<SettingsSection>("account");
+  const value = useMemo(
+    () => ({
+      open: (s?: SettingsSection) => {
+        if (s) setSection(s);
+        setOpen(true);
+      },
+    }),
+    [],
+  );
+  const current = SECTIONS.find((s) => s.id === section)!;
+
+  return (
+    <SettingsContext.Provider value={value}>
+      {children}
+      <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/45 transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 supports-backdrop-filter:backdrop-blur-[2px]" />
+          <DialogPrimitive.Popup
+            className={cn(
+              "fixed left-1/2 top-1/2 z-50 flex h-[min(40rem,calc(100dvh-2rem))] w-[min(52rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-background text-sm shadow-2xl outline-none md:flex-row",
+              "transition-[opacity,scale] duration-200 ease-out data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0",
+            )}
+          >
+            {/* section list: a column on laptops, a scrolling row on phones */}
+            <nav aria-label="Settings sections" className="shrink-0 border-b bg-sidebar p-2 md:w-52 md:border-b-0 md:border-r md:p-3">
+              <DialogPrimitive.Title className="hidden px-2 pb-3 pt-1 text-base font-semibold tracking-tight md:block">Settings</DialogPrimitive.Title>
+              <div className="flex gap-1 overflow-x-auto md:grid md:overflow-visible">
+                {SECTIONS.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={section === id ? "page" : undefined}
+                    onClick={() => setSection(id)}
+                    className={cn(
+                      "flex min-h-11 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent md:min-h-9",
+                      section === id && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+                    )}
+                  >
+                    <Icon className={cn("size-4", section === id ? "text-primary" : "text-muted-foreground")} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </nav>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5 md:h-14">
+                <h2 className="text-base font-semibold tracking-tight">{current.label}</h2>
+                <DialogPrimitive.Close
+                  aria-label="Close settings"
+                  className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground md:size-8"
+                >
+                  <X className="size-4" />
+                </DialogPrimitive.Close>
+              </div>
+              <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto p-5">
+                <Body section={section} />
+                {section === "account" && (
+                  <p className="meta">
+                    {DEMO ? "This is the demo: invented data, no Gmail, no AI calls." : "Thresholds and CSV export arrive in later steps."}
+                  </p>
+                )}
+              </div>
+            </div>
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </SettingsContext.Provider>
+  );
+}

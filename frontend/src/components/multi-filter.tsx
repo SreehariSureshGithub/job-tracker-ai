@@ -22,7 +22,7 @@ export function MultiFilter({
       <PopoverTrigger className={cn(buttonVariants({ variant: "outline" }), "justify-between gap-2")}>
         {label}
         {selected.length > 0 && (
-          <span className="rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground">{selected.length}</span>
+          <span className="rounded-full bg-primary px-1.5 text-[0.6875rem] text-primary-foreground">{selected.length}</span>
         )}
         <ChevronDown className="size-4 text-muted-foreground" />
       </PopoverTrigger>

@@ -83,9 +83,9 @@ function List({ items, fresh, onPick }: { items: NotificationItem[] | null; fres
                   {fresh.has(n.id) && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary" aria-label="new" />}
                 </span>
                 {n.detail && <span className="line-clamp-2 text-xs text-muted-foreground">{n.detail}</span>}
-                <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="flex items-center gap-2 text-[0.6875rem] text-muted-foreground">
                   {n.at && relativeTime(n.at)}
-                  {n.status && <StatusChip status={n.status} className="px-1.5 py-0 text-[10px]" />}
+                  {n.status && <StatusChip status={n.status} className="px-1.5 py-0 text-[0.625rem]" />}
                 </span>
               </span>
             </Link>
@@ -120,9 +120,9 @@ export function NotificationsBell() {
 
   const trigger = (
     <>
-      <Bell className="size-[18px]" />
+      <Bell className="size-[1.125rem]" />
       {unread > 0 && (
-        <span className="absolute right-1 top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground">
+        <span className="absolute right-1 top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[0.625rem] font-semibold leading-4 text-primary-foreground">
           {unread > 99 ? "99+" : unread}
         </span>
       )}

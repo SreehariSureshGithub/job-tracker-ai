@@ -89,7 +89,7 @@ function Tile({
       <span className="grid min-w-0 flex-1 text-left leading-tight">
         <span className="flex items-baseline gap-1.5">
           <span className="text-lg font-semibold tabular-nums">{count}</span>
-          <span className="truncate text-[13px] font-medium">{label}</span>
+          <span className="truncate text-[0.8125rem] font-medium">{label}</span>
         </span>
         <span className="truncate text-xs text-muted-foreground">{hint}</span>
       </span>
@@ -259,7 +259,7 @@ export function InsightLine() {
     <div className="flex items-center gap-2.5 rounded-lg border border-primary/15 bg-primary/[0.04] px-3 py-2">
       <Sparkles className="size-4 shrink-0 text-primary" />
       {insight ? (
-        <p className="min-w-0 flex-1 text-[13px] leading-snug">
+        <p className="min-w-0 flex-1 text-[0.8125rem] leading-snug">
           {insight.text}{" "}
           <span className="text-xs text-muted-foreground">· {insight.source === "ai" ? "AI, from your totals only" : "from your totals"}</span>
         </p>

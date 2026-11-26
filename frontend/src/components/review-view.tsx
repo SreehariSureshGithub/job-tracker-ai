@@ -33,7 +33,7 @@ function AppChip({ a }: { a: ReviewApp }) {
   return (
     <Link
       href={`/applications/${a.app_code}`}
-      className="inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-background px-2.5 py-1 text-[13px] transition-colors hover:bg-accent md:min-h-0"
+      className="inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-background px-2.5 py-1 text-[0.8125rem] transition-colors hover:bg-accent md:min-h-0"
     >
       <span className="font-mono text-xs text-muted-foreground">{a.app_code}</span>
       <span className="font-medium">{a.company}</span>
@@ -158,12 +158,12 @@ function Card({ item, onDone }: { item: ReviewItem; onDone: (id: number) => void
     approve = { label: `Attach to ${suggested.app_code}`, run: () => void resolve("approve").catch(() => {}) };
 
   return (
-    <li id={`item-${item.id}`} className="surface grid min-w-0 scroll-mt-20 gap-3 p-4 text-[13px] transition-shadow data-[flash]:ring-2 data-[flash]:ring-primary/50">
+    <li id={`item-${item.id}`} className="surface grid min-w-0 scroll-mt-20 gap-3 p-4 text-[0.8125rem] transition-shadow data-[flash]:ring-2 data-[flash]:ring-primary/50">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {out ? <span className="rounded bg-muted px-1.5 py-px text-[11px] font-medium">📤 You sent</span> : e?.classification && (
-          <span className="rounded bg-muted px-1.5 py-px text-[11px] font-medium">✉️ {e.classification}</span>
+        {out ? <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem] font-medium">📤 You sent</span> : e?.classification && (
+          <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem] font-medium">✉️ {e.classification}</span>
         )}
-        {e?.summary_source && !out && <span className="rounded bg-muted px-1.5 py-px text-[11px]">{SOURCE[e.summary_source]}</span>}
+        {e?.summary_source && !out && <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem]">{SOURCE[e.summary_source]}</span>}
         <span className="tabular-nums">{formatDateTime(e?.received_at ?? item.created_at)}</span>
       </div>
 

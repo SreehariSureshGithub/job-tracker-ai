@@ -16,7 +16,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const short = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
 const pct = (x: number) => `${(x * 100).toFixed(x > 0 && x < 0.1 ? 1 : 0)}%`;
 
-const AXIS = { fontSize: 12, fill: "var(--viz-muted)" };
+const AXIS = { fontSize: 13, fill: "var(--viz-muted)" };
 const HOVER = { fill: "var(--viz-grid)", opacity: 0.5 };
 
 // ---- Applications per week -------------------------------------------------------------------------------
@@ -46,7 +46,7 @@ export function WeeklyChart({ data }: { data: ChartsData["per_week"] }) {
               }
             />
             <Bar dataKey="count" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false}>
-              <LabelList dataKey="count" position="top" fill="var(--viz-ink-2)" fontSize={12} />
+              <LabelList dataKey="count" position="top" fill="var(--viz-ink-2)" fontSize={13} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -83,7 +83,7 @@ export function FunnelChart({ data }: { data: ChartsData["funnel"] }) {
               {rows.map((_, i) => (
                 <Cell key={i} fill={`var(--ord-${i + 1})`} />
               ))}
-              <LabelList dataKey="label" position="right" fill="var(--viz-ink-2)" fontSize={12} />
+              <LabelList dataKey="label" position="right" fill="var(--viz-ink-2)" fontSize={13} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -123,7 +123,7 @@ export function PlatformChart({ data }: { data: ChartsData["by_platform"] }) {
               }
             />
             <Bar dataKey="rate" fill="var(--series-1)" radius={[0, 4, 4, 0]} minPointSize={2} isAnimationActive={false}>
-              <LabelList dataKey="label" position="right" fill="var(--viz-ink-2)" fontSize={12} />
+              <LabelList dataKey="label" position="right" fill="var(--viz-ink-2)" fontSize={13} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>

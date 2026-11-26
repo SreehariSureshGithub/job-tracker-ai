@@ -201,3 +201,12 @@ def test_tidy_and_clean_body_remove_invisible_padding_and_separators():
     assert tidy("------------------------- Thank you so much") == "Thank you so much"
     assert tidy("​͏­ ") is None
     assert clean_body("Hello ͏ ‌͏​ world", None) == "Hello world"
+
+
+def test_an_email_waiting_in_needs_review_is_one_notification_not_two():
+    unmatched = {"id": 3, "type": "unmatched_email", "app_code": None, "gmail_message_id": "amb",
+                 "payload": {"subject": "Your profile", "from": "Daniel Okafor <daniel@agency.example>"},
+                 "reason": "two candidates", "created_at": "2026-11-25T09:00:00+00:00"}
+    items = build([email("amb", "Recruiter Reply", frm="Daniel Okafor <daniel@agency.example>", app_code=None)], reviews=[unmatched])
+    assert [i["id"] for i in items] == ["review:3"]
+    assert items[0]["title"] == "E-mail needs matching · Daniel Okafor" and items[0]["href"] == "/review#item-3"

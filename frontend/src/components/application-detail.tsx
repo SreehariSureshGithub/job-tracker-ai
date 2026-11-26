@@ -50,7 +50,7 @@ function show(v: unknown): string {
 
 function Chip({ children, title }: { children: React.ReactNode; title?: string }) {
   return (
-    <span title={title} className="inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-medium bg-muted">
+    <span title={title} className="inline-flex items-center gap-1 rounded px-1.5 py-px text-[0.6875rem] font-medium bg-muted">
       {children}
     </span>
   );
@@ -58,12 +58,12 @@ function Chip({ children, title }: { children: React.ReactNode; title?: string }
 
 function Timeline({ events }: { events: TimelineEvent[] | null }) {
   if (!events) return <Skeleton className="h-24 w-full" />;
-  if (events.length === 0) return <p className="text-[13px] text-muted-foreground">Nothing yet. Edits, status changes and matched emails will appear here.</p>;
+  if (events.length === 0) return <p className="text-[0.8125rem] text-muted-foreground">Nothing yet. Edits, status changes and matched emails will appear here.</p>;
   return (
     <ol className="ml-1 grid gap-3 border-l pl-4">
       {events.map((e, i) => (
-        <li key={i} className="relative grid gap-1 text-[13px]">
-          <span className="absolute -left-[21px] top-1.5 size-2.5 rounded-full border-2 border-primary/50 bg-background" />
+        <li key={i} className="relative grid gap-1 text-[0.8125rem]">
+          <span className="absolute -left-[1.3125rem] top-1.5 size-2.5 rounded-full border-2 border-primary/50 bg-background" />
           <div className="flex flex-wrap items-center gap-2">
             {e.kind === "email" ? (
               <>
@@ -79,7 +79,7 @@ function Timeline({ events }: { events: TimelineEvent[] | null }) {
                 {ACTOR[e.actor].icon} {ACTOR[e.actor].label}
               </Chip>
             )}
-            <span className="text-[11px] tabular-nums text-muted-foreground">{formatDateTime(e.at)}</span>
+            <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{formatDateTime(e.at)}</span>
           </div>
           {e.kind === "created" && <div>{e.source === "import" ? "Imported from tracker sheet" : "Application created"}</div>}
           {e.kind === "updated" && (
@@ -176,7 +176,7 @@ export function ApplicationDetail() {
 
   return (
     <div className="grid grid-cols-1 gap-4">
-      <Link href="/applications" className="inline-flex min-h-11 w-fit items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-0">
+      <Link href="/applications" className="inline-flex min-h-11 w-fit items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground md:min-h-0">
         <ArrowLeft className="size-4" /> Applications
       </Link>
 
@@ -184,12 +184,12 @@ export function ApplicationDetail() {
       <section className="surface grid gap-4 p-4 md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-mono text-[11px] text-muted-foreground">
+            <p className="font-mono text-[0.6875rem] text-muted-foreground">
               {app.app_code} · {app.platform}
               {app.location ? ` · ${app.location}` : ""}
             </p>
             <h1 className="page-title mt-0.5 [overflow-wrap:anywhere]">{app.company}</h1>
-            <p className="text-[13px] text-muted-foreground">{app.role}</p>
+            <p className="text-[0.8125rem] text-muted-foreground">{app.role}</p>
           </div>
           <StatusChip status={app.display_status} className="text-xs" />
         </div>
@@ -203,11 +203,11 @@ export function ApplicationDetail() {
         {reply && (
           <div className="rounded-md border-l-2 border-primary/50 bg-muted/40 px-3 py-2">
             <div className="meta mb-0.5">Latest reply</div>
-            <p className="text-[13px] leading-snug">{reply}</p>
+            <p className="text-[0.8125rem] leading-snug">{reply}</p>
           </div>
         )}
 
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 text-[13px] sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 text-[0.8125rem] sm:grid-cols-4">
           <div>
             <dt className="meta">Applied</dt>
             <dd className="font-medium tabular-nums">{formatDate(app.date_applied)}</dd>
@@ -232,7 +232,7 @@ export function ApplicationDetail() {
         </dl>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
-          <label className="flex min-h-11 items-center gap-2 text-[13px] md:min-h-8">
+          <label className="flex min-h-11 items-center gap-2 text-[0.8125rem] md:min-h-8">
             <Switch
               checked={app.status_locked}
               disabled={saving}
@@ -268,7 +268,7 @@ export function ApplicationDetail() {
               <span className="meta">Gmail threads (read-only)</span>
               <div className="flex flex-wrap gap-1.5">
                 {app.gmail_thread_ids.map((t) => (
-                  <code key={t} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">
+                  <code key={t} className="rounded bg-muted px-1.5 py-0.5 text-[0.6875rem]">
                     {t}
                   </code>
                 ))}

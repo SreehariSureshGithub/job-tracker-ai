@@ -74,7 +74,11 @@ def build_notifications(
     """`closed_at`: for Rejected/Withdrawn applications, when they were closed (see closed_since)."""
     closed_at = closed_at or {}
     out: list[dict[str, Any]] = []
+    # An e-mail waiting in Needs review is shown once, as its review item (which names the sender), not twice.
+    under_review = {r["gmail_message_id"] for r in review_items if r.get("gmail_message_id")}
     for e in emails:
+        if e["gmail_message_id"] in under_review:
+            continue
         cls = e.get("classification")
         if (e.get("direction") or "in") != "in" or cls not in _ACTION_CLASSES:
             continue
@@ -102,7 +106,8 @@ def build_notifications(
         out.append({
             "id": f"review:{r['id']}",
             "kind": "review",
-            "title": _REVIEW_TITLES.get(r["type"], "Needs review") + (f" · {app['company']}" if app else ""),
+            "title": _REVIEW_TITLES.get(r["type"], "Needs review") + (
+                f" · {app['company']}" if app else (f" · {_sender(p.get('from'))}" if p.get("from") else "")),
             "detail": tidy(p.get("subject")) or tidy(r.get("reason")),
             "at": r.get("created_at"),
             "href": f"/review#item-{r['id']}",

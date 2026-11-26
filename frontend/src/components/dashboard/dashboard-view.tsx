@@ -30,7 +30,7 @@ function Stat({ label, value, sub, href, accent }: { label: string; value: React
     <>
       <div className="text-xs font-medium text-muted-foreground">{label}</div>
       <div className={`mt-0.5 text-2xl font-semibold tabular-nums tracking-tight ${accent ? "text-primary" : ""}`}>{value}</div>
-      {sub && <div className="truncate text-[11px] text-muted-foreground">{sub}</div>}
+      {sub && <div className="truncate text-[0.6875rem] text-muted-foreground">{sub}</div>}
     </>
   );
   const cls = "surface block min-h-11 px-3.5 py-3";
@@ -107,7 +107,7 @@ export function DashboardView() {
       <div className="grid gap-4">
         <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
           {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-[74px]" />
+            <Skeleton key={i} className="h-[4.625rem]" />
           ))}
         </div>
         <div className="grid gap-4 lg:grid-cols-2">

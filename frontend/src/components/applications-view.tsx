@@ -195,7 +195,7 @@ export function ApplicationsView() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setParams({ view: v === "board" ? "board" : null }, true)}
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-[13px] transition-colors md:min-h-7 ${active ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-[0.8125rem] transition-colors md:min-h-7 ${active ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   <Icon className="size-4" /> {label}
                 </button>
@@ -335,7 +335,7 @@ export function ApplicationsView() {
               </TableHeader>
               <TableBody>
                 {data.items.map((a) => (
-                  <TableRow key={a.app_code} className="cursor-pointer text-[13px]" onClick={() => router.push(`/applications/${a.app_code}`)}>
+                  <TableRow key={a.app_code} className="cursor-pointer text-[0.8125rem]" onClick={() => router.push(`/applications/${a.app_code}`)}>
                     <TableCell className="font-mono text-xs text-muted-foreground">{a.app_code}</TableCell>
                     <TableCell className="max-w-56 truncate font-medium">
                       <Link href={`/applications/${a.app_code}`} className="hover:underline" onClick={(e) => e.stopPropagation()}>
@@ -368,7 +368,7 @@ export function ApplicationsView() {
                     </span>
                     <StatusChip status={a.display_status} />
                   </div>
-                  <div className="text-[13px] text-muted-foreground">{a.role}</div>
+                  <div className="text-[0.8125rem] text-muted-foreground">{a.role}</div>
                   <div className="flex justify-between gap-2 text-xs text-muted-foreground">
                     <span>
                       {a.app_code} · {a.platform}

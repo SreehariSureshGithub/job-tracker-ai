@@ -1,17 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { Activity, ChevronRight, PanelRightClose } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, History, X } from "lucide-react";
 
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
 import { dayHeading, dayKey, timeOfDay } from "@/lib/format";
-import { useMedia } from "@/lib/use-media";
 import type { ActivityItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -33,8 +31,8 @@ const DOT: Record<ActivityItem["kind"], string> = {
 };
 
 /** One event: the whole row opens its application (a 44px+ target on phones), or is plain text if it has none. */
-function Row({ href, onNavigate, children }: { href: string | null; onNavigate?: () => void; children: React.ReactNode }) {
-  const cls = "grid min-h-11 gap-0.5 rounded-md px-2 py-1.5";
+function Row({ href, onNavigate, nested, children }: { href: string | null; onNavigate?: () => void; nested?: boolean; children: React.ReactNode }) {
+  const cls = cn("grid min-h-11 grid-cols-1 gap-1 rounded-md py-2 pr-2", nested ? "pl-3" : "pl-6");
   if (!href) return <div className={cls}>{children}</div>;
   return (
     <Link href={href} onClick={onNavigate} className={cn(cls, "transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none")}>
@@ -56,13 +54,13 @@ export function collapseRuns(list: ActivityItem[]): ActivityItem[][] {
 
 function Event({ it, compact, onNavigate, nested = false }: { it: ActivityItem; compact: boolean; onNavigate?: () => void; nested?: boolean }) {
   return (
-    <Row href={it.app_code ? `/applications/${it.app_code}` : null} onNavigate={onNavigate}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+    <Row href={it.app_code ? `/applications/${it.app_code}` : null} onNavigate={onNavigate} nested={nested}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.6875rem] text-muted-foreground">
         {!nested && <span className={cn("rounded px-1.5 py-px font-medium", ACTOR[it.actor].cls)}>{ACTOR[it.actor].label}</span>}
         <span className="tabular-nums">{timeOfDay(it.at)}</span>
         {it.app_code && <span className="min-w-0 truncate font-medium text-foreground">{it.company ?? it.app_code}</span>}
       </div>
-      <div className="text-[13px] leading-snug [overflow-wrap:anywhere]">{it.title}</div>
+      <div className="text-[0.8125rem] leading-snug [overflow-wrap:anywhere]">{it.title}</div>
       {it.detail && <div className={cn("text-xs text-muted-foreground [overflow-wrap:anywhere]", compact ? "line-clamp-1" : "line-clamp-2")}>{it.detail}</div>}
     </Row>
   );
@@ -80,20 +78,20 @@ function Run({ run, compact, onNavigate }: { run: ActivityItem[]; compact: boole
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="grid min-h-11 w-full gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+        className="grid min-h-11 w-full grid-cols-1 gap-1 rounded-md py-2 pl-6 pr-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
       >
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.6875rem] text-muted-foreground">
           <span className={cn("rounded px-1.5 py-px font-medium", ACTOR[first.actor].cls)}>{ACTOR[first.actor].label}</span>
           <span className="tabular-nums">{span}</span>
           <span className="rounded bg-muted px-1.5 py-px font-medium tabular-nums">{run.length}</span>
         </span>
-        <span className="flex items-start gap-1 text-[13px] leading-snug">
+        <span className="flex items-start gap-1 text-[0.8125rem] leading-snug">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
           <ChevronRight className={cn("mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
         </span>
       </button>
       {open && (
-        <div className="ml-2 grid gap-0.5 border-l border-dashed pl-2 animate-in fade-in-0 duration-150">
+        <div className="ml-6 grid grid-cols-1 divide-y divide-border/50 border-l border-dashed pl-1 animate-in fade-in-0 duration-150">
           {run.map((it) => (
             <Event key={it.id} it={it} compact={compact} onNavigate={onNavigate} nested />
           ))}
@@ -166,14 +164,16 @@ export function ActivityList({ compact = false, onNavigate }: { compact?: boolea
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid min-w-0 grid-cols-1">
       {groups.map(([k, list]) => (
         <section key={k} aria-label={dayHeading(k)}>
-          <h3 className="sticky top-0 z-10 bg-inherit px-1 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{dayHeading(k)}</h3>
-          <ol className="relative grid gap-0.5 border-l border-border pl-3 ml-2">
+          <h3 className="sticky top-0 z-10 -mx-2 border-b bg-card/95 px-4 py-1.5 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur-sm">
+            {dayHeading(k)}
+          </h3>
+          <ol className="divide-y divide-border/70">
             {collapseRuns(list).map((run) => (
-              <li key={run[0].id} className="relative">
-                <span className={cn("absolute -left-[17px] top-3 size-2 rounded-full ring-2 ring-background", DOT[run[0].kind])} />
+              <li key={run[0].id} className="relative py-1">
+                <span className={cn("absolute left-2 top-[1.15rem] size-2 rounded-full", DOT[run[0].kind])} />
                 {run.length > 1 ? (
                   <Run run={run} compact={compact} onNavigate={onNavigate} />
                 ) : (
@@ -185,7 +185,7 @@ export function ActivityList({ compact = false, onNavigate }: { compact?: boolea
         </section>
       ))}
       {next && (
-        <Button variant="ghost" className="h-11 w-full md:h-8" disabled={loadingMore} onClick={() => void more()}>
+        <Button variant="ghost" className="mt-1 h-11 w-full md:h-8" disabled={loadingMore} onClick={() => void more()}>
           {loadingMore ? "Loading…" : "Load more"}
         </Button>
       )}
@@ -193,97 +193,141 @@ export function ActivityList({ compact = false, onNavigate }: { compact?: boolea
   );
 }
 
-const RAIL_KEY = "jt.activityRail";
+// ---- the panel -------------------------------------------------------------------------------------------------------
 
-/** ≥1440px: docked right rail, collapsible (remembered per browser). */
-export function ActivityRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+export type PanelPhase = "closed" | "open" | "closing";
+
+const DURATION = 220;
+const EASE = "cubic-bezier(0.2, 0, 0, 1)";
+
+function reducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** The header's activity button. While the panel is open its icon lives in the panel title, so the button hides. */
+export function ActivityButton({ phase, onOpen }: { phase: PanelPhase; onOpen: (iconRect: DOMRect) => void }) {
+  const iconRef = useRef<SVGSVGElement>(null);
   return (
-    <aside
+    <button
+      type="button"
+      id="activity-button"
       aria-label="Activity"
+      aria-expanded={phase === "open"}
+      aria-controls="activity-panel"
+      title="Activity (G V)"
+      onClick={() => iconRef.current && onOpen(iconRef.current.getBoundingClientRect())}
       className={cn(
-        "sticky top-0 hidden h-dvh shrink-0 flex-col border-l bg-sidebar transition-[width] duration-200 min-[1440px]:flex",
-        open ? "w-80" : "w-0 border-l-0",
+        "hidden size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground md:inline-flex",
+        phase !== "closed" && "invisible",
       )}
     >
-      {open && (
-        <>
-          <div className="flex h-12 items-center justify-between border-b px-3">
-            <span className="section-title flex items-center gap-2">
-              <Activity className="size-4 text-muted-foreground" /> Activity
-            </span>
-            <Button variant="ghost" size="icon" className="size-8" aria-label="Hide activity" onClick={onToggle}>
-              <PanelRightClose />
-            </Button>
-          </div>
-          <div className="flex-1 overflow-y-auto bg-sidebar p-2">
-            <ActivityList compact />
-          </div>
-        </>
-      )}
-    </aside>
+      <History ref={iconRef} data-activity-button-icon className="size-[1.125rem]" />
+    </button>
   );
 }
 
-const railListeners = new Set<() => void>();
+/**
+ * A floating panel that slides in from the right. Its title icon flies in from the header button (and back on close),
+ * so the button and the title are never shown at the same time. Docked (content makes room) at 1440px+, over the
+ * page with a light backdrop below that.
+ */
+export function ActivityPanel({
+  phase,
+  from,
+  docked,
+  onClose,
+  onClosed,
+}: {
+  phase: PanelPhase;
+  from: DOMRect | null;
+  docked: boolean;
+  onClose: () => void;
+  onClosed: () => void;
+}) {
+  const panelRef = useRef<HTMLElement>(null);
+  const iconRef = useRef<SVGSVGElement>(null);
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
-function readRail(): boolean {
-  try {
-    return window.localStorage.getItem(RAIL_KEY) !== "closed";
-  } catch {
-    return true;
-  }
-}
-
-export function useRailState(): [boolean, () => void] {
-  const open = useSyncExternalStore(
-    (cb) => {
-      railListeners.add(cb);
-      return () => railListeners.delete(cb);
-    },
-    readRail,
-    () => true,
-  );
-  const toggle = useCallback(() => {
-    try {
-      window.localStorage.setItem(RAIL_KEY, readRail() ? "closed" : "open");
-    } catch {
-      /* private mode: fine, just not remembered */
+  useLayoutEffect(() => {
+    const panel = panelRef.current, icon = iconRef.current, label = labelRef.current;
+    if (!panel || !icon || !label || phase === "closed") return;
+    const slide = panel.offsetWidth + 24;
+    if (phase === "open") {
+      closeRef.current?.focus({ preventScroll: true });
+      if (reducedMotion()) return;
+      const to = icon.getBoundingClientRect(); // measured before any transform is applied
+      panel.animate([{ transform: `translateX(${slide}px)` }, { transform: "none" }], { duration: DURATION, easing: EASE });
+      if (from) {
+        // the panel moves by `slide` too: subtract it so the icon travels in a straight line from the button
+        const dx = from.left - to.left - slide, dy = from.top - to.top;
+        icon.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: DURATION, easing: EASE });
+      }
+      label.animate([{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }],
+        { duration: 160, delay: 70, easing: EASE, fill: "backwards" });
+      return;
     }
-    railListeners.forEach((l) => l());
-  }, []);
-  return [open, toggle];
-}
+    // closing: back into the button (whose position is already final: the page has reflowed)
+    const target = document.querySelector("[data-activity-button-icon]")?.getBoundingClientRect();
+    if (reducedMotion() || !target) {
+      onClosed();
+      return;
+    }
+    const cur = icon.getBoundingClientRect();
+    const dx = target.left - cur.left - slide, dy = target.top - cur.top;
+    label.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: EASE, fill: "forwards" });
+    panel.animate([{ transform: "none" }, { transform: `translateX(${slide}px)` }], { duration: DURATION, easing: EASE, fill: "forwards" });
+    const fly = icon.animate([{ transform: "none" }, { transform: `translate(${dx}px, ${dy}px)` }],
+      { duration: DURATION, easing: EASE, fill: "forwards" });
+    let done = false;
+    fly.finished.then(() => !done && onClosed()).catch(() => {});
+    return () => {
+      done = true;
+    };
+  }, [phase, from, onClosed]);
 
-/** The one header button: at 1440px+ it shows/hides the docked rail; on smaller laptops it opens a slide-over. */
-export function ActivityButton({ railOpen, onToggleRail }: { railOpen: boolean; onToggleRail: () => void }) {
-  const [open, setOpen] = useState(false);
-  const docked = useMedia("(min-width: 1440px)", true);
-  const pressed = docked ? railOpen : open;
+  useEffect(() => {
+    if (phase !== "open") return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector('[role="dialog"]') && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phase, onClose]);
+
+  useEffect(() => {
+    if (phase === "closed") document.getElementById("activity-button")?.focus({ preventScroll: true });
+  }, [phase]);
+
+  if (phase === "closed") return null;
   return (
     <>
-      <button
-        type="button"
-        aria-label={docked ? (railOpen ? "Hide activity" : "Show activity") : "Activity"}
-        aria-pressed={pressed}
-        title="Activity (G V)"
-        onClick={() => (docked ? onToggleRail() : setOpen(true))}
-        className={cn(
-          "hidden size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground md:inline-flex",
-          pressed && "bg-accent text-foreground",
-        )}
+      {!docked && phase === "open" && (
+        <div aria-hidden className="fixed inset-0 z-40 hidden bg-black/20 animate-in fade-in-0 duration-200 md:block" onClick={onClose} />
+      )}
+      <aside
+        ref={panelRef}
+        id="activity-panel"
+        aria-label="Activity"
+        className="fixed inset-y-2 right-2 z-50 hidden w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-xl border bg-card shadow-xl md:flex"
       >
-        <Activity className="size-[18px]" />
-      </button>
-      <Sheet open={open && !docked} onOpenChange={setOpen}>
-        <SheetContent side="right" className="w-[22rem] gap-0 p-0 sm:max-w-[22rem]">
-          <div className="flex h-12 items-center border-b px-4">
-            <SheetTitle className="section-title">Activity</SheetTitle>
-          </div>
-          <div className="flex-1 overflow-y-auto p-2">
-            <ActivityList compact onNavigate={() => setOpen(false)} />
-          </div>
-        </SheetContent>
-      </Sheet>
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b pl-4 pr-1.5">
+          <span className="section-title flex items-center gap-2">
+            <History ref={iconRef} className="size-[1.125rem] text-primary" />
+            <span ref={labelRef} className="text-sm">Activity</span>
+          </span>
+          <button
+            ref={closeRef}
+            type="button"
+            aria-label="Close activity"
+            onClick={onClose}
+            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
+          <ActivityList compact onNavigate={docked ? undefined : onClose} />
+        </div>
+      </aside>
     </>
   );
 }
