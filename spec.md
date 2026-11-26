@@ -209,6 +209,9 @@ All endpoints require an authenticated session whose email = ALLOWED_EMAIL (exce
 - Secrets only in env vars; secret key and Gemini key never reach the browser; CORS limited to FRONTEND_URL
 - Gmail scope read-only; store only the refresh token (encrypted) and summaries
 - **Demo mode:** a public `/demo` route serving ~40 realistic fake applications and fake emails from fixtures (no Supabase/Gmail access) so the app can be shown to recruiters safely
+  - All demo data is seeded and invented: applications, companies, recruiters (names, addresses, phone numbers), e-mails, review items, follow-ups and activity history. Use reserved names and domains only (`*.example`, `+971 50 000 0000`-style numbers), never anything copied or adapted from the real tracker.
+  - Demo mode reads only the seed fixtures and cannot reach the real Supabase project or Gmail; writes go to an in-memory copy that resets.
+  - Every portfolio screenshot, README image and public demo comes from demo mode, never from the real data.
 - Tests: unit tests for rule classifier, matcher, rate limiter, status-precedence rules; a small labelled fixture set of anonymised emails for classifier accuracy
 - README: architecture diagram, screenshots, setup steps, design decisions (rules-first AI, rate limiting, coexistence with Claude), metrics (% handled by rules, AI calls/day, classifier accuracy)
 
@@ -220,7 +223,10 @@ All endpoints require an authenticated session whose email = ALLOWED_EMAIL (exce
 5. Schema-additions migration (`review_items`, `interview_at`), then sync on open: fetch, pre-filter, match, rule classification, While-you-were-away panel
 6. Gemini fallback + rate limiter + ai_usage logging + usage meter
 7. Needs review page, Kanban, follow-ups, insights, paste-URL extraction
-8. Demo mode, tests, README
+8a. Demo mode with seeded, invented data (applications, recruiters, e-mails, review items, activity), as described in section 11. Must be finished before the repo is made public.
+8b. Tests, README (all screenshots taken in demo mode)
 9. Deploy (Render + Vercel), add production redirect URI
+
+Before the repo is made public: 8a is done, README and portfolio screenshots come only from demo mode, and a scan of the files and full git history finds no real recruiter names, e-mail addresses, phone numbers or company names.
 
 Acceptance: 169 existing applications visible and correct; Claude edits made in Supabase appear on refresh; app never overwrites a locked or manually-set status; sync works with AI quota at zero.
