@@ -46,11 +46,47 @@ def test_the_current_status_is_shown_not_what_the_email_implied():
     assert items[0]["status"] == "Waiting for Reply" and items[0]["href"] == "/applications/APP-001"
 
 
-def test_mail_on_a_rejected_or_withdrawn_application_does_not_notify():
+def closed_build(emails, apps, closed_at):
+    return feed.build_notifications(emails=emails, review_items=[], apps={a["app_code"]: a for a in apps}, app_rows=apps,
+                                    today=TODAY, follow_up_after_days=7, read={}, closed_at=closed_at)
+
+
+def test_mail_from_before_an_application_was_rejected_or_withdrawn_is_muted():
     apps = [app("APP-001", status="Rejected"), app("APP-002", status="Withdrawn"), app("APP-003", status="Under Review")]
-    items = build([email("r1", "Recruiter Reply", app_code="APP-001"), email("a2", "Assessment", app_code="APP-002"),
-                   email("i3", "Interview", app_code="APP-003")], apps=apps)
+    closed_at = {"APP-001": datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc), "APP-002": datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)}
+    items = closed_build([email("r1", "Recruiter Reply", app_code="APP-001", at="2026-11-21T08:00:00+00:00"),
+                          email("a2", "Assessment", app_code="APP-002", at="2026-11-23T09:00:00+00:00"),  # same moment: muted
+                          email("i3", "Interview", app_code="APP-003")], apps, closed_at)
     assert [i["id"] for i in items] == ["email:i3"]
+
+
+def test_a_reply_after_the_application_was_closed_still_notifies():
+    """A recruiter may write again after a rejection, e.g. offering a different role."""
+    apps = [app("APP-001", status="Rejected"), app("APP-002", status="Withdrawn")]
+    closed_at = {"APP-001": datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc), "APP-002": datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)}
+    items = closed_build([email("r1", "Recruiter Reply", app_code="APP-001", at="2026-11-24T08:00:00+00:00"),
+                          email("r2", "Recruiter Reply", app_code="APP-002", at="2026-11-21T08:00:00+00:00")], apps, closed_at)
+    assert sorted(i["id"] for i in items) == ["email:r1", "email:r2"]
+    assert all(i["status"] in ("Rejected", "Withdrawn") for i in items)  # shown with the current status
+
+
+def test_when_an_application_was_closed():
+    rej = app("APP-001", status="Rejected", last_update_date="2026-11-22")
+    log = [{"app_code": "APP-001", "changes": {"status": {"from": "Waiting for Reply", "to": "Rejected"}}, "created_at": "2026-11-23T10:00:00+00:00"},
+           {"app_code": "APP-001", "changes": {"notes": {}}, "created_at": "2026-11-25T10:00:00+00:00"}]
+    mails = [{"app_code": "APP-001", "received_at": "2026-11-22T07:30:00+00:00"}]
+    # the rejection e-mail's arrival wins over the (later) sync that logged it
+    assert feed.closed_since(rej, log, mails) == datetime(2026, 11, 22, 7, 30, tzinfo=timezone.utc)
+    # no rejection e-mail: the logged status change
+    assert feed.closed_since(rej, log, []) == datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc)
+    # imported already closed (no log, no e-mail): the end of the last-update day, Dubai time
+    wd = app("APP-002", status="Withdrawn", last_update_date="2026-11-18")
+    assert feed.closed_since(wd, [], []).isoformat() == "2026-11-19T00:00:00+04:00"
+
+
+def test_without_a_known_close_date_closed_applications_stay_muted():
+    items = build([email("r1", "Recruiter Reply", app_code="APP-001")], apps=[app("APP-001", status="Rejected")])
+    assert items == []
 
 
 def test_open_review_items_and_follow_ups_due_notify_with_links():

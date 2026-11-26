@@ -28,8 +28,17 @@ def notifications(_user: str = Depends(require_user)) -> dict[str, Any]:
               .in_("classification", ["Interview", "Assessment", "Recruiter Reply"]).execute().data)
     reviews = client.table("review_items").select("id,type,app_code,payload,reason,created_at").eq("status", "open").execute().data
     read = (state_repo.get_state(client, feed.READ_KEY) or {}).get("ids", {})
+    closed = [a for a in rows if a["status"] in feed.CLOSED]
+    closed_at = {}
+    if closed:
+        codes = [a["app_code"] for a in closed]
+        log = (client.table("activity_log").select("app_code,changes,created_at").in_("app_code", codes)
+               .eq("action", "updated").execute().data)
+        rejections = (client.table("emails").select("app_code,received_at").in_("app_code", codes)
+                      .eq("classification", "Rejection").execute().data)
+        closed_at = {a["app_code"]: feed.closed_since(a, log, rejections) for a in closed}
     items = feed.build_notifications(emails=emails, review_items=reviews, apps=apps, app_rows=rows, today=today_local(),
-                                     follow_up_after_days=get_settings().follow_up_after_days, read=read)
+                                     follow_up_after_days=get_settings().follow_up_after_days, read=read, closed_at=closed_at)
     return {"unread": sum(1 for i in items if not i["read"]), "items": items}
 
 

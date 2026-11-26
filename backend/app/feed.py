@@ -25,7 +25,8 @@ READ_KEY = "notifications_read"
 KEEP_READ_DAYS = 120
 RECENT_DAYS = 30
 _TZ = ZoneInfo(DISPLAY_TZ)
-_CLOSED = {"Rejected", "Withdrawn"}
+CLOSED = {"Rejected", "Withdrawn"}
+_CLOSED = CLOSED
 _ACTION_CLASSES = {"Interview": "Interview invite", "Assessment": "Assessment to complete", "Recruiter Reply": "Recruiter replied"}
 _REVIEW_TITLES = {
     "new_application": "New application detected",
@@ -43,10 +44,35 @@ def _sender(from_address: str | None) -> str:
 # ---- notifications -------------------------------------------------------------------------------------------------
 
 
+def _when(ts: Any) -> datetime:
+    return datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+
+
+def closed_since(app: dict, status_log: list[dict], rejection_emails: list[dict]) -> datetime:
+    """When this Rejected/Withdrawn application was closed, best evidence first:
+    1. a Rejected application's newest rejection e-mail (when it arrived, not when a sync got round to it);
+    2. the newest logged status change to its current status;
+    3. the end of its last-update day (rows imported already closed have no log entry).
+    """
+    code, status = app["app_code"], app["status"]
+    if status == "Rejected":
+        got = [_when(e["received_at"]) for e in rejection_emails if e.get("app_code") == code and e.get("received_at")]
+        if got:
+            return max(got)
+    logged = [_when(a["created_at"]) for a in status_log
+              if a.get("app_code") == code and ((a.get("changes") or {}).get("status") or {}).get("to") == status]
+    if logged:
+        return max(logged)
+    day = date.fromisoformat(str(app.get("last_update_date") or app["date_applied"])[:10])
+    return datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=_TZ)
+
+
 def build_notifications(
     *, emails: list[dict], review_items: list[dict], apps: dict[str, dict], app_rows: list[dict], today: date,
-    follow_up_after_days: int, read: dict[str, str],
+    follow_up_after_days: int, read: dict[str, str], closed_at: dict[str, datetime] | None = None,
 ) -> list[dict[str, Any]]:
+    """`closed_at`: for Rejected/Withdrawn applications, when they were closed (see closed_since)."""
+    closed_at = closed_at or {}
     out: list[dict[str, Any]] = []
     for e in emails:
         cls = e.get("classification")
@@ -56,7 +82,10 @@ def build_notifications(
             continue  # automated mail is never "someone asking you for something"
         app = apps.get(e.get("app_code") or "")
         if app and app["status"] in _CLOSED:
-            continue  # the application is over: a reply on it no longer needs you
+            since = closed_at.get(app["app_code"])
+            if since is None or not e.get("received_at") or _when(e["received_at"]) <= since:
+                continue  # mail from before the application was closed no longer needs you
+            # arrived AFTER it was closed: the recruiter may be offering something else, so it still notifies
         out.append({
             "id": f"email:{e['gmail_message_id']}",
             "kind": {"Interview": "interview", "Assessment": "assessment"}.get(cls, "reply"),
