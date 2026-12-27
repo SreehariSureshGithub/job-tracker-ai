@@ -3,6 +3,7 @@ import base64
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from html import unescape
 from typing import Any
 
 from google.auth.exceptions import RefreshError, TransportError
@@ -103,6 +104,7 @@ class MailMeta:
     labels: list[str]
     to_header: str = ""  # To + Cc (recipients), used for sent mail
     auth_results: str = ""  # Gmail's own (topmost) Authentication-Results header: was the sender verified? (trust.py)
+    snippet: str = ""  # Gmail's preview line; comes with every metadata and full response
 
     @property
     def is_sent(self) -> bool:
@@ -159,6 +161,7 @@ def _meta(msg: dict[str, Any]) -> MailMeta:
         labels=msg.get("labelIds", []),
         to_header=", ".join(h for h in (_header(msg, "To"), _header(msg, "Cc")) if h),
         auth_results=_header(msg, "Authentication-Results"),  # the first one listed is the one Gmail added
+        snippet=unescape(msg.get("snippet") or ""),
     )
 
 
@@ -176,6 +179,15 @@ def _walk(part: dict[str, Any], out: dict[str, str]) -> None:
         out[mime] = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
     for p in part.get("parts", []) or []:
         _walk(p, out)
+
+
+def message_body(msg: dict[str, Any]) -> MailBody:
+    """Text, HTML and attachment names of one full-format message."""
+    found: dict[str, str] = {}
+    _walk(msg.get("payload", {}), found)
+    files: list[str] = []
+    _attachments(msg.get("payload", {}), files)
+    return MailBody(text=found.get("text/plain"), html=found.get("text/html"), attachments=files)
 
 
 class GmailSource:
@@ -239,13 +251,10 @@ class GmailSource:
         raw = self._batch_get(ids, format="metadata", metadataHeaders=["From", "Subject", "To", "Cc", "Authentication-Results"])
         return {i: _meta(m) for i, m in raw.items()}
 
+    def fetch_raw(self, ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Full messages as Gmail returns them (the mail export keeps headers that MailMeta does not)."""
+        return self._batch_get(ids, format="full")
+
     def fetch_full(self, ids: list[str]) -> dict[str, tuple[MailMeta, MailBody]]:
         """Headers + body for many messages."""
-        out: dict[str, tuple[MailMeta, MailBody]] = {}
-        for i, msg in self._batch_get(ids, format="full").items():
-            found: dict[str, str] = {}
-            _walk(msg.get("payload", {}), found)
-            files: list[str] = []
-            _attachments(msg.get("payload", {}), files)
-            out[i] = (_meta(msg), MailBody(text=found.get("text/plain"), html=found.get("text/html"), attachments=files))
-        return out
+        return {i: (_meta(msg), message_body(msg)) for i, msg in self.fetch_raw(ids).items()}

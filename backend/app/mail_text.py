@@ -133,3 +133,65 @@ def summarize(clean: str, max_sentences: int = 2, max_chars: int = 280) -> str:
     if len(out) > max_chars:
         out = out[: max_chars - 1].rsplit(" ", 1)[0] + "…"
     return out
+
+
+# ---- one-time codes --------------------------------------------------------------------------------------------
+# A code is only looked for near words that announce one, so job references, years, salaries and phone numbers in
+# ordinary mail stay readable.
+
+CODE_MASK = "******"
+_CODE_CUE = re.compile(
+    r"\b(?:verification|security|confirmation|authentication|authori[sz]ation|access|log[- ]?in|sign[- ]?in|one[- ]?time|"
+    r"temporary)[- ]+(?:pass[- ]?code|code|password|pin|token)\b"
+    r"|\botp\b|\bpass[- ]?code\b|\b(?:verify|confirm) your identity\b"
+    r"|(?<!postal )(?<!zip )(?<!promo )(?<!discount )(?<!dress )(?<!source )"
+    r"(?:\b(?:your|this|the|following)\s+(?:\w+\s+)?code\b(?!\s+of)|\bcode\s*(?::|\bis\b))",
+    re.I,
+)
+_CODE_BEFORE, _CODE_AFTER = 70, 250  # how far from the announcing words a code can sit
+_CODE_GIVEN = re.compile(r"\b(?:code|otp|pin|password)\s*(?:is|:)\s*$", re.I)  # "your code is <here>"
+_DIGIT_CODE = re.compile(
+    r"(?<![\w.,+#/$-])(?<!\d )(?:\d{3}[ -]\d{3}|\d{4,8}|(?:\d[ \t\n]+){3,7}\d)(?![\w/]|[.,-]\d| \d)"
+)
+_MIXED_CODE = re.compile(r"(?<![\w.@#/$-])[A-Za-z0-9]{6,10}(?![\w@/-]|\.\w)")
+_LETTER_CODE_LINE = re.compile(r"^[ \t]*([A-Za-z]{6,10})[ \t]*$", re.M)  # "kTqRzWmB" alone on its line
+_NOT_A_CODE_BEFORE = re.compile(
+    r"(?:\b(?:job|req|requisition|ref|reference|vacancy|ticket|order|id|no|number)\s*[.:#]?|\b(?:AED|USD|INR|SAR))\s*$", re.I
+)
+_NOT_A_CODE_AFTER = re.compile(r"\s*(?:AED|USD|INR|SAR)\b", re.I)
+
+
+def find_codes(text: str | None) -> set[str]:
+    """The one-time codes in a piece of text, exactly as written there."""
+    t = re.sub(r"https?://\S+", " ", text or "")
+    found: set[str] = set()
+    for cue in _CODE_CUE.finditer(t):
+        lo, hi = max(0, cue.start() - _CODE_BEFORE), min(len(t), cue.end() + _CODE_AFTER)
+        for m in _DIGIT_CODE.finditer(t, lo, hi):
+            code, lead = m.group(), t[max(0, m.start() - 30) : m.start()]
+            if _NOT_A_CODE_BEFORE.search(lead) or _NOT_A_CODE_AFTER.match(t, m.end()):
+                continue
+            if re.fullmatch(r"(19|20)\d\d", code) and not _CODE_GIVEN.search(lead):
+                continue  # a year
+            found.add(code)
+        for m in _MIXED_CODE.finditer(t, lo, hi):
+            code = m.group()
+            if re.search(r"\d", code) and re.search(r"[A-Za-z]", code) and not re.fullmatch(r"\d+(st|nd|rd|th)", code):
+                found.add(code)
+        for m in _LETTER_CODE_LINE.finditer(t, cue.end(), hi):
+            word = m.group(1)
+            if sum(c.isupper() for c in word[1:]) >= 2 and not word.isupper():
+                found.add(word)
+    return found
+
+
+def redact_codes(text: str, codes: set[str]) -> str:
+    """Every occurrence of the given codes replaced, wherever it sits (also inside markup and links)."""
+    for code in sorted(codes, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])", CODE_MASK, text)
+    return text
+
+
+def mask_codes(text: str) -> str:
+    """One-time codes -> ******."""
+    return redact_codes(text, find_codes(text))
