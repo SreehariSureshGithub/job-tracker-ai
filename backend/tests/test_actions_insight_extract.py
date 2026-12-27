@@ -24,7 +24,7 @@ def test_follow_ups_due_counts_from_the_last_contact_and_only_direct_email_waiti
         row("A", applied="2026-11-10"),                          # 16 days: due
         row("B", applied="2026-11-10", last_fu="2026-11-24"),    # followed up 2 days ago: not due
         row("C", applied="2026-11-19"),                          # exactly 7 days: due
-        row("D", applied="2026-11-20"),                          # 6 days: not yet
+        row("D", applied="2026-11-25"),                          # one working day: not yet
         row("E", platform="LinkedIn"),                           # not Direct Email
         row("F", status="Rejected"),                             # not waiting
     ]

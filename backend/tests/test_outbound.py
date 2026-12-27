@@ -208,15 +208,15 @@ def test_the_cv_and_application_check_plays_no_part_in_follow_ups():
 # ---- 3. new-application drafts ----------------------------------------------------------------------------------
 
 
-def test_application_sent_to_a_new_recruiter_with_a_cv_becomes_a_draft():
+def test_application_sent_to_a_new_recruiter_with_a_cv_is_created():
     store, _ = go([GLOBEX()], [sent("s1", "n1", "Priya <priya@initech-ai.example>", "Application for Machine Learning Engineer - Sam Doe",
                                    "Hello, please find my CV attached.", at="2026-11-20T08:00:00+00:00", files=("Sam_Doe_CV.pdf",))])
-    (item,) = store.review
-    d = item["payload"]["draft"]
-    assert item["type"] == "new_application" and item["app_code"] is None
-    assert (d["company"], d["role"], d["platform"], d["contact"], d["date_applied"]) == (
-        "Initech Ai", "Machine Learning Engineer", "Direct Email", "priya@initech-ai.example", "2026-11-20")
-    assert store.emails["s1"]["needs_review"] is True and store.emails["s1"]["direction"] == "out"
+    assert store.inserts == ["APP-002"] and store.review == []
+    a = store.apps["APP-002"]
+    assert (a["company"], a["role"], a["platform"], a["date_applied"]) == ("Initech Ai", "Machine Learning Engineer", "Direct Email", "2026-11-20")
+    assert a["contact"] == "priya@initech-ai.example" and a["status"] == "Waiting for Reply" and a["gmail_thread_ids"] == ["n1"]
+    e = store.emails["s1"]
+    assert e["app_code"] == "APP-002" and e["needs_review"] is False and e["direction"] == "out"
 
 
 def test_application_wording_alone_is_enough():
@@ -230,12 +230,13 @@ def test_ordinary_sent_mail_is_stored_but_raises_nothing():
     assert store.review == [] and store.updates == [] and "s1" in store.emails
 
 
-def test_the_same_application_mailed_twice_is_one_draft():
+def test_the_same_application_mailed_twice_is_one_application():
     store, _ = go([GLOBEX()], [
         sent("s1", "n1", "jobs@hooli.example", "Application for Data Engineer", at="2026-11-20T08:00:00+00:00", files=("CV.pdf",)),
         sent("s2", "n2", "jobs@hooli.example", "Re: Application for Data Engineer", at="2026-11-21T08:00:00+00:00", files=("CV.pdf",)),
     ])
-    assert [r["type"] for r in store.review] == ["new_application"]
+    assert store.inserts == ["APP-002"] and store.apps["APP-002"]["role"] == "Data Engineer" and store.review == []
+    assert store.emails["s1"]["app_code"] == store.emails["s2"]["app_code"] == "APP-002"
 
 
 def test_an_application_to_a_tracked_contact_is_not_drafted_again():

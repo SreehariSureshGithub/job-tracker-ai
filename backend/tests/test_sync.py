@@ -5,6 +5,8 @@ from typing import Any
 import pytest
 
 from app import sync
+from app.applications_repo import WRITABLE_COLUMNS
+from app.constants import PLATFORMS, STATUSES
 from app.gmail import MailBody, MailMeta, MailRef
 
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
@@ -18,6 +20,7 @@ class FakeStore:
         self.email_updates: list[tuple[str, dict]] = []
         self.review: list[dict] = []
         self.updates: list[tuple[str, dict, str]] = []
+        self.inserts: list[str] = []
         self.actors = actors or {}
         self.conflict_on = set(conflict_on)
         self._tick = 0
@@ -41,12 +44,59 @@ class FakeStore:
         return True
 
     def create_review_item(self, type_, *, app_code, gmail_message_id, payload, reason):
-        if any(r["type"] == type_ and r["gmail_message_id"] == gmail_message_id and r["status"] == "open" for r in self.review):
+        # The unique index: one open item per (type, e-mail). NULL equals nothing, so items without an e-mail never collide.
+        if gmail_message_id is not None and any(
+                r["type"] == type_ and r["gmail_message_id"] == gmail_message_id and r["status"] == "open" for r in self.review):
             return False
-        assert gmail_message_id in self.emails, "FK: the email row must exist before its review item"
-        self.review.append(dict(type=type_, app_code=app_code, gmail_message_id=gmail_message_id,
-                                payload=payload, reason=reason, status="open"))
+        assert gmail_message_id is None or gmail_message_id in self.emails, "FK: the email row must exist before its review item"
+        assert app_code is None or app_code in self.apps, "FK: the application must exist before a review item names it"
+        self.review.append(dict(id=len(self.review) + 1, type=type_, app_code=app_code, gmail_message_id=gmail_message_id,
+                                payload=payload, reason=reason, status="open", resolved_at=None))
         return True
+
+    def open_new_applications(self):
+        return [dict(r) for r in self.review if r["type"] == "new_application" and r["status"] == "open"]
+
+    def close_review_item(self, item_id, status):
+        """Only an open item can be closed, once. Closes the item and nothing else."""
+        assert status in ("approved", "dismissed", "reassigned"), f"check constraint: {status!r}"
+        for r in self.review:
+            if r["id"] == item_id and r["status"] == "open":
+                r.update(status=status, resolved_at=NOW.isoformat())
+                return True
+        return False
+
+    def close_answer_items(self, thread_id, before_iso):
+        """You wrote on this thread at `before_iso`: the questions that had arrived there by then are answered."""
+        before, closed = datetime.fromisoformat(before_iso), 0
+        for r in self.review:
+            e = self.emails.get(r["gmail_message_id"] or r["payload"].get("source_message_id"))
+            if (r["status"] == "open" and r["payload"].get("group") == "answer" and e and e["gmail_thread_id"] == thread_id
+                    and datetime.fromisoformat(str(e["received_at"])) < before):
+                closed += self.close_review_item(r["id"], "approved")
+        return closed
+
+    def unfinished_emails(self, limit):
+        """Stored as needing review, but no review item of any status is about them: the run died in between."""
+        named = {r["gmail_message_id"] or r["payload"].get("source_message_id") for r in self.review}
+        return [dict(e) for i, e in self.emails.items() if e.get("needs_review") and i not in named][:limit]
+
+    def insert_app(self, data):
+        """The code comes from the sequence and the actor is the app; the checks are those of the live table."""
+        assert set(data) <= WRITABLE_COLUMNS, f"not writable: {sorted(set(data) - WRITABLE_COLUMNS)}"
+        today = NOW.date().isoformat()
+        code = f"APP-{max([int(c.split('-')[1]) for c in self.apps] or [0]) + 1:03d}"
+        self._tick += 1
+        row = {"date_applied": today, "location": None, "platform": "Other", "job_ref": None, "contact": None, "status": "Waiting for Reply",
+               "last_update_date": today, "latest_reply_summary": None, "notes": None, "gmail_thread_ids": [], "follow_up_count": 0,
+               "last_follow_up_date": None, "status_locked": False, "interview_at": None, **data, "app_code": code, "updated_by": "app",
+               "updated_at": f"2026-11-25T10:00:0{self._tick}+00:00"}
+        for col in ("company", "role", "date_applied", "last_update_date", "gmail_thread_ids", "follow_up_count", "status_locked"):
+            assert row[col] is not None, f"NOT NULL: {col}"
+        assert row["platform"] in PLATFORMS and row["status"] in STATUSES, (row["platform"], row["status"])
+        self.apps[code] = row
+        self.inserts.append(code)
+        return dict(row)
 
     def update_app(self, app_code, changes, expected_updated_at):
         self.updates.append((app_code, dict(changes), expected_updated_at))
@@ -126,9 +176,9 @@ def mail(mid, thread, frm, subject, body, *, at="2026-11-24T08:00:00+00:00", lab
 
 
 def app(code, company, *, status="Waiting for Reply", last="2026-11-10", threads=(), locked=False, by="app",
-        role="AI Engineer", date_applied="2026-11-10", summary=None):
+        role="AI Engineer", date_applied="2026-11-10", summary=None, platform="LinkedIn"):
     return {
-        "app_code": code, "company": company, "role": role, "status": status, "last_update_date": last,
+        "app_code": code, "company": company, "role": role, "platform": platform, "status": status, "last_update_date": last,
         "gmail_thread_ids": list(threads), "status_locked": locked, "updated_by": by,
         "updated_at": f"2026-11-1{code[-1]}T00:00:00+00:00", "date_applied": date_applied, "contact": None,
         "latest_reply_summary": summary,
@@ -345,7 +395,7 @@ def test_confirmation_for_a_different_role_at_the_same_company_is_not_linked():
 
 
 def test_confirmation_for_the_same_role_is_linked_and_the_thread_remembered():
-    store = FakeStore([app("APP-001", "Globex", role="AI Engineer")])
+    store = FakeStore([app("APP-001", "Globex", role="AI Engineer", date_applied="2026-11-22")])  # two days before the mail
     run(store, FakeSource([mail("m1", "zzz", "LinkedIn <jobs-noreply@linkedin.com>",
                                 "Sam, your application was sent to Globex",
                                 "Your application was sent to Globex. AI Engineer, Dubai.")]))
@@ -514,10 +564,24 @@ def test_hirevue_invite_is_not_auto_promoted_to_interview_scheduled():
 
 
 def test_confirmation_naming_an_already_tracked_company_raises_no_review_item():
-    store = FakeStore([app("APP-001", "Globex")])
+    store = FakeStore([app("APP-001", "Globex", platform="Indeed", date_applied="2026-11-22")])
     run(store, FakeSource([mail("m1", "zzz", "Indeed <indeedapply@indeed.com>", "Indeed Application: AI Engineer",
                                 "Your application has been submitted to Globex.")]))
     assert store.review == []
+
+
+@pytest.mark.parametrize("platform,sender,subject,body", [
+    ("LinkedIn", "LinkedIn <jobs-noreply@linkedin.com>", "Sam, your application was sent to Globex", "Your application was sent to Globex. AI Engineer, Dubai."),
+    ("Indeed", "Indeed <indeedapply@indeed.com>", "Indeed Application: AI Engineer", "Your application has been submitted to Globex."),
+])
+def test_confirmation_two_weeks_after_applying_is_a_possible_duplicate(platform, sender, subject, body):
+    """The same job, but too late to be the confirmation of APP-001: asked, neither linked nor added."""
+    before = app("APP-001", "Globex", platform=platform, date_applied="2026-11-10")
+    store = FakeStore([before])
+    run(store, FakeSource([mail("m1", "zzz", sender, subject, body)]))
+    assert store.apps == {"APP-001": before} and store.emails["m1"]["app_code"] is None
+    (item,) = store.review
+    assert item["type"] == "new_application" and item["payload"]["group"] == "duplicate" and "APP-001" in repr(item)
 
 
 def test_unsure_platform_mail_with_no_match_waits_for_ai_instead_of_flooding_review():
