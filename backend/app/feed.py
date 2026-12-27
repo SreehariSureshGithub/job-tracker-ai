@@ -71,8 +71,10 @@ def closed_since(app: dict, status_log: list[dict], rejection_emails: list[dict]
 def build_notifications(
     *, emails: list[dict], review_items: list[dict], apps: dict[str, dict], app_rows: list[dict], today: date,
     follow_up_after_days: int, read: dict[str, str], closed_at: dict[str, datetime] | None = None,
+    added: list[dict] | None = None,
 ) -> list[dict[str, Any]]:
-    """`closed_at`: for Rejected/Withdrawn applications, when they were closed (see closed_since)."""
+    """`closed_at`: for Rejected/Withdrawn applications, when they were closed (see closed_since).
+    `added`: activity_log rows of applications the sync added by itself."""
     closed_at = closed_at or {}
     out: list[dict[str, Any]] = []
     # An e-mail waiting in Needs review is shown once, as its review item (which names the sender), not twice.
@@ -116,6 +118,19 @@ def build_notifications(
             "app_code": app["app_code"] if app else None,
             "status": app["status"] if app else None,
         })
+    for row in added or []:
+        app = apps.get(row.get("app_code") or "")
+        if app:
+            out.append({
+                "id": f"added:{app['app_code']}",
+                "kind": "review",  # something for you to look over; the bell has no kind of its own for this
+                "title": f"New application added · {app['company']}",
+                "detail": app.get("role"),
+                "at": row.get("created_at"),
+                "href": f"/applications/{app['app_code']}",
+                "app_code": app["app_code"],
+                "status": app["status"],
+            })
     due = follow_ups_due(app_rows, today, follow_up_after_days)  # oldest first
     if due:
         newest = max(date.fromisoformat(f["due_on"]) for f in due)  # when the latest of them became due

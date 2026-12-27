@@ -6,20 +6,25 @@ What sent mail does:
   else has replied there) raises the application's follow_up_count / last_follow_up_date, idempotently
   (see followups.py). Where else the mail was addressed is irrelevant to counting; it only helps link the mail to
   an application so the timeline can show it.
-- A sent application e-mail that matches no application becomes a `new_application` review draft. The CV /
-  application-wording check (looks_like_application) is used ONLY for this.
+- A sent application e-mail that matches no application is added when everything about it is certain: a CV attached,
+  an employer's own domain and a role stated in the subject. Anything less becomes a `new_application` review draft.
+  The CV / application-wording check (looks_like_application) is used ONLY for this.
 
 What it never does: count as a reply, change `status`, change `latest_reply_summary`, or reach the AI. Its
 `summary_source` is 'rules', never 'pending', so the AI step never picks it up.
 """
 import re
+from datetime import date
 from typing import Any
 
 from .followups import follow_up_changes, follow_ups, sent_date
 from .gmail import MailMeta
 from .mailers import is_unmatchable_address
-from .mail_text import summarize
-from .matcher import GENERIC_MAIL_DOMAINS, Index, addresses, domain_label, domain_of, is_platform_sender, match_outbound
+from .mail_text import mask_codes, summarize
+from .matcher import (
+    DIFFERENT, GENERIC_MAIL_DOMAINS, Index, JobMatch, addresses, compare_company, compare_role, domain_label, domain_of,
+    index_app, is_platform_sender, match_job, match_outbound,
+)
 
 _FILE_IS_CV = re.compile(r"(^|[^a-z])(cv|resume|résumé|curriculum)([^a-z]|$)", re.I)
 _APPLY_SUBJECT = re.compile(
@@ -31,6 +36,21 @@ _APPLY_BODY = re.compile(
     re.I,
 )
 _REPLY_PREFIX = re.compile(r"^\s*((re|fw|fwd)\s*:\s*)+", re.I)
+
+
+_JOB_NOUN = re.compile(
+    r"\b(engineer|developer|analyst|scientist|manager|specialist|consultant|designer|intern|internship|trainee|lead|architect|"
+    r"accountant|officer|assistant|executive|administrator|coordinator|associate|director|researcher|technician|programmer|"
+    r"representative|advisor|adviser|supervisor|head|expert|strategist|writer|editor|teacher|instructor|operator|controller|"
+    r"auditor|recruiter|planner|buyer)\b",
+    re.I,
+)
+_CITY = r"(Dubai|Abu Dhabi|Sharjah|Ajman|Ras Al Khaimah|Riyadh|Jeddah|Doha|Muscat)"
+_CITY_IN_SUBJECT = re.compile(rf"\b{_CITY}\b", re.I)
+_CITY_OF_THE_ROLE = re.compile(
+    rf"\b(?:position|role|opening|vacancy|job)\b[^.\n]{{0,60}}?\b(?:in|based in)\s+{_CITY}\b", re.I
+)
+_AT_COMPANY = re.compile(r"\s(?:at|@)\s+([A-Z][^-–—|,()]{1,60})")
 
 
 def looks_like_application(subject: str | None, body: str, attachments: list[str]) -> bool:
@@ -62,7 +82,18 @@ def role_from_subject(subject: str | None) -> str | None:
     return role_and_ref_from_subject(subject)[0]
 
 
-def draft_from_sent(meta: MailMeta, recipients: list[str], attachments: list[str]) -> dict[str, Any]:
+def stated_role(subject: str | None) -> str | None:
+    """The role in the subject, only when it reads like a job title ("My CV" does not name one)."""
+    role = role_from_subject(subject)
+    return role if role and _JOB_NOUN.search(role) else None
+
+
+def _location(subject: str | None, body: str) -> str | None:
+    m = _CITY_IN_SUBJECT.search(subject or "") or _CITY_OF_THE_ROLE.search(body[:600])
+    return m.group(1) if m else None
+
+
+def draft_from_sent(meta: MailMeta, recipients: list[str], attachments: list[str], body: str = "") -> dict[str, Any]:
     """Draft new-application fields: company from the recipient's domain, role from the subject."""
     to = recipients[0] if recipients else None
     company = None
@@ -70,17 +101,37 @@ def draft_from_sent(meta: MailMeta, recipients: list[str], attachments: list[str
         d = domain_of(to)
         if d and d not in GENERIC_MAIL_DOMAINS and not is_platform_sender(d):
             company = domain_label(d).replace("-", " ").title() or None
+    if m := _AT_COMPANY.search(_REPLY_PREFIX.sub("", meta.subject or "")):
+        stated = m.group(1).strip()
+        if company is None or compare_company(stated, company) == DIFFERENT:  # an agency, or a free mailbox
+            company = stated
     role, job_ref = role_and_ref_from_subject(meta.subject)
     return {
         "company": company,
         "role": role,
         "job_ref": job_ref,
+        "location": _location(meta.subject, body),
         "platform": "Direct Email",
         "contact": None if to and is_unmatchable_address(to) else to,  # a mailer's address is nobody's contact
         "date_applied": sent_date({"received_at": meta.received_at}).isoformat(),
         "subject": (meta.subject or "")[:200],
         "attachments": attachments[:5],
     }
+
+
+def _employer_domain_company(recipients: list[str]) -> str | None:
+    d = domain_of(recipients[0]) if recipients else ""
+    if not d or d in GENERIC_MAIL_DOMAINS or is_platform_sender(d):
+        return None
+    return domain_label(d).replace("-", " ").title() or None
+
+
+def _add_from_sent(store, idx: Index, meta: MailMeta, draft: dict[str, Any]) -> dict[str, Any]:
+    values = {k: v for k, v in draft.items() if k not in ("subject", "attachments") and v is not None}
+    values.update(status="Waiting for Reply", last_update_date=draft["date_applied"], gmail_thread_ids=[meta.thread_id])
+    row = store.insert_app(values)
+    index_app(idx, row)
+    return row
 
 
 def process_outbound(
@@ -93,57 +144,88 @@ def process_outbound(
     counters,
     drafts_seen: set[tuple[str, str]],
     touched: set[str],
+    away: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Store one sent mail and link it. Follow-ups are NOT counted here: `touched` collects the applications whose
-    sent mail changed, and `finalize_follow_ups` counts them once at the end of the run, from complete data."""
+    """Store one sent mail and link it, adding the application it sends when that is certain. Follow-ups are NOT counted
+    here: `touched` collects the applications whose sent mail changed, and `finalize_follow_ups` counts them once at the
+    end of the run, from complete data."""
     own = (own_address or "").lower()
     recipients = [a for a in addresses(meta.to_header) if a != own]
     match = match_outbound(idx, meta.thread_id, recipients, meta.subject, body)
     app = idx.apps[match.app_code] if match.app_code else None
     counters.bump("sent")
+    cv = any(_FILE_IS_CV.search(f) for f in attachments)
+    role = stated_role(meta.subject)
+    # A CV for another role, sent to someone you already deal with, is another application, not a follow-up.
+    another = (app is not None and match.method != "thread" and cv and role is not None
+               and not _REPLY_PREFIX.match(meta.subject or "") and compare_role(role, app.get("role")) == DIFFERENT)
+    if another:
+        app = None
 
+    review: list[tuple[str, str | None, dict, str]] = []
+    base = {
+        "subject": mask_codes(meta.subject or "")[:200],
+        "to": recipients[:5],
+        "direction": "out",
+        "received_at": meta.received_at.isoformat(),
+        "thread_id": meta.thread_id,
+    }
+    added = None
+
+    if app is None and (another or not match.ambiguous) and recipients and looks_like_application(meta.subject, body, attachments):
+        title = role_from_subject(meta.subject) or _REPLY_PREFIX.sub("", meta.subject or "")
+        key = (",".join(sorted(recipients)), re.sub(r"\W+", " ", title).strip().lower())
+        if key not in drafts_seen:  # the same application mailed twice is one draft
+            drafts_seen.add(key)
+            draft = draft_from_sent(meta, recipients, attachments, body)
+            certain = bool(cv and role and draft["company"] and draft["company"] == _employer_domain_company(recipients))
+            found = match_job(idx, draft["company"], role, "Direct Email", event="applied",
+                              applied_on=date.fromisoformat(draft["date_applied"])) if certain else JobMatch("new")
+            if found.outcome == "attach":
+                app = idx.apps[found.app_code]
+            elif certain and found.outcome == "new":
+                app = added = _add_from_sent(store, idx, meta, draft)
+                counters.bump("created")
+            else:
+                similar = found.app_code or next(iter(found.candidates), None)
+                review.append(("new_application", None,
+                               {**base, "group": "duplicate" if similar else "other", "event": "applied", "draft": draft,
+                                "similar_app_code": similar},
+                               "You sent an application e-mail that matches no application."))
+
+    if app is not None:
+        counters.bump("sent_matched")
+        touched.add(app["app_code"])
+
+    summary = mask_codes(summarize(body))
     row = {
         "gmail_message_id": meta.id,
         "gmail_thread_id": meta.thread_id,
         "app_code": app["app_code"] if app else None,
         "from_address": (meta.from_header or "")[:300] or None,
-        "subject": (meta.subject or "")[:500] or None,
+        "subject": mask_codes(meta.subject or "")[:500] or None,
         "received_at": meta.received_at.isoformat(),
         "classification": None,  # sent mail is not classified
         "confidence": None,
-        "summary": summarize(body) or None,
+        "summary": summary or None,
         "summary_source": "rules",  # never 'pending': the AI step must not pick sent mail up
-        "needs_review": False,
+        "needs_review": bool(review),
         "direction": "out",
     }
-    review: list[tuple[str, str | None, dict, str]] = []
-    base = {
-        "subject": (meta.subject or "")[:200],
-        "to": recipients[:5],
-        "direction": "out",
-        "received_at": meta.received_at.isoformat(),
-    }
-
-    if app is not None:
-        counters.bump("sent_matched")
-        touched.add(app["app_code"])
-    elif match.ambiguous:
-        pass  # several applications fit: stored unlinked, never guessed, no draft either
-    elif recipients and looks_like_application(meta.subject, body, attachments):
-        role = role_from_subject(meta.subject) or _REPLY_PREFIX.sub("", meta.subject or "")
-        key = (",".join(sorted(recipients)), re.sub(r"\W+", " ", role).strip().lower())
-        if key not in drafts_seen:  # the same application mailed twice is one draft
-            drafts_seen.add(key)
-            review.append(("new_application", None, {**base, "draft": draft_from_sent(meta, recipients, attachments)},
-                           "You sent an application e-mail that matches no application."))
-
-    row["needs_review"] = bool(review)
     # Writing on a thread answers what was waiting there. Before the row is stored: a run cut short does it again.
     store.close_answer_items(meta.thread_id, meta.received_at.isoformat())
     store.insert_email(row)
     for type_, code, payload, reason in review:
         if store.create_review_item(type_, app_code=code, gmail_message_id=meta.id, payload=payload, reason=reason):
             counters.bump("review_items")
+    if added is not None and away is not None:
+        away.append({
+            "gmail_message_id": meta.id, "app_code": added["app_code"], "company": added["company"], "role": added["role"],
+            "subject": row["subject"], "classification": "Application Confirmation",
+            "summary": f"Application sent to {added['company']} for {added['role']}.", "action_needed": None,
+            "status_from": None, "status_to": None, "received_at": row["received_at"], "needs_review": False,
+            "new_application": True,
+        })
 
 
 def finalize_follow_ups(store, idx: Index, codes: set[str], counters) -> None:

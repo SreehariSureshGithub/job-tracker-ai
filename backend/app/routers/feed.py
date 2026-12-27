@@ -39,8 +39,11 @@ def notifications(_user: str = Depends(require_user)) -> dict[str, Any]:
         rejections = (client.table("emails").select("app_code,received_at").in_("app_code", codes)
                       .eq("classification", "Rejection").execute().data)
         closed_at = {a["app_code"]: feed.closed_since(a, log, rejections) for a in closed}
+    added = (client.table("activity_log").select("app_code,created_at").eq("action", "created").eq("actor", "app")
+             .gte("created_at", since).execute().data)
     items = feed.build_notifications(emails=emails, review_items=reviews, apps=apps, app_rows=rows, today=today_local(),
-                                     follow_up_after_days=get_settings().follow_up_after_days, read=read, closed_at=closed_at)
+                                     follow_up_after_days=get_settings().follow_up_after_days, read=read, closed_at=closed_at,
+                                     added=added)
     return {"unread": sum(1 for i in items if not i["read"]), "items": items}
 
 
