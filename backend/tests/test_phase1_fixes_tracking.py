@@ -101,9 +101,11 @@ TWO_OF_THREE = {  # (the application's thread, its number, the mail's number)
 }
 
 
+NUMBER_AND_ROLE, *THREAD_AND_ROLE = TWO_OF_THREE
+
+
 @pytest.mark.parametrize("event", ["ack", "rejection"])
-@pytest.mark.parametrize("two", TWO_OF_THREE)
-@pytest.mark.parametrize("company", [SHORT, OTHER_NAME])
+@pytest.mark.parametrize("company,two", [(SHORT, NUMBER_AND_ROLE), *((OTHER_NAME, two) for two in TWO_OF_THREE)])
 def test_two_of_the_three_are_asked_and_nothing_is_created(company, two, event):
     threads, ours, theirs = TWO_OF_THREE[two]
     before = [{**amber(threads=threads), "job_ref": ours}]
@@ -111,6 +113,34 @@ def test_two_of_the_three_are_asked_and_nothing_is_created(company, two, event):
     run_sync(db, [oracle(company, ROLE, theirs, "m1", event, thread="t1")])
     assert unchanged(db, before) and len(db.open_reviews) == 1
     assert asked_about(db, "APP-001", "m1"), [r["payload"] for r in db.open_reviews]
+
+
+@pytest.mark.parametrize("event", ["ack", "rejection"])
+@pytest.mark.parametrize("two", THREAD_AND_ROLE)
+def test_a_short_name_on_the_tracked_thread_with_the_same_role_is_attached(two, event):
+    _, ours, theirs = TWO_OF_THREE[two]
+    db = MemDB([{**amber(), "job_ref": ours}])
+    run_sync(db, [oracle(SHORT, ROLE, theirs, "m1", event, thread="t1")])
+    assert len(db.apps) == 1 and db.emails["m1"]["app_code"] == "APP-001" and not db.open_reviews
+    assert db.apps["APP-001"]["status"] == ("Rejected" if event == "rejection" else "Waiting for Reply")
+
+
+@pytest.mark.parametrize("thread", ["t1", "t2"], ids=["tracked thread", "another thread"])
+@pytest.mark.parametrize("company", [FULL, OTHER_NAME])
+def test_the_same_number_alone_is_asked_whatever_company_and_role_say(company, thread):
+    before = [amber()]
+    db = MemDB(before)
+    run_sync(db, [oracle(company, "Payroll Accountant", REF, "m1", thread=thread)])
+    assert unchanged(db, before) and asked_about(db, "APP-001", "m1"), [r["payload"] for r in db.open_reviews]
+
+
+def test_a_linkedin_thread_is_no_evidence_the_same_title_at_another_company_is_created():
+    """LinkedIn puts mail about several employers in one thread."""
+    before = [tracked(1, "Umber Works", "Data Engineer", threads=["t1"], applied="2026-12-08")]
+    db = MemDB(before)
+    run_sync(db, [confirmed("Quill Harbor", "Data Engineer", "m1", thread="t1")])
+    assert db.apps["APP-001"] == before[0] and not db.open_reviews
+    assert [(a["company"], a["role"]) for a in db.apps.values()][1:] == [("Quill Harbor", "Data Engineer")]
 
 
 @pytest.mark.parametrize("company", [FULL, SHORT])
@@ -182,12 +212,29 @@ def test_the_repair_leaves_a_job_under_another_name_where_it_is(company):
     assert section(text, "LINKS TO MOVE OR REMOVE").strip() == "0"
 
 
-@pytest.mark.parametrize("two", TWO_OF_THREE)
-def test_the_repair_asks_about_two_of_the_three(two):
-    threads, ours, theirs = TWO_OF_THREE[two]
-    text, _, _ = preview([{**amber(threads=threads), "job_ref": ours}], [oracle(SHORT, ROLE, theirs, "m1", thread="t1")])
+@pytest.mark.parametrize("company", [SHORT, OTHER_NAME])
+def test_the_repair_asks_about_the_same_number_and_role_on_another_thread(company):
+    text, _, _ = preview([amber(threads=())], [oracle(company, ROLE, REF, "m1", thread="t1")])
     assert section(text, "APPLICATIONS TO CREATE").strip() == "0"
     assert "[duplicate]" in text and "APP-001" in section(text, "FOR YOU TO DECIDE")
+
+
+@pytest.mark.parametrize("two", THREAD_AND_ROLE)
+def test_the_repair_has_nothing_to_say_about_a_short_name_on_the_tracked_thread(two):
+    _, ours, theirs = TWO_OF_THREE[two]
+    text, _, _ = preview([{**amber(), "job_ref": ours}], [oracle(SHORT, ROLE, theirs, "m1", thread="t1")])
+    for part in ("COMPANY / ROLE TO CORRECT", "APPLICATIONS TO CREATE", "LINKS TO MOVE OR REMOVE"):
+        assert section(text, part).strip() == "0", part
+    assert section(text, "FOR YOU TO DECIDE").strip().startswith("0")
+
+
+@pytest.mark.parametrize("two", THREAD_AND_ROLE)
+def test_the_repair_corrects_or_asks_about_another_company_on_the_tracked_thread(two):
+    """A confirmation linked to the application that names another company is a correction (ruling 30) or a question, never a new application."""
+    _, ours, theirs = TWO_OF_THREE[two]
+    text, _, _ = preview([{**amber(), "job_ref": ours}], [oracle(OTHER_NAME, ROLE, theirs, "m1", thread="t1")])
+    assert section(text, "APPLICATIONS TO CREATE").strip() == "0"
+    assert f"company -> {OTHER_NAME}" in section(text, "COMPANY / ROLE TO CORRECT") or "APP-001" in section(text, "FOR YOU TO DECIDE")
 
 
 def test_the_repair_keeps_two_numbers_apart():
