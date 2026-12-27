@@ -184,7 +184,6 @@ def test_news_without_a_date_is_asked_while_a_second_attempt_is_open(later):
     assert db.apps["APP-001"]["status"] == "Waiting for Reply" and [r for r in db.open_reviews if r["gmail_message_id"] == "m"]
 
 
-@owner("tracking-dev", "a waiting draft becomes an application without another look at its number")
 def test_a_waiting_draft_is_checked_again_before_it_is_added():
     db = MemDB()
     try:

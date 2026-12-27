@@ -305,6 +305,8 @@ def _close_answered_drafts(m: _Mail, app: dict[str, Any]) -> None:
         applied = draft.get("date_applied")
         if payload.get("similar_app_code") or not (applied and confirms(app, draft.get("platform"), date.fromisoformat(applied))):
             continue
+        if other_number(requisitions(draft.get("job_ref"), draft.get("role")), app):
+            continue  # another opening with the same name
         verified = payload.get("group") != "unconfirmed"
         if payload.get("event") == "rejected":
             if verified and _take_rejection(m, app["app_code"], payload):
@@ -529,11 +531,19 @@ def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
                         if i["payload"].get("thread_id") and not i["payload"].get("source_message_id")]
             data = _draft(m, job, platform)
             data.update({k: v for k, v in first.items() if k in data and v})
-            data.update(status="Rejected", last_update_date=m.received.isoformat(), latest_reply_summary=m.summary)
-            app = _create(m, data, link=single, threads=list(dict.fromkeys(threads)))
-            _close_drafts(m, waiting, app)
-            m.tell(app, classification="Rejection", status_to="Rejected", new_application=True)
-            return
+            # The draft has waited: it is matched again, number included, against what is on the list now.
+            found = match_job(m.idx, data["company"], data["role"], data["platform"], event="rejected",
+                              applied_on=date.fromisoformat(data["date_applied"]),
+                              refs=requisitions(data.get("job_ref"), data["role"]))
+            if found.outcome == "new":
+                data.update(status="Rejected", last_update_date=m.received.isoformat(), latest_reply_summary=m.summary)
+                app = _create(m, data, link=single, threads=list(dict.fromkeys(threads)))
+                _close_drafts(m, waiting, app)
+                m.tell(app, classification="Rejection", status_to="Rejected", new_application=True)
+                return
+            similar = found.app_code or next(iter(found.candidates), None)
+            extra = {"similar_app_code": similar, "candidates": found.candidates} if similar else {}
+            why = f"It may be {similar}, which was added since the question about this job was asked." if similar else ""
 
     status = STATUS_FOR_CLASS[EVENT_CLASS[job.event]]
     calm = "duplicate" if similar else "other"

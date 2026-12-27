@@ -418,3 +418,13 @@ def test_a_cv_sent_with_anothers_number_names_both():
     run_sync(db, [sent_msg("s1", "jobs@quillharbor.example", f"Application for {ROLE} (Req. {REF})", at="2026-12-08T09:00:00Z")])
     assert len(db.apps) == 2
     assert [(r["payload"]["similar_app_code"], r["payload"]["candidates"]) for r in db.open_reviews] == [("APP-002", ["APP-002", "APP-001"])]
+
+
+# ---- ruling 44: a waiting draft is matched again ----------------------------------------------------------------------------
+
+
+def test_a_waiting_draft_with_another_number_is_not_closed_by_the_same_name():
+    db = MemDB()
+    run_sync(db, [oracle("Quill Harbor", ROLE, "55102", "r", "rejection", at="2026-12-08T08:00:00Z"),
+                  oracle("Quill Harbor", ROLE, REF, "ack", at="2026-12-08T10:00:00Z")])
+    assert [a["status"] for a in db.apps.values()] == ["Waiting for Reply"] and [r["gmail_message_id"] for r in db.open_reviews] == ["r"]
