@@ -284,7 +284,10 @@ def resolve(
         row = _attach(store, item, app_code)
         status = "reassigned"
     elif kind == "unmatched_email":
-        row = _attach(store, item, app_code or payload.get("suggested_app_code") or item.get("app_code"))
+        if item.get("app_code") and app_code in (None, item["app_code"]):
+            row = _app_or_fail(store, item["app_code"])  # already on that application: it is only dealt with
+        else:
+            row = _attach(store, item, app_code or payload.get("suggested_app_code"))
         status = "approved"
     elif kind == "blocked_status_change":
         app = _app_or_fail(store, item.get("app_code"))

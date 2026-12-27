@@ -138,3 +138,16 @@ def test_when_gmail_cannot_be_read_the_stored_summary_is_shown(site, monkeypatch
     assert out == {"subject": "Your applications", "from": "Jobs <jobs@board.example>", "received_at": RECEIVED,
                    "text": "Three applications were sent.", "source": "summary"}
     assert http.get("/review/99/email").status_code == 404
+
+
+def test_marking_an_answer_item_done_changes_nothing_on_its_application(site):
+    db, http = site
+    db.tables["emails"] = [mail(cls="Interview", app_code="APP-001")]
+    db.tables["applications"] = [{"app_code": "APP-001", "company": "Globex", "role": "AI Engineer", "status": "Rejected",
+                                  "gmail_thread_ids": [], "status_locked": False, "last_update_date": "2026-12-01",
+                                  "updated_at": RECEIVED, "updated_by": "user"}]
+    db.tables["review_items"] = [{"id": 1, "type": "unmatched_email", "status": "open", "app_code": "APP-001",
+                                  "gmail_message_id": "m1", "payload": {"group": "answer"}, "created_at": RECEIVED}]
+    before = dict(apps(db)["APP-001"])
+    assert http.post("/review/1/resolve", json={"action": "approve"}).status_code == 200
+    assert apps(db)["APP-001"] == before and db.tables["review_items"][0]["status"] == "approved"
