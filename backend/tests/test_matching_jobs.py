@@ -3,10 +3,10 @@ from datetime import date
 
 import pytest
 
-from phase1_support import FIX, MemDB, fixture_msg, msg, run_sync, sent_msg, substitute, tracked
-from test_phase1_fixes_tracking import FULL, OTHER_NAME, REF, ROLE, amber, oracle
+from phase1_support import FIX, NOW, Mailbox, MemDB, fixture_msg, msg, run_sync, sent_msg, substitute, tracked
+from test_phase1_fixes_tracking import FULL, OTHER_NAME, REF, ROLE, amber, confirmed, oracle
 
-from app import review
+from app import review, sync
 from app.demo.store import DemoDB
 from app.followups import mail_facts
 from app.mail_templates import JobEvent
@@ -14,7 +14,7 @@ from app.matcher import build_index, compare_company, compare_role, match_job, r
 from app.noise import is_bounce
 from app.sync import SupabaseStore
 from scripts import repair_preview
-from scripts.sync_dry_run import DryRunStore
+from scripts.sync_dry_run import DryRunStore, Recording
 
 
 @pytest.mark.parametrize("a,b", [
@@ -347,3 +347,47 @@ def test_ticking_a_draft_with_another_number_does_not_attach_it_to_the_one_with_
 def test_the_preview_takes_another_employers_number_only_with_the_same_title(company, role, said):
     job = JobEvent("rejected", company=company, role=role, job_ref="48213")
     assert repair_preview.about(job, tracked(1, "Umber Works", "Tidal Data Engineer", job_ref="48213")) is said
+
+
+# ---- ruling 44: while "did you apply to this again?" is open ---------------------------------------------------------------
+
+
+def applied_again():
+    return [tracked(1, "Quill Harbor", ROLE, applied="2026-11-20", threads=("t1",))]
+
+
+def the_second(mid="again"):
+    return confirmed("Quill Harbor", ROLE, mid, day="2026-12-08", at="2026-12-08T08:00:00Z")
+
+
+def test_an_undated_rejection_is_asked_when_the_question_is_from_an_earlier_sync():
+    db = MemDB(applied_again())
+    run_sync(db, [the_second()])
+    run_sync(db, [oracle("Quill Harbor", ROLE, None, "m", "rejection", at="2026-12-10T12:00:00Z")], now=NOW.replace(day=11))
+    assert db.apps["APP-001"]["status"] == "Waiting for Reply" and [r for r in db.open_reviews if r["gmail_message_id"] == "m"]
+
+
+def test_a_question_raised_by_a_sent_application_holds_news_back_too():
+    db = MemDB(applied_again())
+    run_sync(db, [sent_msg("s1", "jobs@quillharbor.example", f"Application for {ROLE}", at="2026-12-08T08:00:00Z"),
+                  oracle("Quill Harbor", ROLE, None, "m", "rejection", at="2026-12-08T12:00:00Z")])
+    assert db.apps["APP-001"]["status"] == "Waiting for Reply" and [r for r in db.open_reviews if r["gmail_message_id"] == "m"]
+
+
+def test_a_persons_reply_on_the_first_thread_is_asked_while_the_question_is_open():
+    db = MemDB(applied_again())
+    run_sync(db, [the_second(), msg("m", "Priya Nair <priya@quillharbor.example>", "Re: your application",
+                                    "Hi Alex,\n\nUnfortunately we will not be moving forward with your application.\n\nPriya", thread="t1",
+                                    at="2026-12-08T12:00:00Z")])
+    assert db.apps["APP-001"]["status"] == "Waiting for Reply"
+    assert [r["payload"]["suggested_app_code"] for r in db.open_reviews if r["gmail_message_id"] == "m"] == ["APP-001"]
+
+
+def test_the_preview_proposes_no_status_while_the_question_is_open():
+    db = MemDB(applied_again())
+    store = DryRunStore(db, replay=True, assume_cleaned=False)
+    source = Recording(Mailbox([the_second(), oracle("Quill Harbor", ROLE, None, "m", "rejection", at="2026-12-08T12:00:00Z")]))
+    list(sync.run_sync(store, source, own_address="me@example.com", now=NOW))
+    said: list[str] = []
+    repair_preview.report(store, store.stored_links(), source.opened, out=said.append)
+    assert "\nSTATUS CHANGES: 0" in "\n".join(said)

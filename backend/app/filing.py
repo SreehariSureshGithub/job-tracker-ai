@@ -391,6 +391,26 @@ def closes_a_later_attempt(job: JobEvent, app: dict[str, Any], drafts: list[dict
                for d in drafts)
 
 
+def another_attempt(app: dict[str, Any], day: date | None, questions: list[dict[str, Any]]) -> bool:
+    """While "did you apply to this again?" is open about `app`, news is about the attempt on the list only when the day
+    it states is that attempt's. Anything else may be the other one's: it changes nothing and is asked."""
+    others = [date.fromisoformat(q["draft"]["date_applied"]) for q in questions
+              if q.get("again") and q.get("similar_app_code") == app["app_code"]]
+    if not others:
+        return False
+    if day is None or not confirms(app, app.get("platform"), day):
+        return True
+    ours = date.fromisoformat(str(app["date_applied"])[:10])
+    return any(abs((day - other).days) <= abs((day - ours).days) for other in others)
+
+
+def _questions(m: _Mail) -> list[dict[str, Any]]:
+    return [i.get("payload") or {} for i in m.store.open_new_applications()]
+
+
+_UNANSWERED = "you have not said yet whether you applied to this again"
+
+
 def _match_job_event(m: _Mail, job: JobEvent, platform: str, single: bool) -> JobMatch:
     """A confirmation that states no day was sent on the day it arrived."""
     found = match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received,
@@ -400,6 +420,10 @@ def _match_job_event(m: _Mail, job: JobEvent, platform: str, single: bool) -> Jo
         drafts = [i["payload"]["draft"] for i in _waiting_drafts(m, job.company, job.role)]
         if closes_a_later_attempt(job, m.idx.apps[found.app_code], drafts):
             return JobMatch("unclear", candidates=[found.app_code])
+    if found.outcome == "attach":
+        day = job.applied_on or (m.received if job.event in CONFIRMING_EVENTS else None)
+        if another_attempt(m.idx.apps[found.app_code], day, _questions(m)):
+            return JobMatch("duplicate", found.app_code, [found.app_code], _UNANSWERED)
     return found
 
 
@@ -530,6 +554,8 @@ def _which_one(m: _Mail, job: JobEvent, platform: str, match: JobMatch, spoken_f
         group = "other" if not similar else "answer" if job.event in ACTION_EVENTS else "duplicate"
         extra = {"draft": _draft(m, job, platform, **({"status": proposed} if proposed else {})),
                  "similar_app_code": similar, "candidates": match.candidates}
+        if match.outcome == "duplicate" and not match.why:
+            extra["again"] = True  # until you answer, news without a date changes no attempt (see another_attempt)
         reason = (f"It may be {similar}: {match.why}." if match.why else
                   f"You may have applied to this again: it looks like {similar}." if match.outcome == "duplicate" else
                   "It may be an application you already have." if similar else "It could not be matched to an application.")
@@ -606,7 +632,8 @@ def _offer_as_new(m: _Mail, job: JobEvent | None, platform: str, group: str, abo
             return False
     m.ask("new_application",
           m.payload(group if other_role or match.outcome == "new" else "duplicate", **about, draft=draft,
-                    similar_app_code=match.app_code, candidates=match.candidates),
+                    similar_app_code=match.app_code, candidates=match.candidates,
+                    **({"again": True} if late and not other_role else {})),
           why + "Check the details before adding it.")
     return True
 
@@ -687,6 +714,19 @@ def _from_words(m: _Mail) -> None:
     about = {"company": job.company if job else None, "role": job.role if job else None,
              "event": job.event if job else None}
 
+    confirming = cls.classification in _CONFIRMING
+    if app is not None and cls.confident and (human_reply or confirming) \
+            and another_attempt(app, m.received if confirming else None, _questions(m)):
+        m.counters.bump("unmatched")
+        if human_reply:
+            m.tell(None)
+        group = "unconfirmed" if not (m.verified or match.method == "thread") else "answer" if waits else "other"
+        m.ask("unmatched_email",
+              m.payload(group, **about, suggested_app_code=app["app_code"], candidates=match.candidates,
+                        suggested_status=None if confirming else cls.status),
+              f"It may be {app['app_code']}: {_UNANSWERED}.")
+        return
+
     if app is not None:
         m.counters.bump("matched")
         m.out.app_code = app["app_code"]
@@ -721,7 +761,6 @@ def _from_words(m: _Mail) -> None:
     if cls.classification == "Irrelevant":
         return
     group = "unconfirmed" if unknown or not m.verified else "answer" if waits else "other"
-    confirming = cls.classification in _CONFIRMING
     from_platform = is_platform_sender(domain_of(split_from(meta.from_header)[1]))
     # Shared mailers send mostly notifications: an unsure one is not worth your attention until the AI has looked.
     noise = (from_platform and not cls.confident) or (automated_reply and not m.reading.asks)

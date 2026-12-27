@@ -177,7 +177,6 @@ def test_a_rejection_with_its_date_goes_to_the_attempt_of_that_date(day, status)
 
 
 @pytest.mark.parametrize("later", ["rejection", "invitation"])
-@owner("tracking-dev", "the first attempt gets the status although the open question is which attempt it is")
 def test_news_without_a_date_is_asked_while_a_second_attempt_is_open(later):
     before, again = second_attempt()
     db = MemDB(before)

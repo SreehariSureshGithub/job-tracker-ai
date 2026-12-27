@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.classifier import STATUS_FOR_CLASS
-from app.filing import closes_a_later_attempt, distinct_jobs, local_date
+from app.filing import another_attempt, closes_a_later_attempt, distinct_jobs, local_date
 from app.followups import mail_facts
 from app.gmail import MailBody, MailMeta
 from app.intake import CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, read_mail
@@ -199,9 +199,10 @@ class Plan:
 
     # ---- status ----------------------------------------------------------------------------------------------------
 
-    def statuses(self, idx: Index, drafts: list[dict[str, Any]]) -> list[tuple[str, str, str, Seen]]:
+    def statuses(self, idx: Index, questions: list[dict[str, Any]]) -> list[tuple[str, str, str, Seen]]:
         """(code, proposed status, note, evidence) from the templates that are about each application: a rejection if
-        there is one, else the furthest step."""
+        there is one, else the furthest step. `questions` are the open review items' payloads."""
+        drafts = [d for q in questions if (d := q.get("draft"))]
         told: dict[str, list[tuple[Seen, JobEvent]]] = defaultdict(list)
         for seen in self.mail.values():
             for job in seen.jobs:
@@ -210,7 +211,9 @@ class Plan:
                 m = _matched(idx, seen, job)
                 on = [c for c in self.apps if seen.meta.thread_id in self.threads[c] and about(job, self.apps[c])]
                 code = on[0] if len(on) == 1 else m.app_code if m.outcome == "attach" else None
-                if code in self.apps and self.trusted(seen, code) and not closes_a_later_attempt(job, self.apps[code], [
+                if code in self.apps and self.trusted(seen, code) \
+                        and not another_attempt(self.apps[code], job.applied_on, questions) \
+                        and not closes_a_later_attempt(job, self.apps[code], [
                         d for d in drafts if compare_company(job.company, d.get("company")) == SAME
                         and compare_role(job.role, d.get("role")) == SAME]) and \
                         local_date(seen.meta.received_at).isoformat() >= str(self.apps[code].get("date_applied") or "")[:10]:
@@ -257,7 +260,7 @@ def report(store, stored: list[dict[str, Any]], fetched: dict[str, tuple[MailMet
 
     closed = {i for i, _ in store.would_close}
     open_items = [i for i in store.planned_items if i["id"] not in closed]
-    statuses = plan.statuses(existing, [d for i in open_items if (d := i["payload"].get("draft"))])
+    statuses = plan.statuses(existing, [i["payload"] for i in open_items])
     changes = {code: (new, note, evidence(seen)) for code, new, note, seen in statuses}
     for code, ch, _, _ in store.would_update:  # what the replay would do from mail no template covers
         if "status" in ch and code in plan.apps and code not in changes:

@@ -23,7 +23,7 @@ from .matcher import (
 
 # What a question is about. It stays with the item that asks it, and leaves with it.
 _DECISION = ("draft", "similar_app_code", "suggested_app_code", "suggested_status", "current_status", "candidates",
-             "suggested_interview_at")
+             "suggested_interview_at", "again")
 
 
 @dataclass
