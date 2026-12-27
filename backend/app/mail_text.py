@@ -94,9 +94,30 @@ def strip_quotes_and_signature(text: str) -> str:
     return "\n".join(out)
 
 
+_SMALL_PRINT = re.compile(
+    r"unsubscribe|you are receiving|this (e-?mail|message) was (sent|intended)|learn why we included|privacy (policy|notice)|"
+    r"manage (your )?(e-?mail )?(preferences|notifications)|view (this )?e-?mail in (your )?browser|all rights reserved|©",
+    re.I,
+)
+
+
+def _only_small_print(text: str) -> bool:
+    """A plain part that holds no message: nothing, or a heading and a footer, the message being in the HTML part only.
+    A person's mail, however short, has a sentence of its own or no footer."""
+    lines = [re.sub(r"https?://\S+", " ", x).strip() for x in strip_quotes_and_signature(text).split("\n")]
+    own = [x for x in lines if re.search(r"[^\W_]", x) and not _SMALL_PRINT.search(x)]
+    if not own:
+        return True
+    had_footer = any(_SMALL_PRINT.search(x) for x in lines)
+    return had_footer and len(" ".join(own)) < 200 and not any(re.search(r"[.!?](\s|$)", x) for x in own)
+
+
 def clean_body(raw_text: str | None, raw_html: str | None) -> str:
-    """Plain text preferred; HTML is converted. Quotes, signatures and footers removed, whitespace collapsed."""
-    text = raw_text if raw_text and raw_text.strip() else html_to_text(raw_html or "")
+    """Plain text preferred; the HTML is converted when the plain part is missing or is only a footer. Quotes,
+    signatures and footers removed, whitespace collapsed."""
+    text = raw_text or ""
+    if not text.strip() or (raw_html and _only_small_print(text)):
+        text = html_to_text(raw_html or "").strip() or text
     text = "".join(c for c in text if c not in _INVISIBLE and unicodedata.category(c) != "Cf")  # zero-width padding
     text = strip_quotes_and_signature(text)
     text = re.sub(r"https?://\S+", " ", text)  # tracking URLs are noise for classification
