@@ -1,12 +1,16 @@
 """Preview what a sync WOULD do, without writing anything.
 
 Reads applications and sync state from Supabase and mail from Gmail (read-only), runs the real pipeline, and
-records the writes it would make instead of making them.
+records the writes it would make instead of making them. The Supabase client it holds can only select, and the AI is
+never called.
 
-    cd backend && python -m scripts.sync_dry_run [--replay] [--assume-cleaned]
+    cd backend && python -m scripts.sync_dry_run [--replay] [--assume-cleaned] [--mail-dir FOLDER [--include-holdout]]
 
 --replay          ignore the emails already stored and the last-sync cursor: replay the whole mailbox from the
-                  first-run start date, as a fresh database would see it (shows what the CURRENT rules would do).
+                  first-run start date, as a fresh database would see it (shows what the CURRENT rules would do), and
+                  print the repair preview: what the mail says is wrong in the tracker (scripts/repair_preview.py).
+--mail-dir        read the mail from an export (scripts/export_mail.py) instead of Gmail: no Gmail call at all.
+--include-holdout also read the export's holdout folder. It is kept for the final test.
 --assume-cleaned  pretend the 19 wrongly appended thread IDs (scripts/cleanup_bad_thread_links.py) are already
                   removed, so a replay is not distorted by them. (No effect once the cleanup has been applied.)
 """
@@ -16,14 +20,48 @@ from collections import Counter
 from app import emails_repo, gmail, sync
 from app.config import get_settings
 from app.db import get_client
-from app.followups import follow_ups, sent_date
-from app.matcher import domain_of, split_from
+from app.folder_source import FolderSource
+from app.followups import follow_ups
+from scripts import repair_preview
 from scripts.cleanup_bad_thread_links import BAD_LINKS
+
+
+class ReadOnly:
+    """The Supabase client with writing taken away: a table can be selected from and nothing else."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def table(self, name):
+        return _ReadOnlyTable(self._client.table(name))
+
+
+class _ReadOnlyTable:
+    def __init__(self, table):
+        self._table = table
+
+    def select(self, *args, **kwargs):
+        return self._table.select(*args, **kwargs)
+
+
+class Recording:
+    """A mail source that remembers what was opened, so that the repair preview reads it without fetching it again."""
+
+    def __init__(self, source):
+        self.source, self.opened = source, {}
+
+    def __getattr__(self, name):
+        return getattr(self.source, name)
+
+    def fetch_full(self, ids):
+        out = self.source.fetch_full(ids)
+        self.opened.update(out)
+        return out
 
 
 class DryRunStore(sync.SupabaseStore):
     def __init__(self, client, *, replay: bool, assume_cleaned: bool):
-        super().__init__(client)
+        super().__init__(ReadOnly(client))  # a write that is not overridden below cannot reach the database
         self.replay, self.assume_cleaned = replay, assume_cleaned
         self.would_update: list[tuple[str, dict, list[str], dict]] = []  # (code, changes, appended threads, before)
         self.would_email: list[dict] = []
@@ -66,6 +104,32 @@ class DryRunStore(sync.SupabaseStore):
 
     def update_email(self, message_id, fields):  # NEVER write in a preview (the real store would)
         self.would_email_updates.append((message_id, fields))
+        for row in self.would_email:
+            if row["gmail_message_id"] == message_id:
+                row.update(fields)
+
+    def pending_emails(self, limit):
+        return [] if self.replay else super().pending_emails(limit)
+
+    def count_pending(self):
+        planned = sum(1 for e in self.would_email if e.get("summary_source") == "pending")
+        return planned if self.replay else planned + super().count_pending()
+
+    def items_about(self, message_id):
+        stored = [] if self.replay else super().items_about(message_id)
+        return [*stored, *(i for i in self.planned_items if emails_repo.item_message_id(i) == message_id)]
+
+    def thread_apps(self, thread_id):
+        stored = [] if self.replay else super().thread_apps(thread_id)
+        mine = [e["app_code"] for e in self.would_email if e["gmail_thread_id"] == thread_id and e["app_code"]]
+        return sorted({*stored, *mine})
+
+    def status_actor(self, app_code):
+        return "app" if app_code.startswith("NEW-") else super().status_actor(app_code)
+
+    def stored_links(self):
+        """Which stored e-mail is linked to which application, for the repair preview."""
+        return emails_repo.linked_emails(self.c)
 
     def create_review_item(self, type_, *, app_code, gmail_message_id, payload, reason):
         self.would_review.append((type_, app_code, payload))
@@ -131,15 +195,37 @@ class DryRunStore(sync.SupabaseStore):
         return row
 
 
+def _option(name: str) -> str | None:
+    if name not in sys.argv:
+        return None
+    at = sys.argv.index(name)
+    if at + 1 >= len(sys.argv) or sys.argv[at + 1].startswith("--"):
+        raise SystemExit(f"{name} needs a value")
+    return sys.argv[at + 1]
+
+
+def _source(client, settings) -> tuple[object, str]:
+    """(the mail source, the address the mail belongs to)."""
+    folder = _option("--mail-dir")
+    if folder:
+        source = FolderSource(folder, include_holdout="--include-holdout" in sys.argv)
+        return source, source.own_address
+    if "--include-holdout" in sys.argv:
+        raise SystemExit("--include-holdout only means something with --mail-dir")
+    service = gmail.gmail_service(gmail.get_credentials(client, settings))
+    return gmail.GmailSource(service), service.users().getProfile(userId="me").execute().get("emailAddress")
+
+
 def main() -> int:
+    sys.stdout.reconfigure(errors="replace")  # a console that cannot print a name prints "?" rather than stopping
     replay = "--replay" in sys.argv
     s = get_settings()
-    client = get_client()
-    service = gmail.gmail_service(gmail.get_credentials(client, s))
+    client = ReadOnly(get_client())
+    source, own = _source(client, s)
+    source = Recording(source)
     store = DryRunStore(client, replay=replay, assume_cleaned="--assume-cleaned" in sys.argv)
-    own = service.users().getProfile(userId="me").execute().get("emailAddress")
     summary = None
-    for ev in sync.run_sync(store, gmail.GmailSource(service), own_address=own):
+    for ev in sync.run_sync(store, source, own_address=own):
         if ev["type"] in ("start", "listed", "warning", "error"):
             print(ev)
         if ev["type"] == "done":
@@ -208,6 +294,9 @@ def main() -> int:
         print(f"  {p['received_at'][:10]}  candidates={p['candidates']}  subject: {p['subject'][:60]}")
     print("\nPLANNED THREAD-ID APPENDS:", sum(len(ts) for _, _, ts, _ in store.would_update))
     print("PLANNED STATUS CHANGES:", sum(1 for _, ch, _, _ in store.would_update if "status" in ch))
+    print("APPLICATIONS THAT WOULD BE ADDED:", len(store.would_insert))
+    if replay:
+        repair_preview.report(store, store.stored_links(), source.opened)
     return 0
 
 

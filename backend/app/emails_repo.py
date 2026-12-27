@@ -107,6 +107,12 @@ def thread_apps(client, thread_id: str) -> list[str]:
     return sorted({r["app_code"] for r in rows if r.get("app_code")})
 
 
+def linked_emails(client) -> list[dict[str, Any]]:
+    """Every stored e-mail that is linked to an application."""
+    rows = _all_pages(lambda: client.table(EMAILS).select("gmail_message_id,gmail_thread_id,app_code").order("gmail_message_id"))
+    return [r for r in rows if r.get("app_code")]
+
+
 def open_new_applications(client) -> list[dict[str, Any]]:
     return _all_pages(
         lambda: client.table(REVIEW).select("*").eq("type", "new_application").eq("status", "open").order("id"))
