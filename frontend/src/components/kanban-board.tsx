@@ -6,7 +6,7 @@ import { Lock, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
-import { StatusChip } from "@/components/status-chip";
+import { NotDelivered, StatusChip } from "@/components/status-chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api";
@@ -167,6 +167,7 @@ export function KanbanBoard({ filters }: { filters: BoardFilters }) {
                     <div className="text-[0.6875rem] text-muted-foreground">
                       {a.app_code} · {a.platform} · {formatDate(a.last_update_date)}
                     </div>
+                    {a.undelivered && <NotDelivered className="w-fit" />}
                     {a.is_ghosted && a.status !== "Ghosted" && (
                       <div className="text-xs text-amber-700 dark:text-amber-300">No reply for a while (status is still Waiting for Reply)</div>
                     )}

@@ -47,6 +47,8 @@ export type Application = {
   // computed by the backend
   is_ghosted: boolean;
   display_status: Status;
+  /** the application e-mail bounced and nothing has got through since */
+  undelivered?: boolean;
 };
 
 export type ListResponse = { total: number; items: Application[] };
@@ -175,6 +177,9 @@ export type ReviewEmail = {
   direction: "in" | "out" | null;
 };
 
+/** How the review page sorts open items; chosen by the backend, never derived from the type. */
+export type ReviewGroup = "answer" | "duplicate" | "unconfirmed" | "other";
+
 export type ReviewApp = Pick<Application, "app_code" | "company" | "role" | "status" | "status_locked" | "platform" | "updated_at" | "last_update_date">;
 
 export type ReviewItem = {
@@ -185,6 +190,11 @@ export type ReviewItem = {
   reason: string | null;
   status: "open";
   created_at: string;
+  group: ReviewGroup;
+  /** "YYYY-MM-DD": answer by then */
+  deadline: string | null;
+  /** bulk "create" can take it */
+  can_create: boolean;
   payload: {
     suggested_app_code?: string;
     similar_app_code?: string;
@@ -192,7 +202,7 @@ export type ReviewItem = {
     suggested_status?: Status;
     current_status?: Status;
     proposed_changes?: Record<string, unknown>;
-    draft?: { company?: string | null; role?: string | null; platform?: string | null; date_applied?: string | null; contact?: string | null; job_ref?: string | null };
+    draft?: { company?: string | null; role?: string | null; location?: string | null; status?: Status | null; platform?: string | null; date_applied?: string | null; contact?: string | null; job_ref?: string | null };
     to?: string[];
     action_needed?: string | null;
     direction?: "in" | "out";
@@ -203,7 +213,27 @@ export type ReviewItem = {
   applications: ReviewApp[];
 };
 
-export type ReviewList = { total: number; counts: Partial<Record<ReviewType, number>>; items: ReviewItem[] };
+export type ReviewList = {
+  total: number;
+  counts: Partial<Record<ReviewType, number>>;
+  groups: Record<ReviewGroup, number>;
+  items: ReviewItem[];
+};
+
+/** GET /review/{id}/email. `text` is plain text and may be empty. */
+export type ReviewEmailText = {
+  subject: string;
+  from: string | null;
+  received_at: string | null;
+  text: string;
+  source: "gmail" | "summary";
+};
+
+export type BulkResult = {
+  results: { id: number; ok: boolean; status: string | null; app_code: string | null; error: string | null }[];
+  done: number;
+  failed: number;
+};
 
 export type FollowUpDue = {
   app_code: string;
@@ -215,6 +245,8 @@ export type FollowUpDue = {
   follow_up_count: number;
   updated_at: string;
   is_ghosted: boolean;
+  due_on?: string;
+  undelivered?: boolean;
 };
 
 export type ActionPanel = {

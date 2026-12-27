@@ -6,6 +6,7 @@ import { CalendarClock, Check, ChevronDown, ClipboardCheck, MailWarning, Refresh
 import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
+import { NotDelivered } from "@/components/status-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api";
@@ -151,13 +152,13 @@ export function TodayStrip() {
   const toggle = (k: "followups" | "interviews") => setOpen((o) => (o === k ? null : k));
 
   return (
-    <section aria-label="Today" className="grid gap-2">
+    <section aria-label="Today" className="grid grid-cols-1 gap-2">
       <div className="grid grid-cols-1 gap-2 @xl:grid-cols-3">
         <Tile
           icon={MailWarning}
           label={fu.length === 1 ? "follow-up due" : "follow-ups due"}
           count={fu.length}
-          hint={fu.length ? `Oldest: ${fu[0].company}, ${fu[0].days_since} days` : `None due (after ${panel.follow_up_after_days} days)`}
+          hint={fu.length ? `Oldest: ${fu[0].company}, ${fu[0].days_since} days` : "None due"}
           tone="bg-amber-500/10 text-amber-700 dark:text-amber-400"
           open={open === "followups"}
           onToggle={fu.length ? () => toggle("followups") : undefined}
@@ -191,6 +192,7 @@ export function TodayStrip() {
                 <Link href={`/applications/${f.app_code}`} className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm md:min-h-8">
                   <span className="truncate font-medium">{f.company}</span>
                   <span className="hidden truncate text-muted-foreground sm:inline">{f.role}</span>
+                  {f.undelivered && <NotDelivered className="shrink-0" />}
                 </Link>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {f.days_since}d since {formatDate(f.last_contact)} · {f.follow_up_count} sent
@@ -200,7 +202,7 @@ export function TodayStrip() {
             ))}
           </ul>
           <div className="flex items-center justify-between px-2 pb-1 pt-1.5">
-            <span className="meta">Direct Email, no reply {panel.follow_up_after_days}+ days after you last wrote</span>
+            <span className="meta">Direct Email, nothing back since you last wrote. Two follow-ups at most.</span>
             <Link href="/applications?due=followup" className="inline-flex min-h-11 items-center text-xs font-medium text-primary hover:underline md:min-h-0">
               View all {fu.length} →
             </Link>

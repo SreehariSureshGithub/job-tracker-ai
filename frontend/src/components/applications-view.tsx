@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Lock, MailWarn
 import { useAddApplication, APPLICATIONS_CHANGED } from "@/components/add-application";
 import { KanbanBoard } from "@/components/kanban-board";
 import { MultiFilter } from "@/components/multi-filter";
-import { StatusChip } from "@/components/status-chip";
+import { NotDelivered, StatusChip } from "@/components/status-chip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -180,7 +180,7 @@ export function ApplicationsView() {
 
   return (
     <div className="grid grid-cols-1 gap-3">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-2">
           <h1 className="page-title">Applications</h1>
           <span className="meta tabular-nums">{data ? `${total} ${hasFilters ? "matching" : "total"}` : ""}</span>
@@ -346,7 +346,10 @@ export function ApplicationsView() {
                     <TableCell className="max-w-64 truncate">{a.role}</TableCell>
                     <TableCell className="hidden @4xl:table-cell">{a.platform}</TableCell>
                     <TableCell>
-                      <StatusChip status={a.display_status} />
+                      <div className="flex flex-wrap items-center gap-1">
+                        <StatusChip status={a.display_status} />
+                        {a.undelivered && <NotDelivered />}
+                      </div>
                     </TableCell>
                     <TableCell className="tabular-nums">{formatDate(a.date_applied)}</TableCell>
                     <TableCell className="hidden tabular-nums @4xl:table-cell">{formatDate(a.last_update_date)}</TableCell>
@@ -366,7 +369,10 @@ export function ApplicationsView() {
                       {a.company}
                       {a.status_locked && <Lock className="ml-1.5 inline size-3 text-muted-foreground" aria-label="Status locked" />}
                     </span>
-                    <StatusChip status={a.display_status} />
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      <StatusChip status={a.display_status} />
+                      {a.undelivered && <NotDelivered />}
+                    </span>
                   </div>
                   <div className="text-[0.8125rem] text-muted-foreground">{a.role}</div>
                   <div className="flex justify-between gap-2 text-xs text-muted-foreground">

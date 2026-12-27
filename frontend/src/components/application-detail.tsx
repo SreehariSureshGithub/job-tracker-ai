@@ -7,7 +7,7 @@ import { ArrowLeft, Check, Lock, Unlock } from "lucide-react";
 import { toast } from "sonner";
 
 import { ApplicationForm, changedPayload, type FormValues } from "@/components/application-form";
-import { StatusChip } from "@/components/status-chip";
+import { NotDelivered, StatusChip } from "@/components/status-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -38,6 +38,9 @@ const FIELD_LABEL: Record<string, string> = {
   gmail_thread_ids: "Gmail threads",
   interview_at: "Interview time",
 };
+
+/** As in the backend: nothing suggests a third follow-up. */
+const MAX_FOLLOW_UPS = 2;
 
 const label = (f: string) => FIELD_LABEL[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, " ");
 
@@ -191,8 +194,17 @@ export function ApplicationDetail() {
             <h1 className="page-title mt-0.5 [overflow-wrap:anywhere]">{app.company}</h1>
             <p className="text-[0.8125rem] text-muted-foreground">{app.role}</p>
           </div>
-          <StatusChip status={app.display_status} className="text-xs" />
+          <span className="flex flex-wrap items-center gap-1.5">
+            {app.undelivered && <NotDelivered className="text-xs" />}
+            <StatusChip status={app.display_status} className="text-xs" />
+          </span>
         </div>
+
+        {app.undelivered && (
+          <p className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-800 dark:text-red-200">
+            The application e-mail came back as undeliverable. Check the address and send it again.
+          </p>
+        )}
 
         {app.is_ghosted && app.status !== "Ghosted" && (
           <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
@@ -243,11 +255,15 @@ export function ApplicationDetail() {
             {app.status_locked ? "Status locked: automation cannot change it" : "Status unlocked"}
           </label>
           <span className="ml-auto">
-            <LogFollowUp
-              disabled={saving}
-              next={app.follow_up_count + 1}
-              onConfirm={() => patch({ follow_up_count: app.follow_up_count + 1, last_follow_up_date: todayLocal() }, "Follow-up logged")}
-            />
+            {app.follow_up_count >= MAX_FOLLOW_UPS ? (
+              <span className="meta">Both follow-ups sent</span>
+            ) : (
+              <LogFollowUp
+                disabled={saving}
+                next={app.follow_up_count + 1}
+                onConfirm={() => patch({ follow_up_count: app.follow_up_count + 1, last_follow_up_date: todayLocal() }, "Follow-up logged")}
+              />
+            )}
           </span>
         </div>
       </section>

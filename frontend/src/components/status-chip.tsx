@@ -1,3 +1,5 @@
+import { MailX } from "lucide-react";
+
 import { cn } from "@/lib/utils";
 import type { Status } from "@/lib/types";
 
@@ -24,6 +26,21 @@ export function StatusChip({ status, className }: { status: Status; className?: 
       )}
     >
       {status}
+    </span>
+  );
+}
+
+/** The application e-mail bounced. Shown beside the real status, never instead of it. */
+export function NotDelivered({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[0.6875rem] font-medium text-red-700 ring-1 ring-red-300 dark:text-red-300 dark:ring-red-800",
+        className,
+      )}
+    >
+      <MailX aria-hidden className="size-3" />
+      Not delivered
     </span>
   );
 }
