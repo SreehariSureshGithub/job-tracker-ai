@@ -1,7 +1,7 @@
 """LinkedIn's application mails: sent, viewed and update. Read from the job card, never from the recommendations."""
 import re
 
-from .base import Extraction, JobEvent, Mail, ignored, place, same_name, stated_date, unknown
+from .base import Extraction, JobEvent, Mail, ignored, is_badge, place, same_name, stated_date, unknown
 from .wording import what_happened
 
 SENDERS = ("jobs-noreply@linkedin.com",)
@@ -36,9 +36,10 @@ def parse(mail: Mail) -> Extraction:
 
 
 def _card(mail: Mail, lines: list[str], event: str) -> tuple[JobEvent, list[str]] | None:
-    """The job card: the role on one line, "Company · Location (mode)" on the next. Also what follows the card."""
+    """The job card: a heading, the role on one line, "Company · Location (mode)" on the next. Also what follows the
+    card. A line more or less between them and the role cannot be told."""
     at = next((i for i, x in enumerate(lines) if " · " in x), 0)
-    if at == 0 or _HEADING.match(lines[at - 1]):
+    if at < 2 or not _HEADING.match(lines[at - 2]) or _HEADING.match(lines[at - 1]) or is_badge(lines[at - 1]):
         return None
     company, _, where = lines[at].rpartition(" · ")
     location, mode = place(where)

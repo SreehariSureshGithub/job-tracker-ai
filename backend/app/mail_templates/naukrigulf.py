@@ -1,7 +1,7 @@
 """Naukrigulf's "application summary": every job applied to that day, one (role, company, location, status) block each."""
 import re
 
-from .base import Extraction, JobEvent, Mail, body_lines, ignored, place, stated_date, unknown
+from .base import Extraction, JobEvent, Mail, body_lines, ignored, is_badge, place, stated_date, unknown
 
 SENDERS = ("updates@naukrigulf.com",)
 
@@ -38,7 +38,7 @@ def parse(mail: Mail) -> Extraction:
         if line.lower() != "application submitted":  # any other status is one we do not know
             block.append(line)
             continue
-        if len(block) == 3:
+        if len(block) == 3 and not is_badge(block[0]):
             location, mode = place(block[2])
             jobs.append(JobEvent("applied", company=block[1], role=block[0], location=location, work_mode=mode,
                                  applied_on=applied_on))

@@ -11,6 +11,7 @@ from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 from ..constants import DISPLAY_TZ
+from ..mail_text import Visibility
 
 _TZ = ZoneInfo(DISPLAY_TZ)
 
@@ -73,9 +74,7 @@ _BLOCK = frozenset(
     "address article aside blockquote body br caption center dd div dl dt fieldset figure footer form h1 h2 h3 h4 h5 h6 "
     "header hr li main nav ol p pre section table tbody td tfoot th thead tr ul".split()
 )
-_VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 _SKIPPED = frozenset({"head", "script", "style", "template", "title", "blockquote"})
-_HIDDEN = re.compile(r"display\s*:\s*none", re.I)
 _INVISIBLE = frozenset("͏­ᅟᅠㅤﾠ")
 
 
@@ -85,34 +84,23 @@ class _Lines(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
-        self._open: list[tuple[str, bool]] = []  # (tag, does it hide its content)
-        self._hidden = 0
+        self._seen = Visibility()
 
     def handle_starttag(self, tag, attrs):
         if tag in _BLOCK:
             self.parts.append("\n")
-        if tag in _VOID:
-            return
-        a = dict(attrs)
         # <head> is optional to close, so it only hides until the body starts
         if tag == "body":
-            self._open, self._hidden = [], 0
-        hides = tag in _SKIPPED or bool(_HIDDEN.search(a.get("style") or "")) or "gmail_quote" in (a.get("class") or "")
-        self._open.append((tag, hides))
-        self._hidden += hides
+            self._seen.reset()
+        self._seen.start(tag, attrs, removed=tag in _SKIPPED or "gmail_quote" in (dict(attrs).get("class") or ""))
 
     def handle_endtag(self, tag):
         if tag in _BLOCK:
             self.parts.append("\n")
-        if any(t == tag for t, _ in self._open):  # a stray end tag closes nothing
-            while self._open:
-                t, hides = self._open.pop()
-                self._hidden -= hides
-                if t == tag:
-                    break
+        self._seen.end(tag)
 
     def handle_data(self, data):
-        if not self._hidden:
+        if self._seen.shown:
             self.parts.append(re.sub(r"\s+", " ", data))  # a line break in the source is a space
 
 
@@ -161,6 +149,33 @@ def cut_recommendations(lines: list[str]) -> list[str]:
     return lines
 
 
+_QUOTED_FROM_HERE = re.compile(r"-{2,}\s*(original|forwarded) message|on\b.{0,200}\bwrote:$", re.I)
+
+
+def cut_quoted(lines: list[str]) -> list[str]:
+    """Without the older mail quoted below, however the mail program marks it: its news is not this mail's."""
+    for i, line in enumerate(lines):
+        outlook = re.match(r"from:", line, re.I) and any(re.match(r"(sent|date):", x, re.I) for x in lines[i + 1 : i + 5])
+        wrapped = line.lower().startswith("on ") and any(_QUOTED_FROM_HERE.match(" ".join(lines[i : i + n])) for n in (2, 3))
+        if outlook or wrapped or _QUOTED_FROM_HERE.match(line):
+            return lines[:i]
+    return lines
+
+
+# what a job board puts around a job: none of it is the role
+# (each is a whole line, or has a date or count after it: "Applied AI Engineer" and "Posted Workers Adviser" are roles)
+_BADGE = re.compile(
+    r"(promoted( by .*)?|(re)?posted( on\b.*| \d.*)?|easy apply|actively (recruiting|hiring|reviewing)( .*)?|applied( on\b.*| \d.*)?|"
+    r"be an early applicant|unsubscribe|view (job|similar jobs)|saved?|apply( now)?|new|[\d,]+\+? (applicants?|connections?|alumni|"
+    r"(days?|weeks?|months?) ago).*)$",
+    re.I,
+)
+
+
+def is_badge(line: str) -> bool:
+    return bool(_BADGE.match(line))
+
+
 def unwrap(lines: list[str]) -> list[str]:
     """Plain text hard-wrapped by a mailer: join a long line that stops mid-sentence with the one after it."""
     out: list[str] = []
@@ -176,10 +191,10 @@ def unwrap(lines: list[str]) -> list[str]:
 
 def body_lines(text: str | None, html: str | None) -> tuple[list[str], str]:
     """(lines, prose) of a mail: from the HTML part when it has any text, else from the plain part."""
-    lines = cut_recommendations(html_lines(html))
+    lines = cut_quoted(cut_recommendations(html_lines(html)))
     if lines:
         return lines, "\n".join(lines)
-    raw = cut_recommendations(plain_lines(text))
+    raw = cut_quoted(cut_recommendations(plain_lines(text)))
     return [x for x in raw if x], "\n".join(unwrap(raw))
 
 

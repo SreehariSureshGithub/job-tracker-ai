@@ -14,14 +14,79 @@ _BLOCK_TAGS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "b
 _SKIP_TAGS = {"script", "style", "head", "title"}
 
 
-class _Text(HTMLParser):
+# ---- what a reader of the HTML actually sees -----------------------------------------------------------------------
+_VOID_TAGS = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+_CELL_OR_PARAGRAPH = frozenset({"p", "td", "th"})
+_ZERO = re.compile(r"0+(\.0+)?(px|pt|em|rem|%)?")
+_FAR_OFF = re.compile(r"-\d{3,}(\.\d+)?(px|pt|em)?")
+
+
+def _style(attrs: dict) -> dict[str, str]:
+    out = {}
+    for declaration in (attrs.get("style") or "").lower().split(";"):
+        name, _, value = declaration.partition(":")
+        out[name.strip()] = value.replace("!important", "").strip()
+    return out
+
+
+def _removed(attrs: dict, style: dict[str, str]) -> bool:
+    """The element and everything in it is not shown, whatever its children say."""
+    clipped = "hidden" in style.get("overflow", "") and any(_ZERO.fullmatch(style.get(x, "")) for x in ("max-height", "height"))
+    off_page = style.get("position") in ("absolute", "fixed") and any(_FAR_OFF.fullmatch(style.get(x, "")) for x in ("left", "top"))
+    return ("hidden" in attrs or clipped or off_page or style.get("display") == "none" or style.get("mso-hide") == "all"
+            or bool(_ZERO.fullmatch(style.get("opacity", ""))) or bool(_FAR_OFF.fullmatch(style.get("text-indent", ""))))
+
+
+class Visibility:
+    """Follows the open elements of an HTML mail and says whether text here is shown. A sender can put any sentence into
+    hidden text, so it is never read. A size of nothing and `visibility` can be undone by an element inside: layouts set
+    a size of 0 on a table cell to close gaps and give the text in it its own size."""
+
     def __init__(self) -> None:
+        self._open: list[tuple[str, bool, bool, bool]] = []  # (tag, removed, no size, invisible), children included
+
+    def reset(self) -> None:
+        self._open = []
+
+    @property
+    def shown(self) -> bool:
+        return not self._open or not any(self._open[-1][1:])
+
+    def start(self, tag: str, attrs, removed: bool = False) -> None:
+        # a paragraph or cell that was never closed ends where the next one starts
+        if tag in ("td", "th", "tr", "p", "div", "table") and self._open and self._open[-1][0] in _CELL_OR_PARAGRAPH:
+            if tag in ("td", "th", "tr") or self._open[-1][0] == "p":
+                self._open.pop()
+        if tag in _VOID_TAGS:
+            return
+        a = dict(attrs)
+        style = _style(a)
+        _, gone, small, unseen = self._open[-1] if self._open else ("", False, False, False)
+        if size := style.get("font-size"):
+            small = bool(_ZERO.fullmatch(size))
+        if seen := style.get("visibility"):
+            unseen = seen in ("hidden", "collapse")
+        self._open.append((tag, gone or removed or _removed(a, style), small, unseen))
+
+    def end(self, tag: str) -> None:
+        if any(t == tag for t, *_ in self._open):  # a stray end tag closes nothing
+            while self._open.pop()[0] != tag:
+                pass
+
+
+class _Text(HTMLParser):
+    def __init__(self, visible_only: bool) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._skip = 0
         self._quote = 0
+        self._seen = Visibility() if visible_only else None
 
     def handle_starttag(self, tag, attrs):
+        if self._seen:
+            if tag == "body":
+                self._seen.reset()
+            self._seen.start(tag, attrs)
         if tag in _SKIP_TAGS:
             self._skip += 1
         # Gmail wraps quoted history in <div class="gmail_quote"> / <blockquote>: drop it.
@@ -31,6 +96,8 @@ class _Text(HTMLParser):
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
+        if self._seen:
+            self._seen.end(tag)
         if tag in _SKIP_TAGS and self._skip:
             self._skip -= 1
         if tag == "blockquote" and self._quote:
@@ -39,12 +106,13 @@ class _Text(HTMLParser):
             self.parts.append("\n")
 
     def handle_data(self, data):
-        if not self._skip and not self._quote:
+        if not self._skip and not self._quote and (not self._seen or self._seen.shown):
             self.parts.append(data)
 
 
-def html_to_text(html: str) -> str:
-    p = _Text()
+def html_to_text(html: str, *, visible_only: bool = False) -> str:
+    """`visible_only` for reading a mail; everything for finding what has to be masked in it."""
+    p = _Text(visible_only)
     try:
         p.feed(html)
         p.close()
@@ -117,7 +185,7 @@ def clean_body(raw_text: str | None, raw_html: str | None) -> str:
     signatures and footers removed, whitespace collapsed."""
     text = raw_text or ""
     if not text.strip() or (raw_html and _only_small_print(text)):
-        text = html_to_text(raw_html or "").strip() or text
+        text = html_to_text(raw_html or "", visible_only=True).strip() or text
     text = "".join(c for c in text if c not in _INVISIBLE and unicodedata.category(c) != "Cf")  # zero-width padding
     text = strip_quotes_and_signature(text)
     text = re.sub(r"https?://\S+", " ", text)  # tracking URLs are noise for classification
