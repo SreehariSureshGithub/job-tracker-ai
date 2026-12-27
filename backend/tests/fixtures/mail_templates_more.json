@@ -1,0 +1,458 @@
+{
+ "note": "Invented. Further layouts and wordings of the senders in app/mail_templates; every name and number is made up.",
+ "emails": [
+  {
+   "name": "indeed_one_line_card",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Indeed Application: Platform Engineer",
+   "lines": [
+    "Application submitted",
+    "Platform Engineer",
+    "Pebble Orbit - Chennai, Tamil Nadu",
+    "1,710 reviews",
+    "The following items were sent to Pebble Orbit. Good luck!",
+    "Application",
+    "Resume"
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "applied",
+     "company": "Pebble Orbit",
+     "role": "Platform Engineer",
+     "location": "Chennai, Tamil Nadu"
+    }
+   ]
+  },
+  {
+   "name": "indeed_dotted_company",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Indeed Application: Platform Engineer",
+   "lines": [
+    "Application submitted",
+    "Platform Engineer",
+    "Pebble Orbit Pvt. Ltd. - Sharjah",
+    "The following items were sent to Pebble Orbit Pvt. Ltd.. Good luck!",
+    "Application",
+    "Resume"
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "applied",
+     "company": "Pebble Orbit Pvt. Ltd.",
+     "role": "Platform Engineer",
+     "location": "Sharjah"
+    }
+   ]
+  },
+  {
+   "name": "indeed_dash_in_company",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Indeed Application: Platform Engineer",
+   "lines": [
+    "Application submitted",
+    "Platform Engineer",
+    "Pebble - Orbit - Dubai",
+    "The following items were sent to Pebble - Orbit. Good luck!",
+    "Application",
+    "Resume"
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "applied",
+     "company": "Pebble - Orbit",
+     "role": "Platform Engineer",
+     "location": "Dubai"
+    }
+   ]
+  },
+  {
+   "name": "indeed_extra_step",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Complete your application: Platform Engineer",
+   "lines": [
+    "One more step",
+    "For your application to be considered, you need to complete an additional step.",
+    "Platform Engineer",
+    "Pebble Orbit - Chennai",
+    "The following items were sent to Pebble Orbit. Good luck!"
+   ],
+   "complete": false,
+   "jobs": []
+  },
+  {
+   "name": "li_update_in_the_application",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to Data Engineer at Copper Finch",
+   "lines": [
+    "Your update from Copper Finch",
+    "Data Engineer",
+    "Copper Finch · Dubai, United Arab Emirates",
+    "Applied on November 30",
+    "Alex,",
+    "Unfortunately, we will not be moving forward in the application, but we appreciate your time.",
+    "Regards,",
+    "Copper Finch",
+    "This email was intended for Alex Morgan (Engineer)",
+    "You are receiving LinkedIn notification emails."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "rejected",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": "Dubai, United Arab Emirates",
+     "applied_on": "2026-11-30"
+    }
+   ]
+  },
+  {
+   "name": "li_update_after_consideration",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to Data Engineer at Copper Finch",
+   "lines": [
+    "Your update from Copper Finch",
+    "Data Engineer",
+    "Copper Finch · Dubai, United Arab Emirates",
+    "Applied on November 30",
+    "Alex,",
+    "Please note that after thorough consideration, unfortunately we will not be moving forward with your application.",
+    "Regards,",
+    "Copper Finch",
+    "This email was intended for Alex Morgan (Engineer)",
+    "You are receiving LinkedIn notification emails."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "rejected",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": "Dubai, United Arab Emirates",
+     "applied_on": "2026-11-30"
+    }
+   ]
+  },
+  {
+   "name": "li_update_unknown_words",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to Data Engineer at Copper Finch",
+   "lines": [
+    "Your update from Copper Finch",
+    "Data Engineer",
+    "Copper Finch · Dubai, United Arab Emirates",
+    "Applied on November 30",
+    "Alex,",
+    "Your application is with the hiring team. We will be in touch.",
+    "Regards,",
+    "Copper Finch",
+    "This email was intended for Alex Morgan (Engineer)",
+    "You are receiving LinkedIn notification emails."
+   ],
+   "complete": false,
+   "jobs": []
+  },
+  {
+   "name": "li_update_conditional",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to Data Engineer at Copper Finch",
+   "lines": [
+    "Your update from Copper Finch",
+    "Data Engineer",
+    "Copper Finch · Dubai, United Arab Emirates",
+    "Applied on November 30",
+    "Alex,",
+    "If we will not be moving forward, we will tell you.",
+    "Regards,",
+    "Copper Finch",
+    "This email was intended for Alex Morgan (Engineer)",
+    "You are receiving LinkedIn notification emails."
+   ],
+   "complete": false,
+   "jobs": []
+  },
+  {
+   "name": "li_sent_shortened_name",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, your application was sent to Copper Finch, LLC",
+   "lines": [
+    "Your application was sent to Copper Finch | Managed Services",
+    "Data Engineer",
+    "Copper Finch | Managed Services · Abu Dhabi (Remote)",
+    "Applied on December 9, 2026",
+    "This email was intended for Alex Morgan (Engineer)",
+    "You are receiving LinkedIn notification emails."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "applied",
+     "company": "Copper Finch | Managed Services",
+     "role": "Data Engineer",
+     "location": "Abu Dhabi",
+     "work_mode": "Remote",
+     "applied_on": "2026-12-09"
+    }
+   ]
+  },
+  {
+   "name": "li_weekly_digest",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, you have new application updates this week",
+   "lines": [
+    "Data Engineer",
+    "Copper Finch · Dubai",
+    "Applied on December 1, 2026"
+   ],
+   "complete": true,
+   "jobs": []
+  },
+  {
+   "name": "li_unfinished",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, don’t forget to complete your application to Copper Finch",
+   "lines": [
+    "Data Engineer",
+    "Copper Finch · Dubai"
+   ],
+   "complete": true,
+   "jobs": []
+  },
+  {
+   "name": "li_apply_to",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, apply to Data Engineer at Copper Finch and more",
+   "lines": [
+    "Data Engineer",
+    "Copper Finch · Dubai"
+   ],
+   "complete": true,
+   "jobs": []
+  },
+  {
+   "name": "li_saved_job",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, your saved job is expiring tomorrow! ‘Data Engineer at Copper Finch’",
+   "lines": [
+    "Data Engineer"
+   ],
+   "complete": true,
+   "jobs": []
+  },
+  {
+   "name": "workable_reply",
+   "sender": "Copper Finch <noreply@candidates.workablemail.com>",
+   "subject": "Data Engineer - Copper Finch",
+   "lines": [
+    "↑ Reply above this line",
+    "Dear Alex,",
+    "Thank you for applying to our Data Engineer role!",
+    "Best regards,",
+    "Talent Team"
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "acknowledged",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": null
+    }
+   ]
+  },
+  {
+   "name": "workable_reply_asks",
+   "sender": "Copper Finch <noreply@candidates.workablemail.com>",
+   "subject": "Data Engineer - Copper Finch",
+   "lines": [
+    "Dear Alex,",
+    "Thank you for applying to our Data Engineer role!",
+    "Could you please share your notice period?"
+   ],
+   "complete": false,
+   "jobs": []
+  },
+  {
+   "name": "workable_own_answers",
+   "sender": "Workable <noreply@candidates.workablemail.com>",
+   "subject": "Thanks for applying to Copper Finch",
+   "lines": [
+    "Your application for the Data Engineer job was submitted successfully.",
+    "Here's a copy of your application data for safekeeping.",
+    "Personal information",
+    "Answers",
+    "We will not be moving forward with other candidates."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "acknowledged",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": null
+    }
+   ]
+  },
+  {
+   "name": "oracle_company_in_signature",
+   "sender": "\"Copper Finch Human Resources\" <abcd.fa.sender@workflow.mail.em2.cloud.oracle.com>",
+   "subject": "We received your job application (Job Number: 900100200)",
+   "lines": [
+    "Alex,",
+    "Your application for the position listed below was successfully submitted.",
+    "Thanks for taking the time to apply!",
+    "Sincerely,",
+    "Copper Finch Talent Team"
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "acknowledged",
+     "company": "Copper Finch",
+     "role": null,
+     "location": null,
+     "job_ref": "900100200"
+    }
+   ]
+  },
+  {
+   "name": "oracle_status",
+   "sender": "abcd.fa.sender@workflow.mail.em2.cloud.oracle.com",
+   "subject": "Your job application status (Job number: 900100200)",
+   "lines": [
+    "Alex,",
+    "Thank you for your interest in the Data Analyst position at Copper Finch. At this time we're sorry to let you know we're moving forward with other candidates.",
+    "Copper Finch Talent Team"
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "rejected",
+     "company": "Copper Finch",
+     "role": "Data Analyst",
+     "location": null,
+     "job_ref": "900100200"
+    }
+   ]
+  },
+  {
+   "name": "oracle_preferences",
+   "sender": "abcd@workflow.mail.em2.cloud.oracle.com",
+   "subject": "Confirm your communication preferences",
+   "lines": [
+    "Please confirm how we may contact you."
+   ],
+   "complete": true,
+   "jobs": []
+  },
+  {
+   "name": "oracle_code",
+   "sender": "abcd@workflow.mail.em2.cloud.oracle.com",
+   "subject": "Confirm your identity for job Data Analyst - 1200",
+   "lines": [
+    "Use this one-time passcode to continue:",
+    "000000"
+   ],
+   "complete": true,
+   "jobs": []
+  },
+  {
+   "name": "teamtailor_review",
+   "sender": "Sam Reed - Copper Finch <sam@copperfinch.teamtailor-mail.com>",
+   "subject": "We have received your application!",
+   "lines": [
+    "Thank you for your application. We appreciate your interest in joining Copper Finch.",
+    "We will review your application for Data Engineer shortly, and get back to you."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "acknowledged",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": null
+    }
+   ]
+  },
+  {
+   "name": "teamtailor_welcome",
+   "sender": "Sam Reed - Copper Finch <sam@copperfinch.teamtailor-mail.com>",
+   "subject": "Welcome to Copper Finch",
+   "lines": [
+    "Welcome and thank you for showing an interest in Copper Finch.",
+    "We will keep you up to date with jobs that suit your profile."
+   ],
+   "complete": false,
+   "jobs": []
+  },
+  {
+   "name": "greenhouse_to_job",
+   "sender": "no-reply@eu.greenhouse-mail.io",
+   "subject": "Copper Finch - We have received your application to job: Data Engineer",
+   "lines": [
+    "Hi Alex,",
+    "Thank you for your application to job: Data Engineer, and we will review it.",
+    "We have received your application."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "acknowledged",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": null
+    }
+   ]
+  },
+  {
+   "name": "greenhouse_small_print",
+   "sender": "no-reply@us.greenhouse-mail.io",
+   "subject": "Thank you for applying to Copper Finch",
+   "lines": [
+    "Thank you for applying for opportunities at Copper Finch. Your application has been received.",
+    "Copper Finch – Employee Privacy Notice",
+    "We are not moving forward with data we do not need."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "acknowledged",
+     "company": "Copper Finch",
+     "role": null,
+     "location": null
+    }
+   ]
+  },
+  {
+   "name": "greenhouse_two_employers",
+   "sender": "no-reply@us.greenhouse-mail.io",
+   "subject": "Thank you for applying to Copper Finch",
+   "lines": [
+    "Thank you for applying to Amber Kite. Your application has been received."
+   ],
+   "complete": false,
+   "jobs": []
+  },
+  {
+   "name": "greenhouse_not_to_move",
+   "sender": "no-reply@us.greenhouse-mail.io",
+   "subject": "Update Re: Your Application to Copper Finch",
+   "lines": [
+    "Thank you for applying for the Data Engineer role at Copper Finch.",
+    "We have decided not to move forward with your application."
+   ],
+   "complete": true,
+   "jobs": [
+    {
+     "event": "rejected",
+     "company": "Copper Finch",
+     "role": "Data Engineer",
+     "location": null
+    }
+   ]
+  }
+ ]
+}
