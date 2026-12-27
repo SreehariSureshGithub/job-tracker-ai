@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from phase1_support import FIX, NOW, Mailbox, MemDB, fixture_msg, msg, run_sync, sent_msg, substitute, tracked
-from test_phase1_fixes_tracking import FULL, OTHER_NAME, REF, ROLE, amber, confirmed, oracle
+from test_phase1_fixes_tracking import FULL, OTHER_NAME, REF, ROLE, amber, asked_about, confirmed, oracle
 
 from app import review, sync
 from app.demo.store import DemoDB
@@ -428,3 +428,11 @@ def test_a_waiting_draft_with_another_number_is_not_closed_by_the_same_name():
     run_sync(db, [oracle("Quill Harbor", ROLE, "55102", "r", "rejection", at="2026-12-08T08:00:00Z"),
                   oracle("Quill Harbor", ROLE, REF, "ack", at="2026-12-08T10:00:00Z")])
     assert [a["status"] for a in db.apps.values()] == ["Waiting for Reply"] and [r["gmail_message_id"] for r in db.open_reviews] == ["r"]
+
+
+def test_a_board_confirmation_under_a_name_the_application_has_already_heard_is_asked():
+    db = MemDB([amber(threads=("t1",), applied="2026-12-07")])
+    run_sync(db, [oracle(OTHER_NAME, ROLE, REF, "ack", thread="t1", at="2026-12-08T08:00:00Z")])
+    assert db.emails["ack"]["app_code"] == "APP-001" and not db.open_reviews
+    run_sync(db, [confirmed(OTHER_NAME, ROLE, "li", day="2026-12-10", at="2026-12-10T12:00:00Z")], now=NOW.replace(day=11))
+    assert len(db.apps) == 1 and asked_about(db, "APP-001", "li")

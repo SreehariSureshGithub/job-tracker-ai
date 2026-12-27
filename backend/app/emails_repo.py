@@ -220,7 +220,7 @@ def has_direction_column(client) -> bool:
 
 def app_emails(client, app_code: str, thread_ids: list[str]) -> list[dict[str, Any]]:
     """Every stored e-mail linked to an application, or sitting on one of its threads (both directions)."""
-    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,classification,direction,subject,from_address"
+    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,classification,direction,subject,from_address,summary"
     rows = {r["gmail_message_id"]: r for r in client.table(EMAILS).select(cols).eq("app_code", app_code).execute().data}
     if thread_ids:
         for r in client.table(EMAILS).select(cols).in_("gmail_thread_id", thread_ids).execute().data:

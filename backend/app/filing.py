@@ -501,6 +501,21 @@ def _create(m: _Mail, data: dict[str, Any], *, link: bool, threads: list[str]) -
     return row
 
 
+def _known_as(m: _Mail, job: JobEvent) -> str | None:
+    """The application with this title that one of its own e-mails already named by this company: an employer under
+    another name, attached there by you or by its number and thread."""
+    if not job.role or is_placeholder_company(norm_company(job.company)):
+        return None
+    name = f" {norm_text(job.company)} "
+    for app in m.idx.apps.values():
+        if compare_role(job.role, app.get("role")) != SAME:
+            continue
+        for row in m.store.app_emails(app["app_code"], app.get("gmail_thread_ids") or []):
+            if name in f" {norm_text(row.get('subject'))} {norm_text(row.get('summary'))} ":
+                return app["app_code"]
+    return None
+
+
 def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
     """Nothing tracked is this job. While an "is it APP-x?" question about it is open, it is asked too, never added."""
     threads = [m.meta.thread_id] if single else []
@@ -509,8 +524,10 @@ def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
         **_about(job), "from": m.meta.from_header,
         "thread_id": m.meta.thread_id if single else None, "subject": m.meta.subject if single else None,
     })
-    extra = {"similar_app_code": similar} if similar else {}
     why = f"It may be {similar}: you have not answered that question about this job yet." if similar else ""
+    if not similar and job.event in CONFIRMING_EVENTS and (similar := _known_as(m, job)):
+        why = f"It may be {similar}: an e-mail of that application already used this company name."
+    extra = {"similar_app_code": similar} if similar else {}
     if job.event in CONFIRMING_EVENTS:
         if verified and m.can_create and job.company and job.role and not similar:
             app = _create(m, _draft(m, job, platform), link=single, threads=threads)
