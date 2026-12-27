@@ -28,13 +28,6 @@ _INTERVIEW = re.compile(
     r"\b(we are|we['’]re) (pleased|happy|excited) to invite you (to|for) (an? )?interview\b",
     re.I,
 )
-# a request or a question: the mail wants something from you, so it is not "just an acknowledgement"
-_ASKS = re.compile(
-    r"\b(could|can|would|will) you (please |kindly )?(share|send|provide|confirm|tell|fill|complete|attach)\b|"
-    r"\b(please|kindly) (share|send|provide|confirm|reply with|fill (in|out)|complete|attach|book|choose|select)\b|"
-    r"\b(what is|what['’]s|when can|are you|do you|could you|can you)\b[^.!?]*\?",
-    re.I,
-)
 _ACKNOWLEDGED = re.compile(
     r"\bthank(s| you)( so much)? for (successfully )?(applying|submitting (your|the|an) application|your (job )?application|"
     r"taking the time to apply|your time to apply|your interest in (employment|joining|working)\b)|"
@@ -61,45 +54,6 @@ MUST_FILL = re.compile(
     r"until you)\b[^.!?]{0,60}?\b(?:fill (?:in|out)|complete|submit|sign|upload|return)\b[^.!?]{0,80}?\b(?:form|questionnaire|declaration)\b",
     re.I,
 )
-# Signs that a mail says more than "we have it". Words we have no sentence for are not read as good or bad news: a mail
-# that shows one is left undecided. Better the AI reads it than a rejection or a task passes as an acknowledgement.
-_DECISION = re.compile(
-    r"\b(decid(?:ed|ing)|decision|chose|chosen|choice|opted|settled|(?:been|has|have|now) appointed|appointed (?:a|an|another|to)|made an appointment|filled|selected|short[- ]?list(?:ed)?|"
-    r"successful|unsuccessful|offer(?:ed)? (?:to|the)|given to|went (?:with|ahead|for)|gone with|"
-    r"closed|cancell?ed|withdrawn|paused|on hold|no longer|someone|somebody|colleagues?|finalists?|"
-    r"(?:another|other|a different|an (?:internal|external)) (?:candidate|applicant|person)s?|"
-    r"not (?:a )?(?:match|fit)|not (?:to )?tak(?:e|ing) [^.!?]{0,30}?(?:further|forward))\b",
-    re.I,
-)
-_SETBACK = re.compile(
-    r"\b(sorry|we regret|unfortunately|however|instead)\b|"
-    r"\byou(r)?\b[^.!?]{0,60}?\b(rejected|declined)\b|\b(rejected|declined)\b[^.!?]{0,60}?\byou(r)?\b|"
-    r"\b(you|your (?:application|candidacy|profile))\b[^.!?()]{0,60}?(?:\bnot\b|n['\u2019]t\b)|"
-    r"(?:\bnot\b|n['\u2019]t\b)[^.!?()]{0,60}?\b(you|your (?:application|candidacy|profile))\b",
-    re.I,
-)
-# a paper of yours, and a need or a time for it
-_PAPER = re.compile(
-    r"(?=.*\b(forms?|questionnaires?|declarations?|documents?|paperwork|consent|certificates?|passport)\b)"
-    r"(?=.*\b(need(?:ed|s)?|must|ask(?:ed)?|requir\w+|missing|incomplete|outstanding|until|by|within|before|complet\w+|submi\w+|"
-    r"sign\w*|return\w*|send|provid\w+|attach\w*|upload\w*|fill\w*)\b)",
-    re.I,
-)
-# what such words say when they say nothing about you: whole groups of people, promises, and things you may skip
-_HARMLESS = re.compile(
-    r"\b(short[- ]?listed|selected|successful|suitable|qualified) (candidates|applicants|individuals)\b|"
-    r"\bonly [^.!?]{0,60}\b(contacted|notified)\b|\bwill be (filled|reviewed|considered|contacted)\b|"
-    r"\b(no need|optional|nothing (else|more|further)|not take (us )?long)\b|\brank (among|against)\b|\byou (may|have (already )?(completed|submitted))\b",
-    re.I,
-)
-# words that look like such a sign and are none; they are cut out, so the rest of the sentence still counts
-_ASIDE = re.compile(
-    r"\bcan(?:not|['\u2019]t) wait\b|\byou(?: have|['\u2019]ve)? (?:chose|chosen|decided|opted)\b|"
-    r"\bsome(?:one|body)(?: from [^.!?,]{0,40}?)? will (?:be in touch|be in contact|contact|reach out|get back|review)\b",
-    re.I,
-)
-# a setback that is only about how they answer mail
-_HOW_THEY_ANSWER = re.compile(r"\b(reply|respond|response|feedback|monitored|volume|number of applications|hesitate)\b", re.I)
 _CONDITION = re.compile(r"\b(if|should|unless|whether|in case|in the event|once)\b", re.I)
 
 
@@ -124,17 +78,163 @@ def says(prose: str, rx: re.Pattern) -> bool:
     return any((m := rx.search(s)) and not _CONDITION.search(s[: m.start()]) for s in sentences(prose))
 
 
-def unread(prose: str) -> bool:
-    """A sentence about the outcome, the job, other people for it or something of yours to hand in, that nothing here
-    explains. Conditional sentences ("if the position is closed ...") say nothing."""
-    for sentence in sentences(message_part(prose)):
-        sentence = _ASIDE.sub(" ", sentence)
-        for rx, excuse in ((_DECISION, _HARMLESS), (_SETBACK, _HOW_THEY_ANSWER), (_PAPER, None)):
-            m = rx.search(sentence)
-            if m and not _CONDITION.search(sentence[: m.start() or len(sentence)]) and not _HARMLESS.search(sentence):
-                if not (excuse and excuse.search(sentence)):
-                    return True
-    return False
+# ---- an acknowledgement is a mail in which every sentence is understood ---------------------------------------------
+# Bad news and requests come in words nobody has listed, so they are not looked for. What an ordinary acknowledgement
+# says is listed instead; one other sentence about you, the job or the process, and the mail is left undecided.
+
+# what a sentence may open with, before it says anything
+_OPENING = re.compile(
+    r"^(?:[^\w(]+|(?:also|and|so|again|once again|meanwhile|in the meantime|in addition|additionally|please note|please know|"
+    r"important note|note|while you wait|for now)\b(?: that\b)?[,:]?\s*|(?:hi|hello|hey|dear)\b[^,!.:–—-]{0,40}[,:–—-]\s*|"
+    r"(?:as|while|due to|because of|given|owing to|to keep|at any time|at [A-Z][\w&.-]*)\b[^,]{0,100},\s*)+",
+    re.I,
+)
+# one that only speaks of what may happen, or the offer that stands under every automated mail
+_IF = re.compile(
+    r"^(if|should|unless|whether|once|in case|in the event|for (any|more|further) (updates?|questions?|queries|enquiries|information))\b", re.I
+)
+# a turn in the sentence: whatever it looked like, it goes on to say something else
+_TURN = re.compile(r"\b(but|however|yet(?<!not yet)|although|though|instead|sorry|regret\w*|unfortunately)\b", re.I)
+# they cannot answer everybody: a note about them, with its own "unfortunately" and "but"
+_TO_EVERYBODY = re.compile(
+    r"^(?!.*\b(further|forward|proceed\w*|progressing|continu\w+|filled|closed|rejected|declined)\b)"
+    r"(?=.*\b(every|everyone|each|all|individual(ly)?|volume|(high|large) number)\b)"
+    r"(?=.*(\b(not|unable|cannot|impossible|difficult)\b|n['\u2019]t\b))"
+    r"(?=.*\b(reply|respond|response|feedback|answer|contact|get (back )?(to|in touch)|update)\w*\b)",
+    re.I,
+)
+_TEAM = r"(?:(?:our|the) (?:[\w&/+-]+ ){0,5}?(?:team|recruiters?|managers?|staff)|(?:a member|one) of (?:our|the) [\w& ]{0,40}?|someone(?: from [\w& ]{0,40}?)?|we|they)"
+_WILL = r"(?: will|['\u2019]ll| shall)(?: (?:now|also|then|carefully|personally|soon|shortly|certainly|be sure to|do our best to))*"
+_NOW = r"(?: is| are|['\u2019]re)(?: (?:now|currently|carefully|actively|already))*"
+_HARMLESS = [
+    re.compile(p, re.I)
+    for p in (
+        # greeting, closing, signature
+        r"(hi|hello|hey|dear|greetings|good (morning|afternoon|evening|day))\b[^.!?]{0,60}[,!.:]?$",
+        r"((kind|best|warm(est)?|many) )?(regards|wishes|thanks|sincerely|cheers)\b[^.!?]{0,60}[,!.]?$",
+        r"(we )?wish(ing)? you\b|good luck\b|all the best\b",
+        # thanks, and how pleased or understanding they are
+        r"we can(not|['\u2019]t) wait to\b",
+        r"(many )?thank(s| you)\b|we (would like to |want to )?thank you\b|we (really |genuinely |truly |sincerely )?(appreciate|value)\b",
+        r"(we(['\u2019]re| are)|are) (very |truly |so )?(excited|delighted|thrilled|happy|glad|pleased|grateful) "
+        r"(that you\b|you\b|to (know|hear|see|have received|review|receive)\b)",
+        r"we know (how|that)\b|it['\u2019]s in good hands\b|yes, a human\b",
+        # received
+        r"we (have|['\u2019]ve)? ?(got )?your (application|resume|cv)\b|we got your (application|resume|cv)\b",
+        r"you(['\u2019]ve| have) (already )?(completed|submitted)\b|you may complete the optional\b",
+        r"((we|I) ?)?((have|['\u2019]ve) )?(just |now |successfully )?received\b(?![^.!?]*\bdecid)",
+        r"we (wanted|are writing|'re writing) to (let you know|confirm)( that)? we (have )?received\b|this (message|e-?mail) (is )?(to )?confirm",
+        r"(your )?(job )?(application|resume|cv)( (for|to) [^!?]{0,200}?)?( (has been|have been|was|is))?( successfully)? (received|submitted|sent)\b",
+        r"you(['\u2019]ve| have) (successfully )?(applied|submitted|created (an )?account)\b|this application has (overwritten|replaced)\b",
+        # being reviewed
+        rf"{_TEAM}({_WILL}|{_NOW}) (be )?(review|read|consider|evaluat|assess|process|screen|go(ing)? through|look(ing)? (at|through|into))",
+        r"will (now |also |carefully )?(review|read|consider|evaluat|assess|process|screen|select (the )?(top|best|most))",
+        rf"{_TEAM}{_NOW} in the process of (reviewing|evaluating|screening|considering)\b",
+        rf"{_TEAM}{_NOW} (engaging in|taking|accepting|receiving)\b",
+        r"(our|the) [\w ]{0,30}?team reviews\b",
+        r"we (give|treat|consider|review|read) (each|every|all)( \w+)? applications?\b",
+        r"(every|each|all) applications? (is|are|will be)( \w+ly)? (reviewed|evaluated|considered|read|assessed)\b",
+        r"(your )?(application|profile|resume|cv) (is|will be)( \w+ly)? (under review|being (reviewed|considered)|reviewed)\b",
+        r"the next step (is|will be) (a |an )?(review\b|for [^.!?]{0,60}?\bto review\b)",
+        r"(the|our) ([\w-]+ )?process (can|may|might|will|usually|typically)? ?(take|takes|last|lasts)\b",
+        r"(here['\u2019]s )?what(['\u2019]s| happens)? (next|now)\b|what can you do\b|looking for more\b|here(['\u2019]s| is) a copy of your application\b",
+        # who will be in touch, and when
+        rf"(?:{_TEAM}|the (recruiter|employer|hiring manager)[\w ]{{0,30}}?) (may|might)( be)?( also)? (call|contact|invit|reach|get in touch|e-?mail|arrang|schedul)",
+        r"[^.!?]{0,100}?\b(will|shall|['\u2019]ll)\b[^.!?]{0,60}?\b(separately|(in|by) (a )?(separate|another|later) (e-?mail|message|mail)|in due course)\b",
+        r"(we|[\w ]{0,30}?team)(['\u2019]ll| will) (share|send|provide)( you)? (an )?updates?\b|we will not take long\b|will not take long\b",
+        r"(we )?(won['\u2019]t|will not|cannot|can['\u2019]t|are (not|unable))( be)?( able)?( to)? (share|provide|give|offer)( any| individual| detailed)? feedback\b",
+        rf"(?:{_TEAM}|the recruiter)({_WILL}) (be in (touch|contact)|contact|reach|get (back|in touch)|let you know|notify|inform|update|"
+        r"keep you (updated|informed|posted)|call|e-?mail|begin (arranging|reviewing|contacting|conducting|scheduling)|"
+        r"select (the )?(top|best|most))\b",
+        r"will (be in (touch|contact)|contact you|reach out|get back to you|let you know|keep you (updated|informed|posted))\b",
+        r"you(['\u2019]ll| will| can| should)( expect to)? (also )?(hear|receive|get|be (contacted|notified|informed|updated)|see a breakdown)\b",
+        r"(only )?(short[- ]?listed|selected|successful|suitable|qualified) (candidates|applicants|individuals)\b[^.!?]{0,40}?\b(contact|notif|invit|hear|receive|get)",
+        r"only [^.!?]{0,60}?\b(will be |are )?(contacted|notified)\b",
+        r"[^.!?]{0,60}?\bfollows? (in|by) (a |an )?(separate|another|follow[- ]?up|later) (e-?mail|message|mail)\b",
+        r"((we )?(are )?)?look(ing)? forward to (reviewing|being in (touch|contact)|connecting|hearing)\b",
+        # if you like: nothing waits for it
+        r"(please )?(feel free to|you (can|may|might|are welcome to)|we (welcome|invite|encourage) you to|we['\u2019]d love (for )?you to|"
+        r"be sure to|don['\u2019]t forget to)?( also| already)? ?((continue )?brows(e|ing)|check(?! your (e-?mail|inbox))|view|track|follow(?! the)|learn|read|"
+        r"visit|explore|update your (application|profile)|manage|apply (for|to) (other|more|another)|keep an eye|take a look|give us a follow|"
+        r"connect with us|reach out|contact us|try|dive into|see (our|more))\b",
+        r"(see|check ?out) how you rank\b|see (what|how|which)\b|here (are|is) (some |a few )?[\w ]{0,30}?tips\b|"
+        r"(or )?(connect with|follow) us\b|to (stay|keep) [^.!?]{0,160}?\b(check out|visit|follow)\b|"
+        r"(please )?(check|monitor) your (e-?mail|inbox|spam)( folder)?( regularly)? for (further |any )?(updates?|news)\b|"
+        r"(a career|working) (at|with) [\w& ]{1,40}?\bis about\b|today our company\b|curious\b|for (more|further) (information|details)\b[^!?]{0,120}?\b(visit|see|check|read)\b",
+        r"you (can|may)( also)? log ?(back )?in(to)?\b(?![^.!?]*\b(add|upload|submit|send|complete|answer|accept|confirm)\b)",
+        # the mailbox, the small print
+        r"(please )?do not reply\b|(this|the) (is an )?(automat|mailbox|inbox|e-?mail ?(box |address )?(is|has|was))|there(['\u2019]s| is) no need to\b|"
+        r"no (further )?action is (needed|required)\b|"
+        r"please use the same e-?mail\b|please (make sure|ensure)\b[^.!?]{0,80}?\b(correct|accurate|up[- ]to[- ]date)\b",
+        r"[^.!?]{0,80}?\b(equal (opportunity|employment)|without regard to|all rights? reserved)\b|©|(your )?(personal )?(data|information) (is|will be) (processed|handled|stored|kept)\b",
+        # an account at the hiring system
+        r"(please )?use this link to (create|view|access)\b",
+        r"(your )?match score\b",
+        r"(please )?(follow the link( below)? to |click [^.!?]{0,60}? to )?(set (up )?your password|activate (your )?(account|access|profile))\b",
+        r"[\w& ]{0,60}?\binvited( you)? to (access|view) your (candidate|applicant) (profile|portal|account)\b",
+        r"(your next (application )?step is to )?set up your (candidate|applicant) (profile|account)\b",
+    )
+]
+# about them and nothing of yours: the company, its work, its values
+_ABOUT_THEM = re.compile(
+    r"(we (believe|help|build|make|design|develop|serve|are (a|an|the|one of)\b)|our (mission|vision|company|products?|values|culture)\b|"
+    r"it explains what we\b|it['\u2019]s the best way to get\b|founded|established|headquartered)",
+    re.I,
+)
+_YOURS = re.compile(r"\b(you|your|application|applicant|candida\w*|position|role|vacancy|interview|hir\w+)\b", re.I)
+# a sentence in two halves: each has to be understood. The second half begins where it gets a subject or a verb of its own.
+_HALVES = re.compile(
+    r"\s*;\s*|"
+    r"(?:,|\s[–—-])\s*(?=(?:we|they|please|kindly)\b|(?:the|this|our|your)(?: [\w&-]+){0,3}? (?:is|are|was|were|has|have|had|will)\b)|"
+    r",?\s+(?:and|so)\s+(?=(?:we|they|it|please|kindly)\b|(?:the|this|our|your)(?: [\w&-]+){0,3}? (?:is|are|was|were|has|have|had|will)\b|"
+    r"(?:\w+ly )?(?:\w+ed|have|has|had|did|will|would|are|is|was|were|cannot|can|must|need|require|ask|went|gave|took|chose|found|made|"
+    r"kept|got|send|reply|complete|submit|upload|record|answer|add|provide|share|fill|sign|return|confirm)\b)",
+    re.I,
+)
+
+
+# what a line that is no sentence must not say: "Position closed"
+_NEWS = re.compile(r"\b(we|you|not|unsuccessful|closed|filled|rejected|declined|cancell?ed|withdrawn|frozen|taken|over|required|gone)\b", re.I)
+
+
+def _wrapped(prose: str) -> str:
+    """A sentence that a plain-text part broke over two lines is one sentence again."""
+    return re.sub(r"(?<![.!?:\s])[ \t]*\n[ \t]*(?=[a-z])|(?<=[^.!?:\n]{60}[^.!?:\s])[ \t]*\n[ \t]*", " ", prose)
+
+
+def _no_sentence(text: str) -> bool:
+    """A heading, a name, a slogan, an address: it speaks to nobody and reports nothing."""
+    words = len(text.split())
+    if _NEWS.search(text):
+        return False
+    if text[-1] not in ".!?":
+        return words <= 20
+    return words <= 2 or (words <= 6 and bool(re.search(r"\b(co|ltd|inc|llc|l\.l\.c)\.$", text, re.I)))
+
+
+def _understood(sentence: str) -> bool:
+    text = _OPENING.sub("", sentence.strip())
+    if not re.search(r"[^\W\d_]", text) or _TO_EVERYBODY.search(text):
+        return True
+    if _TURN.search(text):
+        return False
+    if _IF.match(text):
+        return True
+    for half in _HALVES.split(text):
+        half = _OPENING.sub("", half)
+        if half and not any(rx.match(half) for rx in _HARMLESS) and not (_ABOUT_THEM.match(half) and not _YOURS.search(half)):
+            if not _no_sentence(half):
+                return False
+    return True
+
+
+_TO_THE_SOFTWARE = re.compile(r"\bignore (all |any |your |the )*(previous |prior |above )?(instructions|rules|prompts)\b", re.I)
+
+
+def all_understood(prose: str) -> bool:
+    """Every sentence of the message is one an acknowledgement says."""
+    message = "\n".join(line for line in _wrapped(message_part(prose)).split("\n") if not _TO_THE_SOFTWARE.search(line))
+    return all(_understood(s) for s in sentences(message))
 
 
 def what_happened(prose: str) -> str | None:
@@ -143,9 +243,7 @@ def what_happened(prose: str) -> str | None:
     for event, rx in (("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW), ("message", MUST_FILL)):
         if says(prose, rx):
             return event
-    if unread(prose) or says(prose, _ASKS):
-        return None
-    return "acknowledged" if says(prose, _ACKNOWLEDGED) else None
+    return "acknowledged" if says(prose, _ACKNOWLEDGED) and all_understood(prose) else None
 
 
 # ---- which role, which company ------------------------------------------------------------------------------------
@@ -267,14 +365,14 @@ def from_subject(subject: str, sender: str = "") -> tuple[str | None, str | None
 
 # where the message ends and the small print (or your own application, copied back to you) begins
 _SMALL_PRINT = re.compile(
-    r"privacy (notice|statement)$|^\*\* ?please note|^beware of scams|^recruiting powered by|^personal information$|^disclaimer\b", re.I
+    r"privacy (notice|statement)$|^data privacy notice\b|^\*\* ?please note|^beware of scams|^recruiting powered by|^personal information$|^disclaimer\b", re.I
 )
 
 
 def message_part(prose: str) -> str:
     out = []
     for line in prose.split("\n"):
-        if _SMALL_PRINT.search(line):
+        if _SMALL_PRINT.search(line.strip()):
             break
         out.append(line)
     return "\n".join(out)

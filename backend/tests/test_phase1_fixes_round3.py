@@ -31,7 +31,7 @@ GOT_IT = f"{THANKS} We have received your application. "
         "Another profile matched the brief better.",
         "The recruitment for this post is over.",
         "The headcount for this team was frozen.",
-    ], owner("mail-dev", "no signal word: still a plain acknowledgement that the AI never sees")),
+    ]),
 ])
 def test_bad_news_without_the_usual_words_is_not_an_acknowledgement(sentence, sender):
     assert settled(read(sender, "Your application", f"{THANKS} {sentence}"), "rejected")
@@ -45,7 +45,7 @@ def test_bad_news_without_the_usual_words_is_not_an_acknowledgement(sentence, se
     "Send your portfolio to hr@umberworks.example before Sunday.",
     "Kindly record a short introduction and send it to us.",
     "One step is left: answer the screening questions in the portal.",
-], owner("mail-dev", "something you have to do is read as a plain acknowledgement")))
+]))
 def test_something_to_do_that_is_not_a_form_is_not_an_acknowledgement(sentence, sender):
     assert settled(read(sender, "Your application", f"{THANKS} {sentence}"), "message", "assessment")
 
@@ -90,7 +90,7 @@ def test_an_invitation_from_somebody_unknown_is_never_dropped(text):
     "Please join our live session: how to pass a technical assessment. Reserve your place before Friday.",
     "Get interviews for a Data Engineer role in 30 days. Schedule a call with a career coach.",
     "Let us rewrite your CV and land you an interview. Your application deserves better.",
-    pytest.param("We want to speak with you about a visa package. Book a call.", marks=owner("mail-dev", "any 'speak with you' from a stranger is an interview")),
+    "We want to speak with you about a visa package. Book a call.",
 ])
 def test_an_offer_from_a_seller_is_never_an_interview_by_rule(text):
     assert settled(read("CareerNook <hi@careernook.example>", "For your job search", f"Hi Alex,\n\n{text}"), "ignore", "Irrelevant", "Unknown")

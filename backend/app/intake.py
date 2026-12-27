@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
-from .classifier import Classification, asks_something, classify
+from .classifier import MORE_THAN_THANKS, Classification, asks_something, classify
 from .mail_templates import JobEvent, body_text, extract, is_known_sender
 from .mail_templates.base import same_name
 from .mail_templates.wording import MUST_FILL, RUN_ON, company_name, from_subject, role_and_company, says, tidy_name
@@ -47,6 +47,7 @@ _WITH_YOU = re.compile(
     r"\b(we|i)\b[^.!?]{0,60}?\b(?<!mock )(?<!practice )((interview|meet|speak|talk)( with| to)? you|invite you (to|for) (an? )?(interview|assessment))\b",
     re.I,
 )
+_HIRING = re.compile(r"\b(interview|role|position|vacancy|job opening|application|candidacy|applied)\b", re.I)
 # keeping your data, not a job: whatever it asks, it is no message about an application
 _HOUSEKEEPING = re.compile(
     r"\b(consent|gdpr|data (protection|privacy|retention)|communication preferences|"
@@ -105,7 +106,8 @@ def _is_code_mail(subject: str, body: str) -> bool:
 def _about_an_application(subject: str, body: str, sender: str) -> bool:
     """The mail says which application, role or employer it is about, or its writer asks to see you."""
     said = f"{subject}\n{body}"
-    return bool(_YOUR_APPLICATION.search(said) or _WITH_YOU.search(said)) or any(_stated_names(subject, body, sender))
+    asked_for = _WITH_YOU.search(said) and _HIRING.search(said)  # not "we want to speak with you about a visa package"
+    return bool(_YOUR_APPLICATION.search(said) or asked_for) or any(_stated_names(subject, body, sender))
 
 
 def _stated_names(subject: str, text: str, sender: str = "") -> tuple[str | None, str | None]:
@@ -170,6 +172,8 @@ def read_mail(
             and (on_tracked_thread or looks_job_related(subject, body)))
     if asks and not cls.confident and _HOUSEKEEPING.search(body):
         asks = False
+    if asks and on_tracked_thread and MORE_THAN_THANKS in cls.hits:  # in your conversation, the question is what it says
+        sure = True
     if asks and not (cls.confident and cls.classification in ("Rejection", "Interview", "Assessment")):
         cls = Classification("Recruiter Reply", 0.85, hits=[*cls.hits, "question"])
     jobs = [_checked(j) for j in found.jobs] if found else []

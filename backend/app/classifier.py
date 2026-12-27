@@ -9,10 +9,12 @@ import re
 from dataclasses import dataclass, field
 
 from .mail_templates import is_known_sender
-from .mail_templates.wording import MUST_FILL, TAKEN, unread
+from .mail_templates.wording import MUST_FILL, TAKEN, all_understood
 from .noise import is_advert, is_delivery_notice, is_noise_domain, is_noise_local, split_sender
 
 CONFIDENT = 0.8  # at/above this, rules alone decide
+
+MORE_THAN_THANKS = "more-than-thanks"  # a thank-you that also says something nobody here reads
 
 # Classes whose emails are a real person (or at least employer) reacting to the application.
 HUMAN_REPLY_CLASSES = frozenset({"Rejection", "Interview", "Assessment", "Recruiter Reply"})
@@ -327,11 +329,12 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
                 return Classification(top_cls, 0.5, conflict=True, hits=hits)
             return Classification(top_cls, top_score, hits=hits)
         # Only boilerplate: LinkedIn/Indeed saying the application went out is a Confirmation, an ATS an Auto-ack.
-        if unread(text):  # thanks, and something more that no rule here reads: not just an acknowledgement
-            return Classification("Unknown", 0.5, hits=hits)
         top_cls, top_score = max(employer_strong.items(), key=lambda kv: kv[1])
         on_board = any(domain == d or domain.endswith("." + d) for d in _CONFIRMING_DOMAINS)
         cls = "Application Confirmation" if (on_board or top_cls == "Application Confirmation") else "Auto-ack"
+        # an employer's mail that thanks you and says something more nobody here reads is not just an acknowledgement
+        if not on_board and not all_understood(text):
+            return Classification("Unknown", 0.5, hits=[*hits, MORE_THAN_THANKS])
         return Classification(cls, top_score, hits=hits)
 
     # Only weak signals (or none).

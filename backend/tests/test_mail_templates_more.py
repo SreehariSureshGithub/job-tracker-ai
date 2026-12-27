@@ -145,3 +145,14 @@ def test_a_friendly_sentence_leaves_an_acknowledgement_as_it_is(sentence):
 def test_a_sentence_about_the_outcome_is_never_a_plain_acknowledgement(sentence):
     text = f"Thank you for applying to Copper Finch. We have received your application. {sentence}"
     assert what_happened(text) != "acknowledged"
+
+
+# Round 3: a thank-you sentence may go on to say something else, without any word for it.
+@pytest.mark.parametrize("text", [
+    "We received your application and filled the post internally.", "We have your application, the role has since been frozen.",
+    "Thank you for applying - the position has been put aside.", "We received your application, please send us your portfolio.",
+    "We received your application and need your passport copy.", "Log into your portal and pick a slot.",
+    "We cannot take your application further and cannot give all applicants feedback.",
+])
+def test_the_second_half_of_a_sentence_is_read_too(text):
+    assert what_happened(f"Thank you for applying to Copper Finch. We have received your application.\n{text}") != "acknowledged"
