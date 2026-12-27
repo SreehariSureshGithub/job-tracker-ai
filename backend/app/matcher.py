@@ -5,7 +5,9 @@ thread ID -> contact e-mail / domain -> company name (sender domain, subject, se
 An email that fits several applications equally well is reported as ambiguous, never guessed.
 """
 import re
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date
 from difflib import SequenceMatcher
 from email.utils import parseaddr
 from typing import Any
@@ -290,6 +292,183 @@ def match_email(
             if m:
                 return m
     return Match(None, "none")
+
+
+# ---- matching from extracted fields -------------------------------------------------------------------------------
+# A recognised layout states the company and the role. They are compared with the tracked rows as names, never searched
+# for in a body. The answer has three values: "unclear" goes to the user, so nothing is merged or created on a guess.
+
+SAME, DIFFERENT, UNCLEAR = "same", "different", "unclear"
+CONFIRM_DAYS = 3  # a board's confirmation this close to the applied date is the confirmation of that application
+_EMPLOYER_SIDE = {"Company Website", "Other"}  # the employer's own system: compatible with whichever board you used
+
+
+def _company_words(name: str | None) -> list[str]:
+    """'Brine | Managed Services' -> ['brine']: what follows a bar is a slogan, legal forms and notes are not the name."""
+    primary = (name or "").split("|")[0].replace("&", " and ")
+    return [w for w in norm_company(primary).split() if w != "and"]
+
+
+def compare_company(a: str | None, b: str | None) -> str:
+    wa, wb = _company_words(a), _company_words(b)
+    ca, cb = "".join(wa), "".join(wb)
+    if not ca or not cb or is_placeholder_company(" ".join(wa)) or is_placeholder_company(" ".join(wb)):
+        return UNCLEAR
+    if ca == cb:
+        return SAME
+    if set(wa) <= set(wb) or set(wb) <= set(wa):  # "Palm" / "Palm Circuit", "Acme" / "Acme Gulf"
+        return UNCLEAR
+    if min(len(ca), len(cb)) >= 5 and (ca in cb or cb in ca):
+        return UNCLEAR
+    initials = {"".join(w[0] for w in wa), "".join(w[0] for w in wb)}
+    if any(len(c) >= 3 and c in initials for c in (ca, cb)):  # an acronym of the other name
+        return UNCLEAR
+    return UNCLEAR if SequenceMatcher(None, ca, cb).ratio() >= 0.9 else DIFFERENT
+
+
+_ABBREVIATIONS = {
+    "sr": "senior", "snr": "senior", "jr": "junior", "jnr": "junior", "mgr": "manager", "engr": "engineer",
+    "ml": "machine learning",
+}
+_ROLE_FILLERS = {"and", "the", "a", "an", "of", "for"}
+_PLACES = {"dubai", "sharjah", "ajman", "abu", "dhabi", "riyadh", "doha"}
+# A part of a title made only of these says where or how, not which job.
+_WHERE_WORDS = _PLACES | {
+    "uae", "united", "arab", "emirates", "emirate", "remote", "hybrid", "onsite", "on", "site", "full", "time",
+    "fulltime", "based",
+}
+_REQUISITION = re.compile(
+    r"(?:\b(?:ref|req|requisition|job\s*(?:id|code|ref|no))\b\.?\s*[:#-]?\s*|#\s*)[a-z-]*\d[\w-]*"
+    r"|\b[a-z]{1,4}[-_]?\d{3,}[\w-]*"
+    r"|\b(?!(?:19|20)\d\d\b)\d{4,}\b"
+)
+_ROLE_PARTS = re.compile(r"[|()\[\],:\u2013\u2014]|\s-\s")  # separators; a hyphen only when it stands alone
+
+
+@dataclass
+class _Role:
+    words: list[str]  # every word that says which job it is
+    core: set[str]  # those of the first part
+    refs: set[str]  # requisition numbers
+    places: set[str]
+
+
+def _role(title: str | None) -> _Role:
+    text = (title or "").lower().replace("&", " and ")
+    refs = {re.sub(r"\W", "", m.group()) for m in _REQUISITION.finditer(text)}
+    text = _REQUISITION.sub(" ", text)
+    text = re.sub(r"\b[mfdx](?:\s*/\s*[mfdx]){1,2}\b", " ", text)  # (m/f/d)
+    out = _Role([], set(), refs, set())
+    for part in _ROLE_PARTS.split(text):
+        words = [w for raw in norm_text(part).split() for w in _ABBREVIATIONS.get(raw, raw).split()]
+        words = [w for w in words if w not in _ROLE_FILLERS]
+        if not words:
+            continue
+        if set(words) <= _WHERE_WORDS:
+            out.places |= set(words) & _PLACES
+            continue
+        out.core = out.core or set(words)
+        out.words += words
+    return out
+
+
+def compare_role(a: str | None, b: str | None) -> str:
+    """Same title, another job, or too close to say (a seniority, a team, a requisition number or a typo apart)."""
+    ra, rb = _role(a), _role(b)
+    if not ra.words or not rb.words:
+        return UNCLEAR
+    equal = Counter(ra.words) == Counter(rb.words) or "".join(ra.words) == "".join(rb.words)
+    if equal:
+        clash = (ra.refs and rb.refs and not ra.refs & rb.refs) or (ra.places and rb.places and ra.places != rb.places)
+        return UNCLEAR if clash else SAME
+    wa, wb = set(ra.words), set(rb.words)
+    if wa <= wb or wb <= wa or ra.core == rb.core:
+        return UNCLEAR
+    only_a, only_b = wa - wb, wb - wa
+    if len(only_a) == len(only_b) == 1:
+        x, y = only_a.pop(), only_b.pop()
+        typo = min(len(x), len(y)) >= 5 and SequenceMatcher(None, x, y).ratio() >= 0.8
+        if typo or {x, y} == {"engineer", "developer"}:
+            return UNCLEAR
+    return DIFFERENT
+
+
+@dataclass
+class JobMatch:
+    """What the tracker holds for a job an e-mail names.
+
+    attach: `app_code` is that job.   new: nothing tracked is this job.
+    duplicate: you applied again for `app_code`'s job.   unclear: it may be one of `candidates`, or nothing tells.
+    """
+
+    outcome: str
+    app_code: str | None = None
+    candidates: list[str] = field(default_factory=list)
+
+
+def _unclear(apps: list[dict[str, Any]]) -> JobMatch:
+    return JobMatch("unclear", candidates=[a["app_code"] for a in apps])
+
+
+def _is_open(app: dict[str, Any]) -> bool:
+    return app.get("status") not in _TERMINAL
+
+
+def _confirms(app: dict[str, Any], platform: str | None, applied_on: date | None) -> bool:
+    """Is a board's "applied" mail about the application already tracked, rather than a second attempt?"""
+    theirs = app.get("platform")
+    if theirs != platform and theirs not in _EMPLOYER_SIDE and platform not in _EMPLOYER_SIDE:
+        return False
+    if applied_on is None or not app.get("date_applied"):
+        return False
+    return abs((applied_on - date.fromisoformat(str(app["date_applied"])[:10])).days) <= CONFIRM_DAYS
+
+
+def match_job(
+    idx: Index, company: str | None, role: str | None, platform: str | None, *,
+    event: str | None = None, applied_on: date | None = None,
+) -> JobMatch:
+    """Match by the company and role an e-mail states. `event` is the template's ("applied" is the only one that can be
+    a duplicate); `applied_on` is the day it says you applied, else the mail's Dubai date."""
+    if not (company or "").strip():
+        return JobMatch("unclear")
+    apps = list(idx.apps.values())
+    hidden = [a for a in apps if is_placeholder_company(norm_company(a.get("company")))]
+
+    if is_placeholder_company(norm_company(company)):
+        # A hidden employer: two of them are the same only with an identical role on the same board.
+        if not role:
+            return _unclear([])
+        same = [a for a in hidden if a.get("platform") == platform and compare_role(role, a.get("role")) == SAME]
+        maybe: list[dict[str, Any]] = []
+    else:
+        named = [(a, compare_company(company, a.get("company"))) for a in apps if a not in hidden]
+        here = [a for a, verdict in named if verdict == SAME]
+        near = [a for a, verdict in named if verdict == UNCLEAR]
+        if not role:  # only the one open application at that company can be meant
+            open_here, open_near = [a for a in here if _is_open(a)], [a for a in near if _is_open(a)]
+            if len(open_here) == 1 and not open_near:
+                return JobMatch("attach", open_here[0]["app_code"])
+            if not here and not near:
+                return JobMatch("new")
+            return _unclear(open_here + open_near or here + near)
+        verdicts = [(a, compare_role(role, a.get("role"))) for a in here]
+        same = [a for a, verdict in verdicts if verdict == SAME]
+        maybe = [a for a, verdict in verdicts if verdict == UNCLEAR]
+        maybe += [a for a in near if compare_role(role, a.get("role")) != DIFFERENT]
+
+    if not same:
+        return _unclear(maybe) if maybe else JobMatch("new")
+    if event == "applied":
+        recent = [a for a in same if _confirms(a, platform, applied_on)]
+        if len(recent) == 1:
+            return JobMatch("attach", recent[0]["app_code"])
+        if recent:
+            return _unclear(recent)
+        latest = max(same, key=lambda a: (_is_open(a), str(a.get("date_applied") or ""), a["app_code"]))
+        return JobMatch("duplicate", latest["app_code"], [a["app_code"] for a in same])
+    pool = [a for a in same if _is_open(a)] or same
+    return JobMatch("attach", pool[0]["app_code"]) if len(pool) == 1 else _unclear(pool)
 
 
 # ---- sent mail ---------------------------------------------------------------------------------------------------
