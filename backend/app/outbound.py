@@ -17,6 +17,7 @@ from typing import Any
 
 from .followups import follow_up_changes, follow_ups, sent_date
 from .gmail import MailMeta
+from .mailers import is_unmatchable_address
 from .mail_text import summarize
 from .matcher import GENERIC_MAIL_DOMAINS, Index, addresses, domain_label, domain_of, is_platform_sender, match_outbound
 
@@ -75,7 +76,7 @@ def draft_from_sent(meta: MailMeta, recipients: list[str], attachments: list[str
         "role": role,
         "job_ref": job_ref,
         "platform": "Direct Email",
-        "contact": to,
+        "contact": None if to and is_unmatchable_address(to) else to,  # a mailer's address is nobody's contact
         "date_applied": sent_date({"received_at": meta.received_at}).isoformat(),
         "subject": (meta.subject or "")[:200],
         "attachments": attachments[:5],

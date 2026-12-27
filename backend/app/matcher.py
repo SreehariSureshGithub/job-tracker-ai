@@ -10,27 +10,12 @@ from difflib import SequenceMatcher
 from email.utils import parseaddr
 from typing import Any
 
+from .mailers import SHARED_MAILERS, is_shared_mailer, is_unmatchable_address
 from .noise import is_noise
 
-# Senders that are job platforms / ATS mailers (spec section 6). Entries with a dot are domain suffixes; the rest
-# are substrings of the sender domain (e.g. "teamtailor" covers teamtailor.com and mail.teamtailor.io).
-PLATFORM_SENDERS = (
-    "linkedin.com",
-    "indeed.com",
-    "workablemail.com",
-    "ashbyhq.com",
-    "greenhouse-mail.io",
-    "teamtailor",
-    "smartrecruiters",
-    "myworkday",
-    "oraclecloud",
-    "taleo",
-    "bayt.com",
-    "naukrigulf.com",
-    "applytojob.com",
-    "hibob.com",
-    "recruitee",
-)
+# Job boards and hiring systems: one list, shared with the mail engine (mailers.py).
+PLATFORM_SENDERS = SHARED_MAILERS
+is_platform_sender = is_shared_mailer
 
 GENERIC_MAIL_DOMAINS = {
     "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com",
@@ -38,7 +23,7 @@ GENERIC_MAIL_DOMAINS = {
 }
 
 _LEGAL_WORDS = {
-    "inc", "llc", "ltd", "limited", "fz", "fze", "fzco", "fzllc", "pjsc", "psc", "co", "company", "corp",
+    "sarl", "srl", "wll", "inc", "llc", "ltd", "limited", "fz", "fze", "fzco", "fzllc", "pjsc", "psc", "co", "company", "corp",
     "corporation", "plc", "gmbh", "the", "holding", "holdings", "group", "pvt", "pte", "sa", "ag", "bv", "llp",
     "dmcc", "jsc", "of",
 }
@@ -94,19 +79,11 @@ def domain_label(domain: str) -> str:
     return parts[-2] if len(parts) >= 2 else (parts[0] if parts else "")
 
 
-def is_platform_sender(domain: str) -> bool:
-    d = domain.lower()
-    for p in PLATFORM_SENDERS:
-        if "." in p:
-            if d == p or d.endswith("." + p):
-                return True
-        elif p in d:
-            return True
-    return False
-
-
 def _contact_emails(contact: str | None) -> list[str]:
-    return [e.lower() for e in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", contact or "")]
+    """The addresses in a contact field that can identify an application. A shared mailer's address says which system
+    sent the mail, not which employer: it is never indexed, so no lookup by contact can ever hit it."""
+    found = (e.lower() for e in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", contact or ""))
+    return [e for e in found if not is_unmatchable_address(e)]
 
 
 # ---- index over applications -----------------------------------------------------------------------------------
@@ -131,7 +108,7 @@ def build_index(apps: list[dict[str, Any]]) -> Index:
         for e in _contact_emails(a.get("contact")):
             idx.by_contact_email.setdefault(e, []).append(code)
             d = domain_of(e)
-            if d and d not in GENERIC_MAIL_DOMAINS and not is_platform_sender(d):
+            if d and d not in GENERIC_MAIL_DOMAINS:
                 idx.by_contact_domain.setdefault(d, []).append(code)
         c = norm_company(a.get("company"))
         if c and not is_placeholder_company(c):  # threads and contacts still match placeholder-company applications
