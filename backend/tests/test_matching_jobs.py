@@ -156,7 +156,7 @@ def test_a_bounce_on_the_thread_of_a_linked_mail_counts_even_if_the_row_does_not
 
 @pytest.mark.parametrize("later,undelivered", [
     (stored("r1", "t9", at=3), False), (stored("s2", "t9", "out", at=3), False),
-    (stored("s2", "t9", "out", subject="Fwd: AI Engineer", at=3), True), (stored("s2", "t8", "out", at=3, code="APP-001"), True),
+    (stored("s2", "t9", "out", subject="Fwd: AI Engineer", at=3), True), (stored("s2", "t8", "out", at=3, code="APP-001"), False),  # any thread (ruling 18 amended)
 ])
 def test_what_clears_a_bounce(later, undelivered):
     rows = [stored("s1", "t9", "out", code="APP-001"), stored("b1", "t9", **FAILED, at=2), later]

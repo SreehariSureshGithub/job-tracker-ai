@@ -44,7 +44,7 @@ def _is_incoming(row: dict[str, Any]) -> bool:
 
 def _undelivered(rows: list[dict[str, Any]]) -> bool:
     """The last permanent delivery failure has had no successful contact after it: no mail came back, and nothing you
-    sent on that thread afterwards (which, being after the last failure, did not bounce in turn)."""
+    sent afterwards, on whichever of the application's threads (being after the last failure, it did not bounce)."""
     bounced = [r for r in rows if (r.get("direction") or "in") == "in" and is_bounce(r.get("from_address"), r.get("subject"))]
     if not bounced:
         return False
@@ -54,8 +54,7 @@ def _undelivered(rows: list[dict[str, Any]]) -> bool:
     def got_through(r: dict[str, Any]) -> bool:
         if _is_incoming(r):
             return True
-        return (r.get("direction") == "out" and r["gmail_thread_id"] == last["gmail_thread_id"]
-                and not _FORWARD.match(r.get("subject") or ""))
+        return r.get("direction") == "out" and not _FORWARD.match(r.get("subject") or "")
 
     return not any(_dt(r["received_at"]) > when and got_through(r) for r in rows)
 
