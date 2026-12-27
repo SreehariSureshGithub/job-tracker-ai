@@ -211,6 +211,9 @@ class Plan:
                 m = _matched(idx, seen, job)
                 on = [c for c in self.apps if seen.meta.thread_id in self.threads[c] and about(job, self.apps[c])]
                 code = on[0] if len(on) == 1 else m.app_code if m.outcome == "attach" else None
+                held = [c for c in self.apps if numbers(job) & app_requisitions(self.apps[c])]
+                if held and code not in held:
+                    code = None  # the number is another application's: the replay asks, so nothing is proposed
                 if code in self.apps and self.trusted(seen, code) \
                         and not another_attempt(self.apps[code], job.applied_on, questions) \
                         and not closes_a_later_attempt(job, self.apps[code], [

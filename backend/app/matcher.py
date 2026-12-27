@@ -551,6 +551,12 @@ def match_job(
             return JobMatch("attach", all_three[0]["app_code"])
         if plain := [a for a in titled if compare_company(company, a.get("company")) == SAME]:
             return _by_name(build_index(plain), company, role, platform, event, applied_on, refs)
+        if alike := [a for a in named_alike(idx, company, role) if a not in numbered and not other_number(refs, a)]:
+            # The number points at one application, the company and title at another: the question names the latter.
+            best = _latest(alike)["app_code"]
+            codes = [a["app_code"] for a in [*alike, *numbered]]
+            why = f"the company and the title are the same, though the requisition number is on {numbered[0]['app_code']}"
+            return JobMatch("duplicate", best, [best, *(c for c in codes if c != best)], why)
         return _is_it(numbered, "the requisition number is the same")
     if found := _on_thread(idx, threaded, company, role, platform, event, applied_on, refs, board):
         return found

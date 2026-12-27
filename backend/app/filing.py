@@ -27,7 +27,7 @@ from .mail_text import summarize
 from .matcher import (
     CONFIRM_DAYS, DIFFERENT, SAME, Index, JobMatch, Match, app_requisitions, compare_company, compare_role, confirms, domain_of, index_app,
     is_placeholder_company, is_platform_sender, match_email, match_job, norm_company, norm_text, other_number, prefilter,
-    requisitions, role_matches, split_from,
+    named_alike, requisitions, role_matches, split_from,
 )
 from .noise import is_delivery_notice
 from .schemas import SHORT_TEXT
@@ -704,7 +704,8 @@ def _from_words(m: _Mail) -> None:
         app = None
     # Another requisition number is another job: nothing is linked or suggested on the strength of the company alone.
     refs = _stated_refs(m, job)
-    numbered = next((a["app_code"] for a in idx.apps.values() if refs & app_requisitions(a)), None)
+    held = [a["app_code"] for a in idx.apps.values() if refs & app_requisitions(a)]
+    numbered = next(iter(held), None)
     if any(a and other_number(refs, a) for a in (app, role_conflict, idx.apps.get(match.app_code or ""))):
         app, role_conflict, match = None, None, Match(numbered, "company_body" if numbered else "none")
     elif app is None and numbered and cls.classification != "Irrelevant":
@@ -713,6 +714,20 @@ def _from_words(m: _Mail) -> None:
                              or bool(m.ai and m.ai.action_needed))
     about = {"company": job.company if job else None, "role": job.role if job else None,
              "event": job.event if job else None}
+
+    # The company and title are one application's and the number another's: asked, naming the former first.
+    ours = app["app_code"] if app else next(
+        (a["app_code"] for a in named_alike(idx, job.company, job.role) if not other_number(refs, a)), None) if job else None
+    if held and ours and ours not in held and cls.classification != "Irrelevant":
+        m.counters.bump("unmatched")
+        if cls.confident and human_reply:
+            m.tell(None)
+        group = "unconfirmed" if unknown or not m.verified else "answer" if waits else "other"
+        m.ask("unmatched_email",
+              m.payload(group, **about, suggested_app_code=ours, candidates=[ours, *held],
+                        suggested_status=None if cls.classification in _CONFIRMING else cls.status),
+              f"It may be {ours}, though its requisition number is on {held[0]}.")
+        return
 
     confirming = cls.classification in _CONFIRMING
     if app is not None and cls.confident and (human_reply or confirming) \

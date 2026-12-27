@@ -240,7 +240,7 @@ def process_outbound(
                     similar = found.app_code or next(iter(found.candidates), None) or asked
                     review.append(("new_application", None,
                                    {**base, "to": to[:5], "group": "duplicate" if similar else "other", "event": "applied",
-                                    "draft": draft, "similar_app_code": similar,
+                                    "draft": draft, "similar_app_code": similar, "candidates": found.candidates,
                                     **({"again": True} if found.outcome == "duplicate" and not found.why else {})},
                                    "You sent an application e-mail that matches no application."))
 

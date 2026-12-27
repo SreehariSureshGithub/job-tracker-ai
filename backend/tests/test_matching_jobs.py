@@ -391,3 +391,30 @@ def test_the_preview_proposes_no_status_while_the_question_is_open():
     said: list[str] = []
     repair_preview.report(store, store.stored_links(), source.opened, out=said.append)
     assert "\nSTATUS CHANGES: 0" in "\n".join(said)
+
+
+# ---- ruling 44: the number is one application's, the company and title another's --------------------------------------------
+
+
+def number_and_name(**kw):
+    return [tracked(1, "Umber Works", ROLE, job_ref=REF, applied="2026-12-07"), tracked(2, "Quill Harbor", ROLE, applied="2026-12-07", **kw)]
+
+
+def test_the_question_names_both_the_company_and_title_first():
+    found = match_job(build_index(number_and_name()), "Quill Harbor", ROLE, "LinkedIn", event="rejected", refs=frozenset({REF}))
+    assert (found.outcome, found.app_code, found.candidates) == ("duplicate", "APP-002", ["APP-002", "APP-001"]) and found.why
+
+
+def test_a_persons_reply_on_that_thread_with_anothers_number_is_asked():
+    db = MemDB(number_and_name(threads=("t2",)))
+    text = "Hi Alex,\n\nUnfortunately we will not be moving forward with your application.\n\nPriya"
+    run_sync(db, [msg("m", "Priya Nair <priya@quillharbor.example>", f"Re: your application (Req. {REF})", text, thread="t2")])
+    assert [a["status"] for a in db.apps.values()] == ["Waiting for Reply"] * 2
+    assert [(r["payload"]["suggested_app_code"], r["payload"]["candidates"]) for r in db.open_reviews] == [("APP-002", ["APP-002", "APP-001"])]
+
+
+def test_a_cv_sent_with_anothers_number_names_both():
+    db = MemDB(number_and_name())
+    run_sync(db, [sent_msg("s1", "jobs@quillharbor.example", f"Application for {ROLE} (Req. {REF})", at="2026-12-08T09:00:00Z")])
+    assert len(db.apps) == 2
+    assert [(r["payload"]["similar_app_code"], r["payload"]["candidates"]) for r in db.open_reviews] == [("APP-002", ["APP-002", "APP-001"])]

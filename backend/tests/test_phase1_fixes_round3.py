@@ -105,7 +105,6 @@ def test_another_employers_rejection_with_our_number_changes_nothing():
     assert db.apps["APP-001"]["status"] == "Waiting for Reply" and len(db.apps) == 1 and asked_about(db, "APP-001", "m")
 
 
-@owner("tracking-dev", "the question points only at the other employer, because of the number; attaching there is a wrong Rejected")
 def test_the_question_names_the_application_with_the_same_company_and_title():
     db = MemDB([tracked(1, UMBER, ROLE, job_ref=REF, applied="2026-12-07"), tracked(2, QUILL, ROLE, applied="2026-12-07")])
     run_sync(db, [oracle(QUILL, ROLE, REF, "m", "rejection")])
