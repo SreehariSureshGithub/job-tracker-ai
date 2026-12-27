@@ -453,6 +453,17 @@
      "location": null
     }
    ]
+  },
+  {
+   "name": "greenhouse_bad_news_in_other_words",
+   "sender": "no-reply@us.greenhouse-mail.io",
+   "subject": "Thank you for applying to Copper Finch",
+   "lines": [
+    "Thank you for applying to Copper Finch.",
+    "Unfortunately we have chosen to go with someone else."
+   ],
+   "complete": false,
+   "jobs": []
   }
  ]
 }

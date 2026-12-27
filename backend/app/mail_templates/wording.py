@@ -42,6 +42,12 @@ _ACKNOWLEDGED = re.compile(
     r"\byour (job )?application (for [^\n]{1,160}? )?(was|has been) (successfully )?(submitted|received)\b",
     re.I,
 )
+# bad news in words we do not know well enough to call it: never to be taken for a plain acknowledgement
+_DOUBT = re.compile(
+    r"\b(unfortunately|we regret)\b(?![^.!?]*\b(respond|reply|feedback)\b)|\bunsuccessful\b|\bdecided not\b|\b(other|another) (candidate|applicant)s?\b|"
+    r"\bsomeone else\b|\bnot (to )?tak(e|ing) your application (any )?(further|forward)\b|\bnot a (match|fit)\b",
+    re.I,
+)
 _CONDITION = re.compile(r"\b(if|should|unless|whether|in case)\b", re.I)
 
 
@@ -56,7 +62,11 @@ def says(prose: str, rx: re.Pattern) -> bool:
 
 
 def what_happened(prose: str) -> str | None:
-    for event, rx in (("rejected", _REJECTED), ("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW)):
+    if says(prose, _REJECTED):
+        return "rejected"
+    if says(prose, _DOUBT):
+        return None
+    for event, rx in (("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW)):
         if says(prose, rx):
             return event
     if says(prose, _ASKS):
