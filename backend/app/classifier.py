@@ -35,7 +35,10 @@ def _rx(phrase: str) -> re.Pattern[str]:
     return re.compile(r"\b" + phrase.replace(" ", r"\s+") + r"\b", re.I)
 
 
-# (phrase, weight). >= CONFIDENT is a strong signal, below is weak.
+_NOT = r"(?:will not|won'?t|are not|aren'?t|not)"  # "wont" without the apostrophe is common in real mail
+_ADVANCE = r"(?:mov(?:e|ing)|proceed(?:ing)?|progress(?:ing)?|tak(?:e|ing)|go(?:ing)?)"
+
+# (phrase, weight). >= CONFIDENT is a strong signal, below is weak. Apostrophes in the text are straightened first.
 _RULES: dict[str, list[tuple[str, float]]] = {
     "Rejection": [
         ("not moving forward", 0.90),
@@ -47,7 +50,14 @@ _RULES: dict[str, list[tuple[str, float]]] = {
         ("regret to inform", 0.92),
         ("unfortunately", 0.65),  # on its own it is often boilerplate ("unfortunately we cannot reply to everyone")
         ("position has been filled", 0.90),
-        (r"decided not to (move|proceed|continue)", 0.92),
+        (r"decided (that we will )?not to (move|proceed|continue|progress|pursue|take|shortlist)", 0.92),
+        (rf"{_NOT} (be )?{_ADVANCE} (\w+ ){{0,3}}?(forward|further)", 0.92),
+        (rf"({_NOT} be|aren'?t|are not) (progressing|proceeding)", 0.90),
+        (rf"{_NOT} be(en)? able to (offer you|move (you |your application )?forward|(progress|proceed with) your application)", 0.90),
+        (r"(you|your application)\b[^.!?]{0,40}?\b(unsuccessful|not (been )?successful)", 0.92),
+        (r"(forward|ahead) with (other|another) (applicants?|candidates?|profiles?)", 0.92),
+        (r"no longer (under|in) consideration", 0.92),
+        (r"(role|vacancy) has (now |already )?been filled", 0.90),
         ("not be proceeding", 0.90),
         (r"no longer (being )?considered", 0.90),
         (r"unable to (offer|move forward|proceed)", 0.85),
@@ -81,6 +91,7 @@ _RULES: dict[str, list[tuple[str, float]]] = {
     "Auto-ack": [
         ("we have received your application", 0.92),
         ("we received your application", 0.92),
+        ("we've received your application", 0.92),
         ("thank you for applying", 0.90),
         ("thanks for applying", 0.90),
         (r"application (has been )?received", 0.90),
@@ -165,6 +176,7 @@ def _scan(text: str) -> dict[str, list[tuple[float, str]]]:
     """Rule hits per class. A hit inside a conditional sentence counts as a weak signal only; the same phrase
     stated plainly elsewhere keeps its full weight."""
     best: dict[tuple[str, str], float] = {}
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
     for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text):
         if not sentence.strip():
             continue
