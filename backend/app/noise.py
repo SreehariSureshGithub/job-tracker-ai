@@ -122,7 +122,15 @@ def looks_job_related(subject: str | None, snippet: str | None = None) -> bool:
     return bool(_JOB_LIKE.search(f"{subject or ''}\n{unescape(snippet or '')}"))
 
 
+def _about_your_application(domain: str, subject: str | None) -> bool:
+    """An employer's own confirmation sent from a marketing-looking subdomain (recruiting@jobalerts.<employer>): its
+    subject says it is about your application. The platforms' own recommendation mailers never get this."""
+    if any(domain == n or domain.endswith("." + n) for n in NOISE_DOMAINS):
+        return False
+    return looks_job_related(subject) and not NOISE_SUBJECT.search(subject or "")
+
+
 def is_noise(from_header: str | None, subject: str | None = None) -> bool:
     local, domain = split_sender(from_header)
-    return (is_noise_domain(domain) or is_noise_local(local) or bool(NOISE_SUBJECT.search(subject or ""))
+    return ((is_noise_domain(domain) and not _about_your_application(domain, subject)) or is_noise_local(local) or bool(NOISE_SUBJECT.search(subject or ""))
             or any(part in domain and words.search(subject or "") for part, words in NOISE_FROM))
