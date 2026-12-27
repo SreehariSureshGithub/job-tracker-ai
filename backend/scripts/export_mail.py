@@ -60,7 +60,8 @@ def split_of(message_id: str) -> str:
 
 # ---- what is never written ---------------------------------------------------------------------------------------
 
-_JOB_BOARDS = ("linkedin.com", "indeed.com", "indeedemail.com", "bayt.com", "naukrigulf.com")
+_JOB_BOARDS = ("linkedin.com", "indeed.com", "indeedemail.com", "bayt.com", "naukrigulf.com", "gulftalent.com",
+               "glassdoor.com", "jobleads.com", "naukri.com")
 _APPLICATION = re.compile(
     r"\b(your application|job application|applied|applying|interview\w*|candidate|candidacy|vacancy|position|"
     r"recruit\w*|resume|cv)\b",
@@ -161,19 +162,41 @@ def skip_reason(from_header: str, subject: str, snippet: str, body: str, *, to_h
 
 # ---- job mail or not ---------------------------------------------------------------------------------------------
 
-_BOARD_APPLICATION_LOCAL = re.compile(r"^(jobs-noreply|indeedapply|inmail-hit-reply|hit-reply|messaging-digest-noreply|messages-noreply)\b")
+# about one of the owner's own applications, whoever sends it
+_OWN_APPLICATION = re.compile(
+    r"\b(your (job )?application|you(r|'ve| have)? applied|applied to|application (was |has been )?(sent|submitted|received|viewed)|"
+    r"application (summary|update)|status of your job applications|indeed application|thank(s| you) for (applying|your (application|interest))|"
+    r"interview(ing)?|candidacy)\b",
+    re.I,
+)
+_PERSON_MESSAGE = re.compile(r"\bnew message from\b|\bmessaged you\b|\bsent you a (new )?message\b|\breplied to your\b", re.I)
+# recommendations, social notifications and marketing: they say "job" a lot and are about nobody's application
+_ALERT_SUBJECT = re.compile(
+    r"\bjob (alerts?|matches|picks|recommendations?)\b|\btoday.s job\b|\bdaily job\b|\bmore jobs like\b|\bgreat fit\b|"
+    r"\bmay be a fit\b|\byou may know\b|\bprofile views?\b|\bviewed your profile\b|\bappeared in \d+ search|\btop employers\b|"
+    r"\b(is|are) hiring\b|\bhiring@|\bhired roles\b|\bactively recruiting\b|\bjobs for you\b|\brecommended\b|\bnew jobs?\b",
+    re.I,
+)
+_ALERT_LOCAL = re.compile(
+    r"^(job-?alerts?|jobs-listings|newsletters?|editors|updates-noreply|notifications-noreply|messages-noreply|invitations|"
+    r"recommendedjobs|topemployers|webmaster|digest|marketing|promo|news|billing|security|groups|learning)"
+)
+_BOARD_APPLICATION_LOCAL = re.compile(r"^(jobs-noreply|indeedapply|inmail-hit-reply|hit-reply|messaging-digest-noreply)\b")
 
 
 def is_job_mail(from_header: str, subject: str, snippet: str) -> bool:
-    """Received mail. Sender list plus job words in subject / snippet; in doubt, job."""
+    """Received mail. Sender list plus job words in subject / snippet; in doubt, job. Alerts and notifications are
+    "other" unless their subject is about the owner's own application."""
     head = f"{subject}\n{snippet}"
-    if is_noise(from_header, subject) and not _APPLICATION.search(head):
-        return False  # job alerts and marketing say "job" a lot and are about nobody's application
+    if _PERSON_MESSAGE.search(subject):
+        return True
     _, addr = split_from(from_header)
     local, domain = addr.partition("@")[0], domain_of(addr)
-    if _is_board(domain):
-        return bool(domain.endswith("indeedemail.com") or _BOARD_APPLICATION_LOCAL.match(local) or _JOB_WORDS.search(head))
-    if is_shared_mailer(domain):
+    if _ALERT_LOCAL.match(local) or _ALERT_SUBJECT.search(subject) or is_noise(from_header, subject):
+        return bool(_OWN_APPLICATION.search(subject))
+    if _is_board(domain):  # a site's footer and preview text talk about applications whatever the mail is
+        return bool(domain.endswith("indeedemail.com") or _BOARD_APPLICATION_LOCAL.match(local) or _OWN_APPLICATION.search(subject))
+    if is_shared_mailer(domain) or _OWN_APPLICATION.search(head):
         return True
     return bool(_JOB_WORDS.search(head) or (domain not in GENERIC_MAIL_DOMAINS and _HIRING_LOCAL.search(local)))
 
@@ -213,34 +236,37 @@ def mask_record(rec: dict) -> dict:
     return out
 
 
+def has_job_evidence(rec: dict) -> bool:
+    """Is this message job mail on its own (its thread aside)? Decided from the stored record, so every run applies
+    the current rules to mail exported earlier."""
+    h, subject, snippet = rec["headers"], rec["headers"]["Subject"], rec["snippet"]
+    if "SENT" in rec["labels"]:
+        to = ", ".join(v for v in (h["To"], h["Cc"]) if v)
+        return is_job_sent(to, subject, snippet, clean_body(rec["text"], rec["html"]), rec["attachments"])
+    head = f"{subject}\n{snippet}"
+    # a one-time code or account check that was not skipped is a hiring system's: job mail whatever its wording
+    return is_job_mail(h["From"], subject, snippet) or bool(_CODE_MAIL.search(head) or _SECURITY.search(head))
+
+
 def record_from(msg: dict) -> tuple[str | None, dict | None]:
     """(skip reason, None) or (None, the masked record to write) for one full-format Gmail message."""
     meta, body = _meta(msg), message_body(msg)
-    headers = {name: _header(msg, name) for name in HEADERS}
-    clean = clean_body(body.text, body.html)
-    reason = skip_reason(meta.from_header, meta.subject, meta.snippet, clean, to_header=meta.to_header, sent=meta.is_sent)
+    reason = skip_reason(meta.from_header, meta.subject, meta.snippet, clean_body(body.text, body.html),
+                         to_header=meta.to_header, sent=meta.is_sent)
     if reason:
         return reason, None
-    if meta.is_sent:
-        job = is_job_sent(meta.to_header, meta.subject, meta.snippet, clean, body.attachments)
-    else:
-        # a hiring system's one-time code or account check is job mail whatever its wording
-        job = is_job_mail(meta.from_header, meta.subject, meta.snippet) or bool(
-            (_CODE_MAIL.search(f"{meta.subject}\n{meta.snippet}") or _SECURITY.search(f"{meta.subject}\n{meta.snippet}"))
-        )
-    rec = {
+    rec = mask_record({
         "id": meta.id,
         "thread_id": meta.thread_id,
         "date": meta.received_at.isoformat(),
         "labels": meta.labels,
-        "headers": headers,
+        "headers": {name: _header(msg, name) for name in HEADERS},
         "snippet": meta.snippet,
         "text": body.text,
         "html": body.html,
         "attachments": body.attachments,
-        "job": job,
-    }
-    return None, mask_record(rec)
+    })
+    return None, {**rec, "job": has_job_evidence(rec)}
 
 
 # ---- the folder --------------------------------------------------------------------------------------------------
@@ -279,16 +305,24 @@ def queries(everything: bool) -> list[str]:
     return [f"after:{since} {_QUIET}", f"before:{since} from:({' OR '.join(senders)}) {_QUIET}"]
 
 
-def follow_threads(out: Path) -> int:
-    """Replies on the thread of a sent application (or of any job mail) are job mail too. Returns how many moved."""
-    job_threads = {r["thread_id"] for s in ("dev", "holdout") for r in map(_read, _files(out, s))}
+def sort_folder(out: Path) -> int:
+    """Put every message where it belongs: job mail is what shows it itself, plus everything on the same thread (the
+    reply to a sent application says nothing about jobs). Returns how many files moved."""
+    found = []  # (path, thread id, own evidence)
+    for split in SPLITS:
+        for path in _files(out, split):
+            rec = _read(path)
+            found.append((path, rec["thread_id"], has_job_evidence(rec)))
+    job_threads = {thread for _, thread, own in found if own}
     moved = 0
-    for path in _files(out, "other"):
-        rec = _read(path)
-        if rec["thread_id"] in job_threads:
-            _save(out, {**rec, "job": True})  # written first: a crash here leaves a copy, never a hole
-            path.unlink()
-            moved += 1
+    for path, thread, _ in found:
+        job = thread in job_threads
+        target = out / (split_of(path.stem) if job else "other") / path.name
+        if path == target or not path.exists():
+            continue
+        _save(out, {**_read(path), "job": job})  # written first: a crash here leaves a copy, never a hole
+        path.unlink()
+        moved += 1
     return moved
 
 
@@ -366,7 +400,7 @@ def export(source, out: Path, *, own_address: str, everything: bool = False, log
         if (k // _CHUNK) % 10 == 9:
             log(f"  ... {k + len(chunk)} of {len(todo)}")
 
-    counts["moved_by_thread"] = follow_threads(out)
+    counts["moved"] = sort_folder(out)
     rows = write_index(out)
     return {
         "listed": len(listed), "fetched": len(todo), "partial": partial, **counts,

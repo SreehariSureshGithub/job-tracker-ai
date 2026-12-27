@@ -196,6 +196,39 @@ def test_split_is_stable_about_70_30_and_holdout_subjects_stay_out_of_the_index(
     assert all((r["subject"] == "") == (r["split"] == "holdout") for r in rows)
 
 
+@pytest.mark.parametrize(
+    "job, frm, subject",
+    [
+        (True, "donotreply@indeed.com", "New Message from Initech - Analyst"),
+        (True, "updates@naukrigulf.com", "Review your application summary in Naukrigulf"),
+        (True, "notify@bayt.com", "Current Status of Your Job Applications"),
+        (True, "jobs-noreply@linkedin.com", "Sam, your application was sent to Initech"),
+        (True, "messaging-digest-noreply@linkedin.com", "Jane just messaged you"),
+        (True, "noreply@hirevue-app.eu", "Video interview invitation"),
+        (False, "notify@bayt.com", "More jobs like Application Lead at Initech"),
+        (False, "noreply@glassdoor.com", "Analyst role at Initech: you would be a great fit!"),
+        (False, "jobs-noreply@linkedin.com", "Initech is hiring for Remote"),
+        (False, "messages-noreply@linkedin.com", "Data Analyst: Initech and Hooli hired roles near you"),
+        (False, "recommendedjobs@naukrigulf.com", "Today's job picks - Analyst"),
+    ],
+)
+def test_alerts_from_job_sites_are_not_job_mail(job, frm, subject):
+    assert ex.is_job_mail(frm, subject, "A job you may like. Apply for this position today.") is job
+
+
+def test_a_job_sites_preview_text_does_not_make_its_mail_job_mail():
+    preview = "See Salaries, Interviews and Benefits. Track your application."
+    assert not ex.is_job_mail("noreply@glassdoor.com", "Initech: What You Need to Know", preview)
+
+
+def test_changed_rules_reach_mail_already_exported(tmp_path):
+    export(FakeGmail(raw("a", "no-reply@ashbyhq.com", "Application", "x")), tmp_path)
+    path = next(tmp_path.glob("*/a.json"))
+    path.replace(tmp_path / "other" / "a.json")  # as an older version of the rules might have filed it
+    result = export(FakeGmail(), tmp_path)
+    assert result["moved"] == 1 and saved(tmp_path)["a"][0] == ex.split_of("a")
+
+
 # ---- resuming ----------------------------------------------------------------------------------------------------
 
 
