@@ -1,5 +1,6 @@
 """Layouts and wordings beyond the answer key, with invented names and numbers."""
 import json
+import re
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 
 from app.intake import read_mail
 from app.mail_templates import body_text, extract
+from app.mail_templates.wording import what_happened
 from app.mail_text import clean_body
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "mail_templates_more.json").read_text(encoding="utf-8"))["emails"]
@@ -95,3 +97,51 @@ def test_a_name_longer_than_any_real_one_is_none_not_cut(name):
     assert all(c is None for c, _ in company), company
     role = stated(f"Thank you for applying for the position of {name * 2} at Copper Finch. We have received your application.")
     assert all(r is None for _, r in role), role
+
+
+# Empty and odd cells: each text of each known layout in turn. No template may raise, and no name may be punctuation.
+ODD = ["", "|", " | ", "·", " · ", "-", "(", "0", "Easy Apply", "word " * 90]
+SEEDS = json.loads((Path(__file__).parent / "fixtures" / "email_templates.json").read_text(encoding="utf-8"))["emails"]
+
+
+def variants(text, html):
+    """The mail with one text replaced: a text node of the HTML, or a line of the plain part."""
+    if html:
+        parts = re.split(r"(?<=>)([^<>]*\S[^<>]*)(?=<)", html)
+        for i in range(1, len(parts), 2):
+            for odd in ODD:
+                yield text, "".join(parts[:i] + [odd] + parts[i + 1:])
+    if text:
+        lines = text.split("\n")
+        for i in (i for i, line in enumerate(lines) if line.strip()):
+            for odd in ODD:
+                yield "\n".join(lines[:i] + [odd] + lines[i + 1:]), None
+
+
+@pytest.mark.parametrize("case", SEEDS + CASES, ids=lambda c: c["name"])
+def test_an_empty_or_odd_cell_never_raises(case):
+    text, html = case.get("text"), case.get("html") or (page(case["lines"]) if "lines" in case else None)
+    for changed_text, changed_html in variants(text, html):
+        found = extract(case["sender"], case["subject"], changed_text, changed_html, received_at=RECEIVED)
+        for job in found.jobs if found else []:
+            assert job.company is None or re.search(r"\w", job.company), job.company
+            assert job.role is None or re.search(r"\w", job.role), job.role
+            assert job.company or not found.complete
+
+
+@pytest.mark.parametrize("sentence", [
+    "We can't wait to learn more about you.", "We are glad you chose to apply.", "Someone from our team will be in touch.",
+    "See what fits (and what doesn't), and whether this is the best use of your skills.",
+])
+def test_a_friendly_sentence_leaves_an_acknowledgement_as_it_is(sentence):
+    text = f"Thank you for applying to Copper Finch. We have received your application. {sentence}"
+    assert what_happened(text) == "acknowledged"
+
+
+@pytest.mark.parametrize("sentence", [
+    "You chose well, but we have chosen another candidate.", "We have given the place to someone else.",
+    "Your application, sadly, will not be going further.", "A new colleague has been appointed to the role.",
+])
+def test_a_sentence_about_the_outcome_is_never_a_plain_acknowledgement(sentence):
+    text = f"Thank you for applying to Copper Finch. We have received your application. {sentence}"
+    assert what_happened(text) != "acknowledged"
