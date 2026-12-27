@@ -77,9 +77,20 @@ _DOUBT = re.compile(
 _CONDITION = re.compile(r"\b(if|should|unless|whether|in case|in the event|once)\b", re.I)
 
 
+# a full stop that ends no sentence: "Sr. Engineer", and "Req. 48213" or "No. 7" before a number
+_NOT_AFTER_ABBREVIATION = r"(?<!(?i:\bReq\.))(?<!(?i:\bRef\.))(?<!(?i:\bNo\.))(?<!(?i:\bNr\.))"
+_GAP = rf"(?<=[.!?])(?<!\b[SJ]r\.)(?:{_NOT_AFTER_ABBREVIATION}\s+|\s+(?!#?[A-Z]{{0,4}}-?\d))"
+# "at Acme.We have": HTML that joins two sentences without a space. "St.Gallen", "L.L.C", "Palmo.co" and "Copper.Net" are one name.
+_GLUED = (
+    r"(?<=[A-Za-z0-9)]{2}\.)(?<!\bSt\.)(?<!\bMt\.)(?<!\bFt\.)(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)"
+    r"(?!(?:Js|Net|Com|Io|Ai|Co|Org)\b)(?=[A-Z][a-z'\u2019])"
+    r"|(?<=L\.L\.C\.)(?=[A-Z][a-z])"
+)
+
+
 def sentences(prose: str) -> Iterator[str]:
     for paragraph in prose.split("\n"):
-        yield from (s for s in re.split(r"(?<=[.!?])\s+", paragraph) if s)
+        yield from (s for s in re.split(f"{_GAP}|{_GLUED}", paragraph) if s)
 
 
 def says(prose: str, rx: re.Pattern) -> bool:
@@ -102,7 +113,8 @@ def what_happened(prose: str) -> str | None:
 
 # ---- which role, which company ------------------------------------------------------------------------------------
 
-_STOP = r"(?<!\bSr)(?<!\bJr)[.!?](?=\s|$)"
+_NOT_ABBREVIATED = r"(?<!(?i:\bReq))(?<!(?i:\bRef))(?<!(?i:\bNo))(?<!(?i:\bNr))"
+_STOP = rf"(?<!\bSr)(?<!\bJr){_NOT_ABBREVIATED}[.!?](?=\s|$)"
 _NOUN = r"(?:position|role|job|opening|vacancy)"
 _ROLE = [
     re.compile(p)
@@ -118,7 +130,7 @@ _ROLE = [
 ]
 _NOT_A_ROLE = re.compile(r"^(same|position|role|this|that|the|your|our|a|an)\b", re.I)
 
-_END = r"(?=[.!?]+(?:\s+(?!(?:Ltd|LLC|Inc|FZ|FZE|FZCO|Limited|L\.L\.C)\b)|$)| and (?:for|we|your|our)\b|$)"
+_END = rf"(?={_NOT_ABBREVIATED}[.!?]+(?:\s+(?!(?:Ltd|LLC|Inc|FZ|FZE|FZCO|Limited|L\.L\.C)\b)|$)| and (?:for|we|your|our)\b|$)"
 _NOT_A_NAME = r"(?!(?:the|our|this|that|these|a|an|your|us|opportunities|joining|employment|working)\b)"
 _AT_AFTER_ROLE = re.compile(rf"^(?: {_NOUN})?(?: here)? (?:at|with) {_NOT_A_NAME}(?P<company>.+?){_END}")
 _COMPANY = [
@@ -160,17 +172,24 @@ _FIRM = re.compile(
 )
 
 
+# A sentence that ran on into the name: "Acme - we appreciate the time taken to apply".
+RUN_ON = re.compile(r"\s+[-–—]\s+(?=(we|you|your|our|and|thank)\b)")
+
+
 def tidy_name(name: str | None) -> str | None:
-    """Without the emoji, flags and stray punctuation a subject line or a greeting leaves around a name."""
-    name = re.sub(r"^[^\w(\[]+|[^\w)\].+#]+$", "", name or "").strip()
-    return name[:200] or None
+    """Without the emoji, flags and stray punctuation a subject line or a greeting leaves around a name. Something longer
+    than any real name is a paragraph read by mistake: no name, not the start of it."""
+    name = re.sub(r"^[^\w(\[]+|[^\w)\].+#]+$", "", RUN_ON.split(name or "")[0]).strip()
+    return name if 0 < len(name) <= 120 else None
 
 
 def company_name(name: str | None) -> str | None:
     """What stands where a company is expected, unless it is a job title: "thank you for applying to Senior Accountant".
     No name is better than a wrong one."""
     name = tidy_name(name)
-    return None if name and _TITLE.search(name) and not _FIRM.search(name) else name
+    if name and (len(name.split()) > 12 or (_TITLE.search(name) and not _FIRM.search(name))):
+        return None
+    return name
 
 
 def _company(match: re.Match, sentence: str) -> str | None:

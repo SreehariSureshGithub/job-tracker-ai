@@ -10,7 +10,7 @@ from datetime import date, datetime
 from .classifier import Classification, asks_something, classify
 from .mail_templates import JobEvent, body_text, extract, is_known_sender
 from .mail_templates.base import same_name
-from .mail_templates.wording import MUST_FILL, company_name, from_subject, role_and_company, says, tidy_name
+from .mail_templates.wording import MUST_FILL, RUN_ON, company_name, from_subject, role_and_company, says, tidy_name
 from .mail_text import MAX_BODY_CHARS, clean_body, delivers_a_code, mask_codes
 from .matcher import domain_of, split_from
 from .noise import is_bounce, looks_job_related
@@ -64,15 +64,11 @@ def platform_of(from_header: str | None) -> str:
     return board or ("Company Website" if is_known_sender(from_header) else "Other")
 
 
-# A sentence that ran on into the name: "Acme - we appreciate the time taken to apply".
-_RUN_ON = re.compile(r"\s+[-–—]\s+(?=(we|you|your|our|and|thank)\b)")
-
-
 def stated_name(value: str | None) -> str | None:
     """A company or role as stated, without what followed it. A pronoun names nobody."""
     if not value:
         return None
-    name = _RUN_ON.split(value)[0].strip()
+    name = RUN_ON.split(value)[0].strip()
     return None if name.lower() in _NOT_A_NAME else name or None
 
 

@@ -181,7 +181,8 @@ def unwrap(lines: list[str]) -> list[str]:
     out: list[str] = []
     previous = ""
     for line in lines:
-        if line and len(previous) >= 35 and not previous.endswith((".", "!", "?", ":")) and out:
+        unfinished = not previous.endswith((".", "!", "?", ":")) or re.search(r"\b(req|ref|no|nr)\.$", previous, re.I)
+        if line and len(previous) >= 35 and unfinished and out:
             out[-1] = f"{out[-1]} {line}"
         elif line:
             out.append(line)

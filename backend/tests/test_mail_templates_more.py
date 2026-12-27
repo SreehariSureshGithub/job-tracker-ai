@@ -68,3 +68,30 @@ def test_a_job_that_is_gone_is_neither_an_acknowledgement_nor_a_rejection(senten
 def test_text_hidden_from_outlook_only_is_read():
     html = '<html><body><p>One more step.</p><a style="mso-hide:all">Complete the additional step</a></body></html>'
     assert "Complete the additional step" in body_text(None, html)
+
+
+def stated(sentence):
+    reading = read_mail("Copper Finch <no-reply@copperfinch.example>", "We have your application", sentence, None)
+    return [(j.company, j.role) for j in reading.jobs]
+
+
+@pytest.mark.parametrize("number", ["Req. 30117", "Ref. HR-204", "No. 55", "Nr. 9", "req. #812"])
+def test_a_full_stop_before_a_number_does_not_end_the_sentence(number):
+    said = f"Thank you for applying for the Data Engineer ({number}) position at Copper Finch. We have received your application."
+    assert stated(said) == [("Copper Finch", f"Data Engineer ({number})")]
+
+
+@pytest.mark.parametrize("company", ["Copper Finch", "IBM", "Copper Finch (Middle East)", "Copper Finch L.L.C", "Finchbooking.com",
+                                     "Finch.co", "St.Gallen Robotics", "Copper.Net"])
+@pytest.mark.parametrize("gap", [" ", ""], ids=["space", "no space"])
+def test_a_company_ends_with_its_sentence_also_without_a_space(company, gap):
+    said = f"Thank you for applying for the Data Engineer position at {company}.{gap}We have received your application."
+    assert [c.rstrip(".") for c, _ in stated(said)] == [company]
+
+
+@pytest.mark.parametrize("name", ["Copper Finch" + " and everything that it stands for" * 3, "C" * 130])
+def test_a_name_longer_than_any_real_one_is_none_not_cut(name):
+    company = stated(f"Thank you for applying for the Data Engineer position at {name}. We have received your application.")
+    assert all(c is None for c, _ in company), company
+    role = stated(f"Thank you for applying for the position of {name * 2} at Copper Finch. We have received your application.")
+    assert all(r is None for _, r in role), role
