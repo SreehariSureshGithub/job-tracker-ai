@@ -436,3 +436,11 @@ def test_a_board_confirmation_under_a_name_the_application_has_already_heard_is_
     assert db.emails["ack"]["app_code"] == "APP-001" and not db.open_reviews
     run_sync(db, [confirmed(OTHER_NAME, ROLE, "li", day="2026-12-10", at="2026-12-10T12:00:00Z")], now=NOW.replace(day=11))
     assert len(db.apps) == 1 and asked_about(db, "APP-001", "li")
+
+
+def test_a_receipt_of_the_day_you_applied_again_joins_that_question():
+    db = MemDB(applied_again())
+    run_sync(db, [the_second(), oracle("Quill Harbor", ROLE, None, "ack", at="2026-12-08T09:00:00Z")])
+    assert len(db.apps) == 1 and len(db.open_reviews) == 1
+    assert {db.open_reviews[0]["gmail_message_id"], *(r["id"] for r in db.open_reviews[0]["payload"]["related"])} == {"again", "ack"}
+    assert db.open_reviews[0]["payload"]["again"]

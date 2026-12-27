@@ -97,6 +97,14 @@ def _same_job(a: _Job, b: _Job) -> bool:
             and not is_shared_mailer(domain_of(a.sender)))
 
 
+def _same_attempt(mine: dict[str, Any], theirs: dict[str, Any]) -> bool:
+    """A receipt held back by an open "did you apply again?" question, of the same day, is about that very attempt."""
+    day = (theirs.get("draft") or {}).get("date_applied")
+    return bool(theirs.get("again") and not mine.get("again") and mine.get("event") == "acknowledged" and day
+                and (mine.get("draft") or {}).get("date_applied") == day
+                and mine.get("similar_app_code") == theirs.get("similar_app_code"))
+
+
 def _weight(type_: str, app_code: str | None, payload: dict[str, Any]) -> int:
     """Which of two items' questions the one item asks: the one that decides most."""
     if type_ == "blocked_status_change":
@@ -184,7 +192,7 @@ def place(store, idx: Index, message_id: str, type_: str, app_code: str | None, 
         theirs = item.get("payload") or {}
         if not item_message_id(item) or not _foldable(item["type"], theirs):
             continue
-        if not (_needs_you(payload) or _needs_you(theirs)):
+        if not (_needs_you(payload) or _needs_you(theirs) or _same_attempt(payload, theirs)):
             continue
         if (payload.get("group") == "unconfirmed") != (theirs.get("group") == "unconfirmed"):
             continue  # an unverified sender's mail never rides along with a verified one
