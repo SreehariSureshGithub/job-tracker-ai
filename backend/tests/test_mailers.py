@@ -9,7 +9,7 @@ from app.matcher import PLATFORM_SENDERS
     "domain",
     [
         "ashbyhq.com", "candidates.workablemail.com", "us.greenhouse-mail.io", "applytojob.com", "mail.hirevue-app.eu",
-        "globex.fa.ocs.oraclecloud.com", "globex.cloud.oracle.com", "globex.teamtailor-mail.com", "LinkedIn.com",
+        "globex.fa.ocs.oraclecloud.com", "globex.cloud.oracle.com", "globex.teamtailor-mail.com", "LinkedIn.com", "otp.workday.com",
     ],
 )
 def test_shared_mailer_domains(domain):

@@ -22,6 +22,7 @@ SHARED_MAILERS = (
     "teamtailor",
     "smartrecruiters",
     "myworkday",
+    "workday.com",  # otp.workday.com
     "oraclecloud",
     "cloud.oracle.com",
     "taleo",
@@ -31,6 +32,9 @@ SHARED_MAILERS = (
     "hirevue-app.eu",
     "hirevue-app.com",
     "hirevue.com",
+    "ceipalmail.com",
+    "darwinbox.in",
+    "whitecarrot.io",
 )
 
 
