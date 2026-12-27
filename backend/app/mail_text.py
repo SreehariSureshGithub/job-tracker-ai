@@ -143,13 +143,14 @@ CODE_MASK = "******"
 _CODE_CUE = re.compile(
     r"\b(?:verification|security|confirmation|authentication|authori[sz]ation|access|log[- ]?in|sign[- ]?in|one[- ]?time|"
     r"temporary)[- ]+(?:pass[- ]?code|code|password|pin|token)\b"
-    r"|\botp\b|\bpass[- ]?code\b|\b(?:verify|confirm) your identity\b"
+    r"|\botp\b|\bpass[- ]?code\b"
     r"|\b(?:your|this|the|following)\s+(?:(?!job\b|postal\b|zip\b|area\b|country\b|reference\b|promo\b|discount\b|"
     r"dress\b|source\b|error\b)\w+\s+)?code\b(?!\s+of)"
     r"|(?<!job )(?<!postal )(?<!zip )(?<!area )(?<!country )(?<!reference )(?<!ref )(?<!promo )(?<!discount )(?<!dress )"
     r"(?<!source )(?<!error )\bcode\s*(?::|\bis\b)",
     re.I,
 )
+_USE_CODE = re.compile(r"(?<![\w-])(\d{4,8}) to (?:confirm|verify) your (?:identity|e-?mail|account)\b", re.I)
 _CODE_BEFORE, _CODE_AFTER = 70, 250  # how far from the announcing words a code can sit
 _CODE_GIVEN = re.compile(r"\b(?:code|otp|pin|password)\s*(?:is|:)\s*$", re.I)  # "your code is <here>"
 _DIGIT_CODE = re.compile(
@@ -158,7 +159,9 @@ _DIGIT_CODE = re.compile(
 _MIXED_CODE = re.compile(r"(?<![\w.@#/$-])[A-Za-z0-9]{6,10}(?![\w@/-]|\.\w)")
 _LETTER_CODE_LINE = re.compile(r"^[ \t]*([A-Za-z]{6,10})[ \t]*$", re.M)  # "kTqRzWmB" alone on its line
 _NOT_A_CODE_BEFORE = re.compile(
-    r"(?:\b(?:job|req|requisition|ref|reference|vacancy|ticket|order|id|no|number)\s*[.:#]?|\b(?:AED|USD|INR|SAR))\s*$", re.I
+    r"(?:\b(?:job|req|requisition|ref|reference|vacancy|ticket|order|id|no|number)\s*[.:#]?|\b(?:AED|USD|INR|SAR)|"
+    r"(?<=\s)[-\u2013\u2014|]|\()\s*$",  # "Analyst - 4821", "Analyst (4821)": the number in a job title
+    re.I,
 )
 _NOT_A_CODE_AFTER = re.compile(r"\s*(?:AED|USD|INR|SAR)\b", re.I)
 
@@ -166,7 +169,7 @@ _NOT_A_CODE_AFTER = re.compile(r"\s*(?:AED|USD|INR|SAR)\b", re.I)
 def find_codes(text: str | None) -> set[str]:
     """The one-time codes in a piece of text, exactly as written there."""
     t = re.sub(r"https?://\S+", " ", text or "")
-    found: set[str] = set()
+    found: set[str] = {m.group(1) for m in _USE_CODE.finditer(t)}  # "Use 482913 to confirm your identity"
     for cue in _CODE_CUE.finditer(t):
         lo, hi = max(0, cue.start() - _CODE_BEFORE), min(len(t), cue.end() + _CODE_AFTER)
         for m in _DIGIT_CODE.finditer(t, lo, hi):
