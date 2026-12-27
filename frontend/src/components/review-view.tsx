@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
-import { Check, CircleCheckBig, Clock, ExternalLink, Search, X } from "lucide-react";
+import { Check, ChevronRight, CircleCheckBig, Clock, ExternalLink, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { APPLICATIONS_CHANGED, useAddApplication } from "@/components/add-application";
@@ -38,7 +38,7 @@ function AppChip({ a }: { a: ReviewApp }) {
       href={`/applications/${a.app_code}`}
       className="inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-background px-2.5 py-1 text-[0.8125rem] transition-colors hover:bg-accent md:min-h-0"
     >
-      <span className="font-mono text-xs text-muted-foreground">{a.app_code}</span>
+      <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">{a.app_code}</span>
       <span className="font-medium">{a.company}</span>
       <span className="text-muted-foreground">· {a.role}</span>
       <StatusChip status={a.status} />
@@ -88,6 +88,25 @@ function Deadline({ date }: { date: string }) {
   );
 }
 
+/** The item's other e-mails, folded away: the card shows the newest. Dates and subjects come with the list. */
+function MoreEmails({ mails }: { mails: NonNullable<ReviewItem["payload"]["related"]> }) {
+  return (
+    <details className="group">
+      <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-md pr-2 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:min-h-7 [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden className="size-3.5 transition-transform group-open:rotate-90" />
+        {mails.length} more e-mail{mails.length === 1 ? "" : "s"}
+      </summary>
+      <ul className="grid gap-1 border-l pl-3 text-xs">
+        {mails.map((m) => (
+          <li key={m.id}>
+            <span className="tabular-nums text-muted-foreground">{formatDateTime(m.date)}</span> · {tidy(m.subject) || "(no subject)"}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** Inline search for the application to attach an e-mail to (works the same on phone and laptop). */
 function AppPicker({ onPick, onCancel, busy }: { onPick: (code: string) => void; onCancel: () => void; busy: boolean }) {
   const [q, setQ] = useState("");
@@ -109,7 +128,7 @@ function AppPicker({ onPick, onCancel, busy }: { onPick: (code: string) => void;
     };
   }, [q]);
   return (
-    <div className="grid gap-2 rounded-md border bg-muted/40 p-2">
+    <div className="grid grid-cols-1 gap-2 rounded-md border bg-muted/40 p-2">
       <div className="flex items-center gap-2">
         <Search className="size-4 text-muted-foreground" />
         <Input autoFocus aria-label="Find the application" placeholder="Company, role or APP code" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -117,18 +136,18 @@ function AppPicker({ onPick, onCancel, busy }: { onPick: (code: string) => void;
           <X />
         </Button>
       </div>
-      <ul className="grid gap-1">
+      <ul className="grid grid-cols-1 gap-1">
         {results.map((a) => (
           <li key={a.app_code}>
             <button
               type="button"
               disabled={busy}
               onClick={() => onPick(a.app_code)}
-              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-background disabled:opacity-50 md:min-h-9"
+              className="flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-1 text-left text-sm hover:bg-background disabled:opacity-50 md:min-h-9"
             >
-              <span className="font-mono text-xs text-muted-foreground">{a.app_code}</span>
+              <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">{a.app_code}</span>
               <span className="font-medium">{a.company}</span>
-              <span className="truncate text-muted-foreground">· {a.role}</span>
+              <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">· {a.role}</span>
               <span className="ml-auto">
                 <StatusChip status={a.display_status} />
               </span>
@@ -170,6 +189,8 @@ function Card({
   // mail already on an application that waits for your answer: it is marked done, never turned into a new one
   const answered = item.type === "unmatched_email" && item.app_code;
   const subject = tidy(e?.subject || p.subject) || "(no subject)";
+  // a draft that may be an application already listed can be attached to it in one tap
+  const similar = item.type === "new_application" ? p.similar_app_code : undefined;
 
   async function resolve(action: "approve" | "reassign" | "dismiss", extra: Record<string, unknown> = {}) {
     setBusy(true);
@@ -251,6 +272,8 @@ function Card({
         )}
       </div>
 
+      {!!p.related?.length && <MoreEmails mails={p.related} />}
+
       {item.type === "blocked_status_change" && p.current_status && p.suggested_status && (
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusChip status={p.current_status} /> → <StatusChip status={p.suggested_status} />
@@ -296,14 +319,19 @@ function Card({
               <Check /> {approve.label}
             </Button>
           )}
+          {similar && (
+            <Button variant="outline" className="h-11 md:h-8" disabled={busy} onClick={() => void resolve("reassign", { app_code: similar }).catch(() => {})}>
+              Attach to {similar}
+            </Button>
+          )}
           {answered && (
             <Link href={`/applications/${item.app_code}`} className={cn(buttonVariants({ variant: "outline" }), "h-11 md:h-8")}>
               <ExternalLink aria-hidden /> Open {item.app_code}
             </Link>
           )}
           {item.type !== "conflict" && (
-            <Button variant={answered ? "ghost" : "outline"} className="h-11 md:h-8" disabled={busy} onClick={() => setPicking(true)}>
-              {item.type === "new_application" ? "It's an existing application…" : approve ? "Attach elsewhere…" : "Attach to…"}
+            <Button variant={answered || similar ? "ghost" : "outline"} className="h-11 md:h-8" disabled={busy} onClick={() => setPicking(true)}>
+              {similar ? "Attach elsewhere…" : item.type === "new_application" ? "It's an existing application…" : approve ? "Attach elsewhere…" : "Attach to…"}
             </Button>
           )}
           <Button variant="ghost" className="h-11 md:h-8" disabled={busy} onClick={() => void resolve("dismiss").catch(() => {})}>
@@ -439,8 +467,14 @@ export function ReviewView() {
       select(ok, false);
       setErrors(Object.fromEntries(r.results.filter((x) => !x.ok).map((x) => [x.id, x.error ?? "Could not be done."])));
       setData((d) => (d ? { ...d, items: d.items.filter((i) => !ok.includes(i.id)) } : d));
-      const done = `${r.done} ${action === "create" ? "created" : "dismissed"}`;
-      if (r.failed) toast.error(`${done}, ${r.failed} still open. See the note on each.`);
+      // "create" attaches a draft that is plainly an application already listed, instead of adding it twice
+      const attached = r.results.filter((x) => x.ok && x.status === "reassigned");
+      const done = [
+        action === "dismiss" ? `${r.done} dismissed` : `${r.done - attached.length} created`,
+        ...(attached.length ? [`${attached.length} attached to ${attached.map((x) => x.app_code).join(", ")} (already listed)`] : []),
+        ...(r.failed ? [`${r.failed} still open. See the note on each.`] : []),
+      ].join(", ");
+      if (r.failed) toast.error(done);
       else toast.success(done);
       notify();
     } catch (e) {

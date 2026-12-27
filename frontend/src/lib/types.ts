@@ -198,6 +198,8 @@ export type ReviewItem = {
   payload: {
     suggested_app_code?: string;
     similar_app_code?: string;
+    /** the other e-mails about the same job, newest first; absent on an item about one e-mail */
+    related?: { id: string; date: string; subject: string | null; thread_id?: string }[];
     candidates?: string[];
     suggested_status?: Status;
     current_status?: Status;

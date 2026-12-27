@@ -571,6 +571,17 @@ class _Builder:
                       "date_applied": self.day(2).isoformat(), "contact": None, "job_ref": None}},
             "The sender could not be verified, so nothing was added. The e-mail names no role."))
 
+        # the question above was not the first mail about it: the earlier ones share its item (payload.related)
+        earlier = [self.mail(app, n, at - timedelta(days=ago), f"{who[0]} <{who[1]}>", subject, "Recruiter Reply", summary,
+                             source="ai", needs_review=True)
+                   for n, ago, subject, summary in [
+                       (83, 1, "Reminder: a few details needed", "A reminder to send time slots and a CV."),
+                       (82, 2, "Time slots for a short call", "Asks when a short call would suit."),
+                       (81, 3, f"Your profile for the {app['role']} role", "Says the profile is being looked at.")]]
+        next(r for r in self.reviews if r["gmail_message_id"] == mail["gmail_message_id"])["payload"]["related"] = [
+            {"id": m["gmail_message_id"], "date": m["received_at"], "subject": m["subject"],
+             "thread_id": m["gmail_thread_id"]} for m in earlier]
+
     def review(self, typ: str, app_code: str | None, email: dict, ago: int, extra: dict, reason: str) -> dict:
         return {"type": typ, "app_code": app_code, "gmail_message_id": email["gmail_message_id"],
                 "payload": {"subject": email["subject"], "from": email["from_address"], "classification": email["classification"],
