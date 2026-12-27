@@ -30,6 +30,13 @@ BOARDS = (("linkedin.com", "LinkedIn"), ("indeed", "Indeed"), ("naukrigulf.com",
 _TEMPLATE_CONFIDENCE = 0.97
 _SENT_TO = re.compile(r"\bapplication was sent to\s+(.+?)\s*(?:[-–|!.]|$)", re.I)
 _INDEED_SUBJECT = re.compile(r"\bindeed application:\s*(.+)$", re.I)
+# Proving who you are to a hiring system (a code, a link): not an answer about any application.
+_PROVE_YOURSELF = re.compile(
+    r"\b(verify|confirm) your (identity|e-?mail( address)?|(candidate )?account)\b|"
+    r"\b(verification|one[- ]time|security) (code|passcode|pin)\b",
+    re.I,
+)
+_NOT_A_NAME = {"us", "our team", "the team", "you", "them", "this", "that", "me"}  # "submitted to us"
 
 
 @dataclass
@@ -59,15 +66,16 @@ def platform_of(from_header: str | None) -> str:
 _RUN_ON = re.compile(r"\s+[-–—]\s+(?=(we|you|your|our|and|thank)\b)")
 
 
-def _name(value: str | None) -> str | None:
-    """A company or role as stated, without what followed it."""
+def stated_name(value: str | None) -> str | None:
+    """A company or role as stated, without what followed it. A pronoun names nobody."""
     if not value:
         return None
-    return _RUN_ON.split(value)[0].strip() or None
+    name = _RUN_ON.split(value)[0].strip()
+    return None if name.lower() in _NOT_A_NAME else name or None
 
 
 def _checked(job: JobEvent) -> JobEvent:
-    return replace(job, company=_name(job.company), role=_name(job.role))
+    return replace(job, company=stated_name(job.company), role=stated_name(job.role))
 
 
 def _stated_names(subject: str, text: str) -> tuple[str | None, str | None]:
@@ -78,8 +86,8 @@ def _stated_names(subject: str, text: str) -> tuple[str | None, str | None]:
         subject_company = subject_company or tidy_name(m.group(1))
     if m := _INDEED_SUBJECT.search(subject):
         subject_role = subject_role or tidy_name(m.group(1))
-    role, subject_role = _name(role), _name(subject_role)
-    company, subject_company = _name(company), _name(subject_company)
+    role, subject_role = stated_name(role), stated_name(subject_role)
+    company, subject_company = stated_name(company), stated_name(subject_company)
     if company and subject_company and not same_name(company, subject_company):
         return role or subject_role, None
     return role or subject_role, company or subject_company
@@ -114,6 +122,9 @@ def read_mail(
         return Reading("rules", name, False, [], None, Classification("Irrelevant", 0.95, hits=["bounce"]), body, bounce=True)
 
     cls = classify(subject, body, from_header)
+    if _PROVE_YOURSELF.search(subject) and not (cls.confident and cls.classification in ("Rejection", "Interview", "Assessment")):
+        cls = Classification("Irrelevant", 0.95, hits=["verification"])
+        return Reading("rules", name, False, [], None, cls, "", ignore=True)
     sure = cls.confident  # a question found below does not settle what the e-mail is: the AI may still say
     asks = (not is_no_reply(split_from(from_header)[1]) and cls.classification != "Irrelevant" and asks_something(body)
             and (on_tracked_thread or looks_job_related(subject, body)))

@@ -164,11 +164,19 @@ _REQUEST = re.compile(
 )
 
 
+# "For any updates, please reply to this e-mail" stands under every automated acknowledgement.
+_STANDING_OFFER = re.compile(
+    r"\bfor (any|more|further) (updates?|questions?|queries|enquiries|inquiries|concerns?|information|details|assistance|"
+    r"help|clarifications?)\b",
+    re.I,
+)
+
+
 def asks_something(text: str | None) -> bool:
     """A sentence that asks you to do or tell something. "If you have questions, please let us know" asks nothing."""
     for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text or ""):
         m = _REQUEST.search(sentence)
-        if m and not _CONDITIONAL.search(sentence[: m.start()]):
+        if m and not _CONDITIONAL.search(sentence[: m.start()]) and not _STANDING_OFFER.search(sentence):
             return True
     return False
 

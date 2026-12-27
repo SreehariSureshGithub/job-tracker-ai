@@ -20,7 +20,7 @@ from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification
 from .constants import DISPLAY_TZ
 from .emails_repo import item_message_id
 from .gmail import MailMeta
-from .intake import CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of
+from .intake import CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, stated_name
 from .mail_templates import JobEvent
 from .mail_text import summarize
 from .matcher import (
@@ -556,7 +556,7 @@ def _draft_from_words(m: _Mail, job: JobEvent | None) -> dict[str, Any]:
     company = job.company if job else None
     if company is None:
         found = re.search(r"(?:submitted|sent) to\s+(.{2,60}?)\s*(?:[.!\n]|$)", m.reading.text, re.I)
-        company = found.group(1).strip() if found else None
+        company = stated_name(found.group(1)) if found else None
     return {
         "company": company,
         "role": job.role if job else None,

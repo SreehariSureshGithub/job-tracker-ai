@@ -22,16 +22,22 @@ MARKETING_LABELS = frozenset(
 
 # Sender local-parts that are never a person reacting to an application.
 NOISE_LOCAL = re.compile(
-    r"^(jobalerts?|job-?alerts?|jobs-listings|newsletter|digest|marketing|promo(tions)?|invitations|updates-noreply|news)\b",
+    r"^(jobalerts?|job-?alerts?|jobs-listings|recommendedjobs|newsletters?|digest|marketing|promo(tions)?|invitations|"
+    r"updates-noreply|news|career-interests-noreply|games-discovery-noreply|editors-noreply|billing-noreply)\b",
     re.I,
 )
 
 NOISE_SUBJECT = re.compile(
     r"\bapply now\b|\b(is|are) hiring\b|\bjobs? in\b|\bjob alerts?\b|\bnew jobs?\b|\brecommended (jobs|for you)\b|"
     r"\bjobs for you\b|\btop job picks\b|\byour job.s expiring\b|\brecently posted\b|\bi want to connect\b|"
-    r"\bverify your new device\b|\bpeople also viewed\b|\bhave you registered\b",
+    r"\bverify your new device\b|\bpeople also viewed\b|\bhave you registered\b|^tailor your (application|resume|cv)\b|"
+    r"\bvisited your profile\b|\bcommented on your post\b|\bsee hiring trends\b|\bstill want to connect\b|"
+    r"\bhired near you\b",
     re.I,
 )
+
+# A platform's own marketing that only sender and subject together give away: an employer may well use these words.
+NOISE_FROM = (("glassdoor.", re.compile(r"\bwhat you need to know\b", re.I)),)
 
 
 def split_sender(from_header: str | None) -> tuple[str, str]:
@@ -91,4 +97,5 @@ def looks_job_related(subject: str | None, snippet: str | None = None) -> bool:
 
 def is_noise(from_header: str | None, subject: str | None = None) -> bool:
     local, domain = split_sender(from_header)
-    return is_noise_domain(domain) or is_noise_local(local) or bool(NOISE_SUBJECT.search(subject or ""))
+    return (is_noise_domain(domain) or is_noise_local(local) or bool(NOISE_SUBJECT.search(subject or ""))
+            or any(part in domain and words.search(subject or "") for part, words in NOISE_FROM))
