@@ -84,11 +84,27 @@ def _items_without_message_id(client, *, only_open: bool) -> list[dict[str, Any]
 
 
 def clear_needs_review_if_done(client, message_id: str) -> None:
-    """Unmark the e-mail once no open item is about it."""
+    """Unmark the e-mail once no open item is about it. It is dealt with then: no later sync reads it for the AI again,
+    which is what keeps a dismissed item from coming back."""
     still = client.table(REVIEW).select("id").eq("gmail_message_id", message_id).eq("status", "open").limit(1).execute().data
     if still or any(item_message_id(i) == message_id for i in _items_without_message_id(client, only_open=True)):
         return
     client.table(EMAILS).update({"needs_review": False}).eq("gmail_message_id", message_id).execute()
+    client.table(EMAILS).update({"summary_source": "rules"}).eq("gmail_message_id", message_id).eq("summary_source", "pending").execute()
+
+
+def items_about(client, message_id: str) -> list[dict[str, Any]]:
+    """Every item of any status about one e-mail, including those that can only name it in the payload."""
+    cols = "id,type,status,app_code,gmail_message_id,payload"
+    by_id = client.table(REVIEW).select(cols).eq("gmail_message_id", message_id).execute().data
+    rest = _all_pages(lambda: client.table(REVIEW).select(cols).is_("gmail_message_id", "null").order("id"))
+    return [*by_id, *(i for i in rest if item_message_id(i) == message_id)]
+
+
+def thread_apps(client, thread_id: str) -> list[str]:
+    """The applications that stored mail on this thread is linked to."""
+    rows = client.table(EMAILS).select("app_code").eq("gmail_thread_id", thread_id).execute().data
+    return sorted({r["app_code"] for r in rows if r.get("app_code")})
 
 
 def open_new_applications(client) -> list[dict[str, Any]]:
@@ -135,12 +151,13 @@ def close_answer_items(client, thread_id: str, before_iso: str) -> int:
 
 
 def unfinished_emails(client, limit: int) -> list[dict[str, Any]]:
-    """Stored as needing review but no item of any status is about them: the run died between the two writes. A
-    dismissed item is still an item, so what you dismissed never comes back."""
+    """Stored as needing review but no item of any status carries their id: the run died between the two writes. The
+    item carrying the id is written last (an e-mail naming several jobs has others that only name it in the payload),
+    and a dismissed item is still an item, so what you dismissed never comes back."""
     rows = _all_pages(lambda: client.table(EMAILS).select("*").eq("needs_review", True).order("gmail_message_id"))
     if not rows:
         return []
-    named = {item_message_id(i) for i in _items_without_message_id(client, only_open=False)}
+    named: set[str] = set()
     ids = [r["gmail_message_id"] for r in rows]
     for i in range(0, len(ids), _CHUNK):
         res = client.table(REVIEW).select("gmail_message_id").in_("gmail_message_id", ids[i : i + _CHUNK]).execute()

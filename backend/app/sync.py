@@ -1,18 +1,18 @@
-"""Gmail sync (spec section 6): fetch -> pre-filter -> match -> classify -> store -> apply coexistence rules.
+"""Gmail sync (spec section 6): fetch -> pre-filter -> read (template, rules, AI) -> file -> store.
 
 `run_sync` is a generator of progress events (a background job keeps the latest state for the page to poll; see
 sync_job.py). It talks to Gmail through a `source` and to the database through a `store`, both injectable, so the whole
-pipeline is unit-testable.
+pipeline is unit-testable. What one e-mail says is in intake.py; what it does to the tracker is in filing.py.
 
 Guarantees:
 - Idempotent: emails are deduplicated by gmail_message_id; re-running changes nothing.
 - Never throws away your data: automation only moves a status forward, skips locked rows, and asks (review item)
   when it is not allowed to apply something that looks meaningful.
-- Never fails because of AI: AI is not involved here; low-confidence emails are stored as 'pending' for the AI step.
-- Writes to `applications` go only through applications_repo.update_application (always `updated_by='app'`,
+- No confirmation is dropped: each one is added, attached or waits in review.
+- Never fails because of AI: a complete template never reaches it, and unsure mail waits as 'pending' without it.
+- Writes to `applications` go only through applications_repo (always `updated_by='app'`, updates
   optimistic-concurrency checked). A lost race becomes a `conflict` review item.
 """
-import re
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Protocol
@@ -20,16 +20,16 @@ from zoneinfo import ZoneInfo
 
 from . import applications_repo, emails_repo, state_repo
 from .ai import AiService
-from .gemini import AiResult
-from .classifier import HUMAN_REPLY_CLASSES, Classification, classify
+from .classifier import Classification, classify
 from .constants import DISPLAY_TZ
+from .filing import Filed, distinct_jobs, file_mail, job_key, template_summary
+from .gemini import AiResult
 from .gmail import MailBody, MailMeta, RateLimited
-from .mail_text import clean_body, summarize
+from .intake import Reading, read_mail
+from .mail_text import clean_body, mask_codes, summarize
+from .matcher import Index, build_index, domain_of, is_platform_sender, match_email, prefilter, split_from
+from .noise import is_delivery_notice
 from .outbound import finalize_follow_ups, process_outbound
-from .senders import sender_is_human
-from .matcher import Index, Match, build_index, domain_of, is_platform_sender, match_email, prefilter, role_matches, split_from
-from .status_rules import APPLY, REVIEW, decide_status, needs_status_actor
-from .trust import interview_time_is_plausible, sender_verified
 
 BACKLOG_LIMIT = 150  # stored 'pending' e-mails looked at per sync
 CHUNK = 40  # emails fetched, processed and committed per round: bounded memory, resumable after a stop
@@ -74,6 +74,8 @@ class Store(Protocol):
     def close_review_item(self, item_id: int, status: str) -> bool: ...
     def close_answer_items(self, thread_id: str, before_iso: str) -> int: ...
     def unfinished_emails(self, limit: int) -> list[dict[str, Any]]: ...
+    def items_about(self, message_id: str) -> list[dict[str, Any]]: ...
+    def thread_apps(self, thread_id: str) -> list[str]: ...
 
 
 class SupabaseStore:
@@ -138,12 +140,14 @@ class SupabaseStore:
     def unfinished_emails(self, limit):
         return emails_repo.unfinished_emails(self.c, limit)
 
+    def items_about(self, message_id):
+        return emails_repo.items_about(self.c, message_id)
+
+    def thread_apps(self, thread_id):
+        return emails_repo.thread_apps(self.c, thread_id)
+
 
 # ---- helpers ---------------------------------------------------------------------------------------------------
-
-
-def _local_date(dt: datetime):
-    return dt.astimezone(_TZ).date()
 
 
 def compute_since(apps: list[dict[str, Any]], last_sync_iso: str | None, now: datetime) -> tuple[datetime, bool]:
@@ -166,40 +170,6 @@ def gmail_query(since: datetime) -> str:
     return f"after:{int(since.timestamp())} -in:chats -in:drafts -in:scheduled"
 
 
-_PLATFORM_BY_DOMAIN = (
-    ("linkedin.com", "LinkedIn"),
-    ("indeed", "Indeed"),
-    ("bayt.com", "Bayt"),
-    ("naukrigulf.com", "Naukrigulf"),
-)
-
-
-def draft_application(meta: MailMeta, body: str) -> dict[str, Any]:
-    """Best-effort draft fields for a confirmation email with no matching application."""
-    subj = meta.subject or ""
-    company = role = None
-    m = re.search(r"application was sent to\s+(.+?)\s*(?:[-–|!.]|$)", subj, re.I)
-    if m:
-        company = m.group(1).strip()
-    m = re.search(r"indeed application:\s*(.+)$", subj, re.I)
-    if m:
-        role = m.group(1).strip()
-    if company is None:
-        m = re.search(r"(?:submitted|sent) to\s+(.{2,60}?)\s*(?:[.!\n]|$)", body or "", re.I)
-        if m:
-            company = m.group(1).strip()
-    _, addr = split_from(meta.from_header)
-    domain = domain_of(addr)
-    platform = next((p for d, p in _PLATFORM_BY_DOMAIN if d in domain), "Other")
-    return {
-        "company": company,
-        "role": role,
-        "platform": platform,
-        "date_applied": _local_date(meta.received_at).isoformat(),
-        "subject": subj[:200],
-    }
-
-
 def _bucket(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return items[-MAX_AWAY_ITEMS:]  # keep the newest
 
@@ -208,43 +178,35 @@ def _bucket(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class Counters(dict):
+    def __init__(self) -> None:
+        super().__init__()
+        self.layouts: dict[str, dict[str, int]] = {"templates": {}, "incomplete_layouts": {}}  # by sender domain
+
     def bump(self, k: str, n: int = 1) -> None:
         self[k] = self.get(k, 0) + n
 
-
-LINKABLE = HUMAN_REPLY_CLASSES | {"Application Confirmation", "Auto-ack"}
-
-
-def resolve_link(idx: Index, cls: Classification, match: Match, meta: MailMeta, body: str, human_sender: bool = True):
-    """Which application, if any, may this email be linked to? Returns (application, role_conflict).
-
-    - Irrelevant mail, ambiguous and weak matches: never linked.
-    - A tracked thread is authoritative: it links anything that is not Irrelevant, and adds nothing to the application.
-    - Any other match (contact / company) must come from a confident Confirmation, Auto-ack or human reply, and for
-      Confirmation / Auto-ack the ROLE must match too. A same-company, different-role mail comes back as
-      `role_conflict` (the application that matched on company only) so it can be offered as a new application."""
-    if cls.classification == "Irrelevant" or match.app_code is None or match.weak:
-        return None, None
-    app = idx.apps[match.app_code]
-    if match.method == "thread":
-        return app, None
-    if not (cls.confident and cls.classification in LINKABLE):
-        return None, None
-    if cls.classification == "Recruiter Reply" and not human_sender:
-        return None, None  # an automated mail the AI called a reply: not evidence about any application
-    if cls.classification in ("Application Confirmation", "Auto-ack"):
-        if not role_matches(app.get("role"), f"{meta.subject} {body[:800]}"):
-            return None, app
-    return app, None
+    def layout(self, meta: MailMeta, reading: Reading) -> None:
+        """Count recognised and unexpected layouts, so that a sender who changed theirs is noticed. Domains only."""
+        # A board's many notifications are unexpected layouts too, and matter to nobody: not counted.
+        if not reading.template or (not reading.complete and reading.classification.classification == "Irrelevant"):
+            return
+        kind = "templates" if reading.complete else "incomplete_layouts"
+        domain = domain_of(split_from(meta.from_header)[1])
+        self.bump(kind)
+        self.layouts[kind][domain] = self.layouts[kind].get(domain, 0) + 1
 
 
-def ai_priority(idx: Index, meta: MailMeta, text: str) -> int | None:
+def _read(idx: Index, meta: MailMeta, body: MailBody) -> Reading:
+    return read_mail(meta.from_header, meta.subject, body.text, body.html, received_at=meta.received_at,
+                     on_tracked_thread=meta.thread_id in idx.by_thread)
+
+
+def ai_priority(idx: Index, meta: MailMeta, reading: Reading) -> int | None:
     """Who gets the AI first when quota is low (spec section 8): 0 unmatched but job-related replies, 1 replies on
     tracked applications, 2 everything else unsure (platform notifications, weak matches). None = AI not needed."""
-    cls = classify(meta.subject, text, meta.from_header)
-    if cls.confident or cls.classification == "Irrelevant":
+    if not reading.needs_ai:
         return None
-    m = match_email(idx, meta.thread_id, meta.from_header, meta.subject, text)
+    m = match_email(idx, meta.thread_id, meta.from_header, meta.subject, reading.text)
     if m.app_code and not m.weak:
         return 1
     if is_platform_sender(domain_of(split_from(meta.from_header)[1])):
@@ -252,183 +214,79 @@ def ai_priority(idx: Index, meta: MailMeta, text: str) -> int | None:
     return 0
 
 
-def _ai_selection(ai: AiService | None, idx: Index, items: list[tuple[MailMeta, str]]) -> set[str]:
+def _ai_selection(ai: AiService | None, idx: Index, items: list[tuple[MailMeta, Reading]]) -> set[str]:
     """Which of these unsure incoming e-mails get an AI call, when quota is low: the most important first (oldest first
     within a priority), up to what is left today. The calls themselves happen in date order, one e-mail at a time, and
     each answer is written before the next call (see `handle` in _run)."""
     if ai is None or not ai.available:
         return set()
     wanted = []
-    for meta, text in items:
-        pr = ai_priority(idx, meta, text)
+    for meta, reading in items:
+        pr = ai_priority(idx, meta, reading)
         if pr is not None:
             wanted.append((pr, meta.received_at, meta.id))
     wanted.sort(key=lambda w: (w[0], w[1]))
     return {mid for _, _, mid in wanted[: ai.limiter.remaining_today()]}
 
 
+def _named(payload: dict[str, Any]) -> tuple[str | None, str | None]:
+    draft = payload.get("draft") or payload
+    return draft.get("company"), draft.get("role")
+
+
+def _store_items(store: Store, meta: MailMeta, filed: Filed, *, several: bool, again: bool, counters: Counters) -> None:
+    """Only one open item per type and e-mail can carry the e-mail's id. So the items of an e-mail naming several jobs
+    name it in their payload, and only the last carries the id too: see emails_repo.unfinished_emails."""
+    review = filed.review
+    if several and again:  # cut short last time: what was already asked is not asked twice
+        asked = {job_key(*_named(i.get("payload") or {})) for i in store.items_about(meta.id)}
+        review = [i for i in review if job_key(*_named(i.payload)) not in asked]
+    for n, item in enumerate(review):
+        mid: str | None = meta.id
+        if several:
+            item.payload.update(source_message_id=meta.id, source_thread_id=meta.thread_id)
+            mid = meta.id if n == len(review) - 1 else None
+        if store.create_review_item(item.type, app_code=item.app_code, gmail_message_id=mid, payload=item.payload,
+                                    reason=item.reason):
+            counters.bump("review_items")
+
+
 def process_email(
     store: Store,
     idx: Index,
     meta: MailMeta,
-    body: str,
+    reading: Reading,
     counters: Counters,
     away: list[dict[str, Any]],
     *,
     ai: AiResult | None = None,
     existing: bool = False,
+    can_create: bool = True,
+    own: str = "",
 ) -> None:
     """Process one incoming e-mail. `ai` is Gemini's answer for it, if it was asked (only ever for mail the rules were
-    unsure about). `existing=True` updates a row stored earlier as 'pending' instead of inserting a new one."""
-    cls: Classification = classify(meta.subject, body, meta.from_header)
-    summary = summarize(body)
-    use_ai = ai is not None and not cls.confident and cls.classification != "Irrelevant"
+    unsure about). `existing=True` updates a row stored earlier instead of inserting a new one."""
+    cls: Classification = reading.classification
+    jobs = distinct_jobs(reading.jobs)
+    if reading.complete and jobs:
+        summary = template_summary(jobs, reading.text)
+    else:
+        summary = "" if reading.ignore else summarize(reading.text)
+    use_ai = ai is not None and reading.needs_ai
     if use_ai:
         cls = Classification(ai.classification, ai.confidence, hits=["ai"])
-        summary = ai.summary or summary
-    confident = cls.confident
-    # A "Recruiter Reply" only counts when a person sent it (or a job board relayed a person's message). An automated
-    # mail the AI read as a reply is stored with its summary and changes nothing.
-    human_sender = sender_is_human(meta.from_header, meta.subject)
-    automated_reply = cls.classification == "Recruiter Reply" and not human_sender
-    human_reply = cls.is_human_reply and not automated_reply
-    if automated_reply:
-        counters.bump("automated_replies_ignored")
-    # Irrelevant mail (alerts, marketing, notifications) is never matched, linked or used to touch an application.
-    match: Match = (
-        Match(None, "none") if cls.classification == "Irrelevant"
-        else match_email(idx, meta.thread_id, meta.from_header, meta.subject, body)
-    )
-    app, role_conflict = resolve_link(idx, cls, match, meta, body, human_sender)
-    received_date = _local_date(meta.received_at)
+        summary = mask_codes(ai.summary or "") or summary
+    filed = file_mail(store, idx, meta, reading, cls, summary, ai=ai if use_ai else None, counters=counters, own=own,
+                      can_create=can_create)
 
-    review: list[tuple[str, str | None, dict, str]] = []  # (type, app_code, payload, reason)
-    changes: dict[str, Any] = {}
-    status_from = status_to = None
-    older = False
-    base_payload = {
-        "subject": meta.subject[:200],
-        "from": meta.from_header[:200],
-        "classification": cls.classification,
-        "confidence": round(cls.confidence, 2),
-        "summary": summary,
-        "received_at": meta.received_at.isoformat(),
-        "action_needed": ai.action_needed if use_ai else None,
-    }
-
-    if app is not None:
-        counters.bump("matched")
-        code = app["app_code"]
-        # A tracked thread is trusted (only its real participants can reply there). Any other match needs a sender that
-        # Gmail verified, or anyone could write "From: hr@<company>" and move the application (see trust.py).
-        trusted = match.method == "thread" or sender_verified(meta.from_header, meta.auth_results)
-        if not trusted:
-            counters.bump("unverified_senders")
-        if not app.get("status_locked") and trusted:
-            # Remember the thread so future replies match instantly (only for mail that earned the link).
-            if match.method != "thread" and meta.thread_id not in (app.get("gmail_thread_ids") or []):
-                changes["gmail_thread_ids"] = [*(app.get("gmail_thread_ids") or []), meta.thread_id]
-        if confident and human_reply:
-            last_update = str(app.get("last_update_date") or "")[:10]
-            older = received_date.isoformat() < last_update  # already covered by an earlier update: store only
-            if not older:
-                newer = received_date.isoformat() > last_update
-                proposed = cls.status
-                status_payload = {**base_payload, "current_status": app["status"], "suggested_status": proposed}
-                # Only the AI can read a specific interview time, and only one the e-mail itself states is kept.
-                when = ai.interview_at() if use_ai and cls.classification == "Interview" else None
-                if when is not None and not interview_time_is_plausible(when, meta.received_at, f"{meta.subject}\n{body}"):
-                    counters.bump("interview_times_rejected")
-                    when = None
-                if not trusted:
-                    if proposed and proposed != app["status"]:
-                        review.append(("blocked_status_change", code, status_payload,
-                                       "The sender could not be verified (Gmail found no passing DMARC, DKIM or SPF result "
-                                       "for its domain) and the e-mail is not on a tracked thread, so nothing was changed."))
-                else:
-                    actor = store.status_actor(code) if needs_status_actor(app["status"], proposed) else "app"
-                    d = decide_status(app["status"], proposed, locked=bool(app.get("status_locked")), updated_by=actor)
-                    ai_off_thread = use_ai and match.method != "thread"
-                    if d.action == APPLY and ai_off_thread:
-                        # The AI's reading of an e-mail outside a tracked thread is a suggestion, not a decision.
-                        if when is not None and not app.get("interview_at"):
-                            status_payload["suggested_interview_at"] = when.isoformat()
-                        review.append(("blocked_status_change", code, status_payload,
-                                       "Suggested by the AI from an e-mail that is not on a tracked thread: confirm before "
-                                       "it changes the status."))
-                    elif d.action == APPLY:
-                        changes["status"] = proposed
-                        status_from, status_to = app["status"], proposed
-                    elif d.action == REVIEW:
-                        review.append(("blocked_status_change", code, status_payload, d.reason))
-                    if not app.get("status_locked"):
-                        if newer:
-                            changes["last_update_date"] = received_date.isoformat()
-                        # Same-day mail: keep a richer summary someone already wrote.
-                        if summary and (newer or not app.get("latest_reply_summary")):
-                            changes["latest_reply_summary"] = summary
-                        # Never overwrite an interview time that is already set.
-                        if when is not None and not app.get("interview_at") and not ai_off_thread:
-                            changes["interview_at"] = when.isoformat()
-    else:
-        counters.bump("irrelevant" if cls.classification == "Irrelevant" else "unmatched")
-        from_platform = is_platform_sender(domain_of(split_from(meta.from_header)[1]))
-        # Platform mailers send mostly notifications. Until the AI step has looked at an unsure one, it is not worth
-        # the user's attention; step 6 raises a review item if it turns out to be a real reply.
-        noise = cls.classification == "Irrelevant" or (from_platform and not confident) or automated_reply
-        if role_conflict is not None:
-            # Same company, different role: most likely a NEW application, so offer it as a draft.
-            draft = draft_application(meta, body)
-            draft["company"] = draft["company"] or role_conflict["company"]
-            review.append(("new_application", None, {**base_payload, "draft": draft, "similar_app_code": role_conflict["app_code"]},
-                           f"Confirmation for {role_conflict['company']}, but the role differs from "
-                           f"{role_conflict['app_code']} ({role_conflict['role']}): probably a new application."))
-        elif cls.classification == "Application Confirmation" and match.method == "none":
-            review.append(("new_application", None, {**base_payload, "draft": draft_application(meta, body)},
-                           "Application confirmation with no matching application."))
-        elif cls.classification == "Application Confirmation" and match.weak:
-            pass  # a confirmation that names a company we already track: nothing to add or decide
-        elif not noise:
-            payload = {**base_payload, "candidates": match.candidates}
-            if match.app_code:  # weak (body-only / approximate) match: suggest, don't act
-                payload["suggested_app_code"] = match.app_code
-                reason = "Only a weak company-name match (body text or approximate spelling); confirm before it is attached."
-            elif match.ambiguous:
-                reason = "Fits several applications equally well."
-            else:
-                reason = "Could not match this email to an application."
-            review.append(("unmatched_email", None, payload, reason))
-
-    # --- write: application first (so a crash re-processes the email), then the email row, then review items ---
-    applied_row = None
-    if app is not None and changes:
-        applied_row = store.update_app(app["app_code"], changes, app["updated_at"])
-        if applied_row is None:
-            counters.bump("conflicts")
-            review = [r for r in review if r[0] != "blocked_status_change"]
-            review.append(
-                ("conflict", app["app_code"], {**base_payload, "proposed_changes": changes},
-                 "The application was changed while syncing, so the update was not applied.")
-            )
-            status_to = None
-        else:
-            idx.apps[app["app_code"]] = applied_row
-            for t in applied_row.get("gmail_thread_ids") or []:
-                lst = idx.by_thread.setdefault(t, [])
-                if app["app_code"] not in lst:
-                    lst.append(app["app_code"])
-            if status_to:
-                counters.bump("status_changes")
-            counters.bump("applications_updated")
-
-    needs_review = bool(review)
-    pending = not confident and cls.classification != "Irrelevant" and not use_ai
+    needs_review = bool(filed.review)
+    pending = reading.needs_ai and not use_ai  # unsure and no AI yet: it waits for a later sync
     row = {
         "gmail_message_id": meta.id,
         "gmail_thread_id": meta.thread_id,
-        "app_code": app["app_code"] if app is not None else None,
+        "app_code": filed.app_code,
         "from_address": meta.from_header[:300] or None,
-        "subject": meta.subject[:500] or None,
+        "subject": mask_codes(meta.subject)[:500] or None,
         "received_at": meta.received_at.isoformat(),
         "classification": cls.classification,
         "confidence": round(cls.confidence, 2),
@@ -438,33 +296,20 @@ def process_email(
         "direction": "in",
     }
     if existing:
-        store.update_email(meta.id, {k: row[k] for k in
-                                     ("app_code", "classification", "confidence", "summary", "summary_source", "needs_review")})
+        fields = ["app_code", "classification", "confidence", "summary", "summary_source"]
+        if needs_review:  # never cleared here: a question asked earlier may still be open
+            fields.append("needs_review")
+        store.update_email(meta.id, {k: row[k] for k in fields})
         counters.bump("backlog_resolved")
     else:
         store.insert_email(row)
     counters.bump("by_ai" if use_ai else "pending" if pending else "by_rules")
-    for type_, code, payload, reason in review:
-        if store.create_review_item(type_, app_code=code, gmail_message_id=meta.id, payload=payload, reason=reason):
-            counters.bump("review_items")
+    counters.layout(meta, reading)
+    _store_items(store, meta, filed, several=len(jobs) > 1, again=existing, counters=counters)
 
-    if confident and human_reply and not older:
-        away.append(
-            {
-                "gmail_message_id": meta.id,
-                "app_code": app["app_code"] if app is not None else None,
-                "company": app["company"] if app is not None else None,
-                "role": app["role"] if app is not None else None,
-                "subject": meta.subject[:160],
-                "classification": cls.classification,
-                "summary": summary,
-                "action_needed": ai.action_needed if use_ai else None,
-                "status_from": status_from,
-                "status_to": status_to,
-                "received_at": meta.received_at.isoformat(),
-                "needs_review": needs_review,
-            }
-        )
+    for entry in filed.away:
+        away.append({"gmail_message_id": meta.id, "subject": mask_codes(meta.subject)[:160],
+                     "received_at": meta.received_at.isoformat(), "needs_review": needs_review, **entry})
 
 
 # ---- the whole run ---------------------------------------------------------------------------------------------
@@ -533,11 +378,12 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
     passing = {
         i for i in others
         if i in metas and i not in sent_ids and not skip(metas[i])
-        and prefilter(idx, metas[i].thread_id, metas[i].from_header, metas[i].subject)
+        and prefilter(idx, metas[i].thread_id, metas[i].from_header, metas[i].subject, metas[i].snippet)
     }
-    header_only = {
+    header_only = {  # junk by its subject alone is not fetched; a delivery failure always is
         i for i in passing
-        if (c := classify(metas[i].subject, "", metas[i].from_header)).classification == "Irrelevant" and c.confident
+        if not is_delivery_notice(metas[i].from_header)
+        and (c := classify(metas[i].subject, "", metas[i].from_header)).classification == "Irrelevant" and c.confident
     }
     wanted = on_thread | passing | sent_ids
     # Gmail lists newest first; reversed it is a good chronological order for chunked, resumable processing.
@@ -561,8 +407,9 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
         nonlocal away_saved
         if len(away) > away_saved:
             digest = store.get_state(KEY_AWAY) or {"since": now.isoformat(), "items": []}
-            seen = {i.get("gmail_message_id") for i in digest["items"]}
-            digest["items"] = _bucket([*digest["items"], *[a for a in away[away_saved:] if a["gmail_message_id"] not in seen]])
+            seen = {(i.get("gmail_message_id"), i.get("app_code")) for i in digest["items"]}
+            new = [a for a in away[away_saved:] if (a["gmail_message_id"], a.get("app_code")) not in seen]
+            digest["items"] = _bucket([*digest["items"], *new])
             store.set_state(KEY_AWAY, digest)
             away_saved = len(away)
     if ai is not None:
@@ -582,46 +429,55 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
             backlog.append(row["gmail_message_id"])
     if ai is None or not ai.available:
         backlog = []  # reading their bodies again only makes sense when there is AI quota to spend on them
-    total = len(backlog) + len(order)
+    # Stored as needing review but never asked: a run that was cut short. Finished first, AI or not.
+    unfinished = [r["gmail_message_id"] for r in store.unfinished_emails(BACKLOG_LIMIT)]
+    backlog = [i for i in backlog if i not in unfinished]
+    total = len(unfinished) + len(backlog) + len(order)
     done_n = 0
     yield {"type": "listed", "in_mailbox": len(refs), "new": len(fresh), "relevant": len(order),
-           "backlog": len(backlog), "total": total, "sent_backfill": backfill_listed if backfill else 0}
+           "backlog": len(unfinished) + len(backlog), "total": total,
+           "sent_backfill": backfill_listed if backfill else 0}
 
-    def handle(items: list[tuple[MailMeta, MailBody]], existing: bool):
+    def handle(items: list[tuple[MailMeta, MailBody]], existing: bool, can_create: bool = True):
         """Process one chunk, oldest first: AI answers for the unsure incoming mail (most important first), then each
         e-mail through its own path. Sent mail never reaches the AI."""
         nonlocal done_n
-        texts: dict[str, str] = {}
+        readings: dict[str, Any] = {}  # incoming: a Reading; sent: the cleaned text
         for m, b in items:
             try:
-                texts[m.id] = clean_body(b.text, b.html)
+                readings[m.id] = mask_codes(clean_body(b.text, b.html)) if m.is_sent else _read(idx, m, b)
             except Exception as e:  # one unreadable e-mail must not take the rest of the chunk with it
                 counters.bump("errors")
                 failed_threads.add(m.thread_id)
                 yield {"type": "warning", "message": f"{m.id}: {type(e).__name__}"}
-        items = [(m, b) for m, b in items if m.id in texts]
+        items = [(m, b) for m, b in items if m.id in readings]
         if ai is not None:
             for m, _ in items:
                 ai.learn_names(own, m.to_header)
-        selected = _ai_selection(ai, idx, [(m, texts[m.id]) for m, _ in items if not m.is_sent])
+        selected = _ai_selection(ai, idx, [(m, readings[m.id]) for m, _ in items if not m.is_sent])
         for meta, b in items:
             try:
                 if meta.is_sent:
                     before = len(touched)
-                    process_outbound(store, idx, meta, texts[meta.id], b.attachments, own, counters, drafts_seen, touched)
+                    process_outbound(store, idx, meta, readings[meta.id], b.attachments, own, counters, drafts_seen,
+                                     touched, away)
                     if len(touched) > before:
                         remember_dirty()  # before the next yield: an abort here must not lose the follow-up count
                 else:
+                    # Read again: an earlier e-mail of this chunk may have started tracking this thread.
+                    reading = _read(idx, meta, b)
                     answer = None
-                    if meta.id in selected and ai is not None and ai.available:
+                    if meta.id in selected and ai is not None and ai.available and reading.needs_ai:
                         try:  # the AI must never fail the sync
                             answer = yield from ai.request(message_id=meta.id, from_header=meta.from_header,
-                                                           subject=meta.subject, body=texts[meta.id], to_header=meta.to_header)
+                                                           subject=mask_codes(meta.subject), body=reading.text,
+                                                           to_header=meta.to_header)
                         except Exception:
                             answer = None
                     # Written right away (no yield in between): an interrupted sync never throws a paid answer away.
-                    process_email(store, idx, meta, texts[meta.id], counters, away, ai=answer, existing=existing)
-                    save_away()
+                    process_email(store, idx, meta, reading, counters, away, ai=answer, existing=existing,
+                                  can_create=can_create, own=own)
+                save_away()
             except Exception as e:  # one bad email must not stop the sync
                 counters.bump("errors")
                 failed_threads.add(meta.thread_id)
@@ -629,22 +485,29 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
             done_n += 1
             yield {"type": "progress", "done": done_n, "total": total}
 
-    for k in range(0, len(backlog), CHUNK):
-        if ai is None or not ai.available:
-            break  # the rest of the backlog stays pending for the next sync with quota
-        chunk = backlog[k : k + CHUNK]
-        try:
-            full = source.fetch_full(chunk)
-        except RateLimited as e:
-            partial = True
-            yield {"type": "warning", "message": f"{e}. Stopping here; the rest continues on the next sync."}
-            break
-        items = sorted((full[i] for i in chunk if i in full and not skip(full[i][0])), key=lambda it: it[0].received_at)
-        yield from handle(items, existing=True)
-        done_n = k + len(chunk)
-        yield {"type": "progress", "done": done_n, "total": total}
+    def again(ids: list[str], *, can_create: bool):
+        """Stored e-mails once more. Old mail waiting for the AI asks instead of adding applications."""
+        nonlocal done_n, partial
+        for k in range(0, len(ids), CHUNK):
+            if partial or (not can_create and (ai is None or not ai.available)):
+                break  # the rest of the backlog stays pending for the next sync with quota
+            chunk, start = ids[k : k + CHUNK], done_n
+            try:
+                full = source.fetch_full(chunk)
+            except RateLimited as e:
+                partial = True
+                yield {"type": "warning", "message": f"{e}. Stopping here; the rest continues on the next sync."}
+                break
+            items = sorted((full[i] for i in chunk if i in full and not skip(full[i][0]) and not full[i][0].is_sent),
+                           key=lambda it: it[0].received_at)
+            yield from handle(items, existing=True, can_create=can_create)
+            done_n = start + len(chunk)
+            yield {"type": "progress", "done": done_n, "total": total}
 
-    base = len(backlog)
+    yield from again(unfinished, can_create=True)
+    yield from again(backlog, can_create=False)
+
+    base = len(unfinished) + len(backlog)
     for k in range(0, 0 if partial else len(order), CHUNK):
         chunk = order[k : k + CHUNK]
         need = [i for i in chunk if i not in header_only]
@@ -685,7 +548,10 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
         **{k: counters.get(k, 0) for k in
            ("matched", "unmatched", "irrelevant", "automated_replies_ignored", "sent", "sent_matched", "followups_updated", "followups_skipped_locked",
             "applications_updated", "status_changes", "review_items", "conflicts", "by_rules", "by_ai", "pending",
-            "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "errors")},
+            "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "created", "bounces",
+            "templates", "incomplete_layouts", "errors")},
+        "templates_by_sender": counters.layouts["templates"],
+        "incomplete_by_sender": counters.layouts["incomplete_layouts"],
         "sent_backfill": {"ran": backfill, "listed": backfill_listed, "completed": bool(backfill and clean)},
         "ai": ai.stats() if ai is not None else {"configured": False},
         "pending_left": store.count_pending(),

@@ -1,0 +1,671 @@
+"""What one incoming e-mail does to the tracker: which applications it is about, what may be written, what to ask.
+
+sync.py fetches, reads and stores; every per-job decision is here. Application writes happen here, first. The e-mail
+row and the review items are stored by the caller, in that order, so that a run cut short does the e-mail again.
+
+How much a reading may do:
+- a complete template from a verified sender (or on a tracked thread) may attach, change a status and create;
+- a known sender's unexpected layout may only ask;
+- words (rules or AI) may act on an application they are tied to by thread, contact or company domain, and otherwise
+  ask. From a sender nothing tracked points to, they only ask.
+"""
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .ai import AiResult
+from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification
+from .constants import DISPLAY_TZ
+from .emails_repo import item_message_id
+from .gmail import MailMeta
+from .intake import CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of
+from .mail_templates import JobEvent
+from .mail_text import summarize
+from .matcher import (
+    DIFFERENT, SAME, Index, JobMatch, Match, compare_company, compare_role, confirms, domain_of, index_app, is_platform_sender,
+    match_email, match_job, norm_text, prefilter, role_matches, split_from,
+)
+from .noise import is_delivery_notice
+from .senders import sender_is_human
+from .status_rules import APPLY, REVIEW, decide_status, needs_status_actor
+from .trust import interview_time_is_plausible, sender_verified
+
+_TZ = ZoneInfo(DISPLAY_TZ)
+LINKABLE = HUMAN_REPLY_CLASSES | {"Application Confirmation", "Auto-ack"}
+_CONFIRMING = ("Application Confirmation", "Auto-ack")
+_STRONG_LINKS = ("thread", "contact_email", "contact_domain", "company_domain")  # what an unknown sender needs to write
+_JOB_BOARDS = ("LinkedIn", "Indeed", "Naukrigulf", "Bayt")  # their unrecognised mail is mostly notifications
+_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def local_date(dt: datetime) -> date:
+    return dt.astimezone(_TZ).date()
+
+
+@dataclass
+class Item:
+    type: str
+    app_code: str | None
+    payload: dict[str, Any]
+    reason: str
+
+
+@dataclass
+class Filed:
+    app_code: str | None = None  # what the e-mail row is linked to
+    review: list[Item] = field(default_factory=list)
+    away: list[dict[str, Any]] = field(default_factory=list)  # "while you were away" entries
+
+
+@dataclass
+class _Mail:
+    store: Any
+    idx: Index
+    meta: MailMeta
+    reading: Reading
+    cls: Classification
+    summary: str
+    ai: AiResult | None
+    counters: Any
+    own: str
+    can_create: bool  # False for old mail re-read from the backlog: it asks instead of adding applications
+    out: Filed = field(default_factory=Filed)
+
+    @property
+    def received(self) -> date:
+        return local_date(self.meta.received_at)
+
+    @property
+    def verified(self) -> bool:
+        return sender_verified(self.meta.from_header, self.meta.auth_results)
+
+    def payload(self, group: str, **extra: Any) -> dict[str, Any]:
+        out = {
+            "group": group,
+            "subject": extra.pop("subject", self.meta.subject)[:200],
+            "from": self.meta.from_header[:200],
+            "classification": self.cls.classification,
+            "confidence": round(self.cls.confidence, 2),
+            "summary": self.summary,
+            "received_at": self.meta.received_at.isoformat(),
+            "action_needed": self.ai.action_needed if self.ai else (self.reading.action_needed or None),
+            "thread_id": self.meta.thread_id,
+            **extra,
+        }
+        if self.reading.deadline:
+            out["deadline"] = self.reading.deadline.isoformat()
+        return out
+
+    def ask(self, type_: str, payload: dict[str, Any], reason: str, app_code: str | None = None) -> None:
+        self.out.review.append(Item(type_, app_code, payload, reason))
+
+    def tell(self, app: dict[str, Any] | None, *, status_from=None, status_to=None, classification=None, **extra: Any) -> None:
+        """One "while you were away" line."""
+        self.out.away.append({
+            "app_code": app["app_code"] if app else None,
+            "company": app["company"] if app else None,
+            "role": app["role"] if app else None,
+            "classification": classification or self.cls.classification,
+            "summary": self.summary,
+            "action_needed": self.ai.action_needed if self.ai else (self.reading.action_needed or None),
+            "status_from": status_from,
+            "status_to": status_to,
+            **extra,
+        })
+
+
+def file_mail(
+    store, idx: Index, meta: MailMeta, reading: Reading, cls: Classification, summary: str, *,
+    ai: AiResult | None, counters, own: str = "", can_create: bool = True,
+) -> Filed:
+    m = _Mail(store, idx, meta, reading, cls, summary, ai, counters, own, can_create)
+    if reading.bounce:
+        _bounced(m)
+    elif reading.ignore:
+        counters.bump("irrelevant")
+    elif reading.complete:
+        _from_template(m)
+    elif reading.template:
+        _from_broken_layout(m)
+    else:
+        _from_words(m)
+    return m.out
+
+
+# ---- shared -----------------------------------------------------------------------------------------------------
+
+
+def job_key(company: str | None, role: str | None) -> tuple[str, str]:
+    return norm_text(company), norm_text(role)
+
+
+def distinct_jobs(jobs: list[JobEvent]) -> list[JobEvent]:
+    """The same company and role named twice in one e-mail is one application."""
+    return list({job_key(j.company, j.role): j for j in jobs}.values())
+
+
+def template_summary(jobs: list[JobEvent], text: str) -> str:
+    """What a recognised layout says, in one line. Words a person or a system wrote to you are quoted instead."""
+    if len(jobs) > 1:
+        listed = "; ".join(f"{j.company} ({j.role})" if j.role else str(j.company) for j in jobs)
+        return f"{len(jobs)} applications: {listed}."[:280]
+    job = jobs[0]
+    for_role = f" for {job.role}" if job.role else ""
+    said = {
+        "applied": f"Application sent to {job.company}{for_role}.",
+        "acknowledged": f"{job.company} received your application{for_role}.",
+        "rejected": f"{job.company} is not moving forward with your application{for_role}.",
+        "viewed": f"{job.company} viewed your application{for_role}.",
+    }.get(job.event)
+    return said or summarize(text) or f"{job.company}: {job.event}{for_role}."
+
+
+def _write(m: _Mail, app: dict[str, Any], changes: dict[str, Any]) -> bool:
+    """Write an application. False when somebody changed it meanwhile: that becomes a question, never an overwrite."""
+    if not changes:
+        return True
+    row = m.store.update_app(app["app_code"], changes, app["updated_at"])
+    if row is None:
+        m.counters.bump("conflicts")
+        m.ask("conflict", m.payload("other", proposed_changes=changes),
+              "The application was changed while syncing, so the update was not applied.", app["app_code"])
+        return False
+    index_app(m.idx, row)
+    if "status" in changes:
+        m.counters.bump("status_changes")
+    m.counters.bump("applications_updated")
+    return True
+
+
+def _answered(m: _Mail, app_code: str) -> bool:
+    """Did you already write on this thread after the e-mail? (It can be synced before the mail it answers is read.)"""
+    at = m.meta.received_at
+    return any(
+        r.get("direction") == "out" and r["gmail_thread_id"] == m.meta.thread_id and r.get("received_at")
+        and datetime.fromisoformat(r["received_at"]) > at
+        for r in m.store.app_emails(app_code, [m.meta.thread_id])
+    )
+
+
+def _reply(
+    m: _Mail, app: dict[str, Any], proposed: str | None, payload: dict[str, Any], *, trusted: bool, off_thread_ai: bool
+) -> tuple[dict[str, Any], Item | None]:
+    """What a reply changes on its application, and what has to be asked instead."""
+    code, changes, item = app["app_code"], {}, None
+    status_payload = {**payload, "current_status": app["status"], "suggested_status": proposed}
+    newer = m.received.isoformat() > str(app.get("last_update_date") or "")[:10]
+    # Only the AI can read a specific interview time, and only one the e-mail itself states is kept.
+    when = m.ai.interview_at() if m.ai and m.cls.classification == "Interview" else None
+    if when is not None and not interview_time_is_plausible(when, m.meta.received_at, f"{m.meta.subject}\n{m.reading.text}"):
+        m.counters.bump("interview_times_rejected")
+        when = None
+    if not trusted:
+        if proposed and proposed != app["status"]:
+            status_payload["group"] = "unconfirmed"
+            item = Item("blocked_status_change", code, status_payload,
+                        "The sender could not be verified (Gmail found no passing DMARC, DKIM or SPF result for its domain) "
+                        "and the e-mail is not on a tracked thread, so nothing was changed.")
+        return changes, item
+    actor = m.store.status_actor(code) if needs_status_actor(app["status"], proposed) else "app"
+    d = decide_status(app["status"], proposed, locked=bool(app.get("status_locked")), updated_by=actor)
+    if d.action == APPLY and off_thread_ai:
+        # The AI's reading of an e-mail outside a tracked thread is a suggestion, not a decision.
+        if when is not None and not app.get("interview_at"):
+            status_payload["suggested_interview_at"] = when.isoformat()
+        item = Item("blocked_status_change", code, status_payload,
+                    "Suggested by the AI from an e-mail that is not on a tracked thread: confirm before it changes the status.")
+    elif d.action == APPLY:
+        changes["status"] = proposed
+    elif d.action == REVIEW:
+        item = Item("blocked_status_change", code, status_payload, d.reason)
+    if not app.get("status_locked"):
+        if newer:
+            changes["last_update_date"] = m.received.isoformat()
+        # Same-day mail: keep a richer summary someone already wrote.
+        if m.summary and (newer or not app.get("latest_reply_summary")):
+            changes["latest_reply_summary"] = m.summary
+        # Never overwrite an interview time that is already set.
+        if when is not None and not app.get("interview_at") and not off_thread_ai:
+            changes["interview_at"] = when.isoformat()
+    return changes, item
+
+
+def _wait_for_you(m: _Mail, app_code: str, item: Item | None) -> Item | None:
+    """Something waits for your answer: its own item, or the mark on the question already being asked."""
+    if _answered(m, app_code):
+        return item
+    if item is None:
+        return Item("unmatched_email", app_code, m.payload("answer"), "Waits for your answer.")
+    item.payload["group"] = "answer"
+    return item
+
+
+def _covered_by_an_earlier_update(m: _Mail, app: dict[str, Any]) -> bool:
+    return m.received.isoformat() < str(app.get("last_update_date") or "")[:10]
+
+
+# ---- drafts waiting in review ----------------------------------------------------------------------------------
+
+
+def _waiting_drafts(m: _Mail, company: str | None, role: str | None) -> list[dict[str, Any]]:
+    """Open "new application" questions about this company and role, from other e-mails."""
+    out = []
+    for item in m.store.open_new_applications():
+        draft = (item.get("payload") or {}).get("draft") or {}
+        if item_message_id(item) != m.meta.id and compare_company(company, draft.get("company")) == SAME \
+                and compare_role(role, draft.get("role")) == SAME:
+            out.append(item)
+    return out
+
+
+def _close_drafts(m: _Mail, items: list[dict[str, Any]], app: dict[str, Any]) -> None:
+    """The application they asked about exists now: link their e-mails and close them. The e-mail first, the item
+    last, so that a run cut short finds the item still open and does it again."""
+    for item in items:
+        mid = item_message_id(item)
+        if mid:
+            fields: dict[str, Any] = {}
+            if not (item.get("payload") or {}).get("source_message_id"):  # an e-mail naming several jobs is never linked
+                fields["app_code"] = app["app_code"]
+            if not any(o["id"] != item["id"] and o["status"] == "open" for o in m.store.items_about(mid)):
+                fields["needs_review"] = False
+            if fields:
+                m.store.update_email(mid, fields)
+        m.store.close_review_item(item["id"], "approved")
+
+
+def _close_answered_drafts(m: _Mail, app: dict[str, Any]) -> None:
+    """A draft that is this application's own confirmation (same job, same days) has nothing left to ask."""
+    stale = []
+    for item in _waiting_drafts(m, app.get("company"), app.get("role")):
+        draft = item["payload"]["draft"]
+        applied = draft.get("date_applied")
+        if applied and confirms(app, draft.get("platform"), date.fromisoformat(applied)):
+            stale.append(item)
+    _close_drafts(m, stale, app)
+
+
+# ---- a complete template ---------------------------------------------------------------------------------------
+
+
+def _from_template(m: _Mail) -> None:
+    jobs = distinct_jobs(m.reading.jobs)
+    platform = platform_of(m.meta.from_header)
+    m.summary = template_summary(jobs, m.reading.text)
+    matched = False
+    for job in jobs:
+        single = len(jobs) == 1
+        match = _match_job_event(m, job, platform, single)
+        matched |= match.outcome == "attach"
+        if len(jobs) > 1:
+            m.summary = template_summary([job], m.reading.text)
+        if match.outcome == "attach":
+            _attach(m, job, m.idx.apps[match.app_code], platform, single)
+        elif job.event == "viewed":
+            continue  # nothing to add or decide
+        elif match.outcome == "new":
+            _not_tracked(m, job, platform, single)
+        else:
+            _which_one(m, job, platform, match)
+    m.summary = template_summary(jobs, m.reading.text)
+    m.counters.bump("matched" if matched else "irrelevant" if m.cls.classification == "Irrelevant" else "unmatched")
+
+
+def _names_differ(job: JobEvent, app: dict[str, Any]) -> bool:
+    return bool(job.company and compare_company(job.company, app.get("company")) == DIFFERENT) or bool(
+        job.role and compare_role(job.role, app.get("role")) == DIFFERENT)
+
+
+def _match_job_event(m: _Mail, job: JobEvent, platform: str, single: bool) -> JobMatch:
+    """The tracked thread wins unless the template names another company or role: shared mailers put mail about
+    several jobs in one thread. "Applied" is always matched by name, since it is a claim about one attempt."""
+    if single and job.event != "applied":
+        on_thread = [c for c in m.idx.by_thread.get(m.meta.thread_id, []) if not _names_differ(job, m.idx.apps[c])]
+        if len(on_thread) == 1:
+            return JobMatch("attach", on_thread[0])
+    return match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received)
+
+
+def _draft(m: _Mail, job: JobEvent, platform: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "company": job.company,
+        "role": job.role,
+        "location": job.location,
+        "platform": platform,
+        "job_ref": job.job_ref,
+        "date_applied": (job.applied_on or m.received).isoformat(),
+        **extra,
+    }
+
+
+def _about(job: JobEvent) -> dict[str, Any]:
+    return {"event": job.event, "company": job.company, "role": job.role}
+
+
+def _attach(m: _Mail, job: JobEvent, app: dict[str, Any], platform: str, single: bool) -> None:
+    if job.event == "viewed":
+        return  # stored, changes nothing
+    code = app["app_code"]
+    proposed = STATUS_FOR_CLASS[EVENT_CLASS[job.event]]
+    if not (m.verified or m.meta.thread_id in (app.get("gmail_thread_ids") or [])):
+        m.counters.bump("unverified_senders")
+        payload = m.payload("unconfirmed", **_about(job), current_status=app["status"], suggested_status=proposed)
+        reason = ("The sender could not be verified (Gmail found no passing DMARC, DKIM or SPF result for its domain), "
+                  "so nothing was changed.")
+        if proposed and proposed != app["status"]:
+            m.ask("blocked_status_change", payload, reason, code)
+        else:
+            m.ask("unmatched_email", {**payload, "suggested_app_code": code}, reason)
+        return
+
+    changes: dict[str, Any] = {}
+    if single:
+        m.out.app_code = code
+        threads = app.get("gmail_thread_ids") or []
+        if not app.get("status_locked") and m.meta.thread_id not in threads:
+            changes["gmail_thread_ids"] = [*threads, m.meta.thread_id]  # so that replies are recognised
+    item = None
+    is_reply = EVENT_CLASS[job.event] in HUMAN_REPLY_CLASSES
+    older = is_reply and _covered_by_an_earlier_update(m, app)
+    if is_reply and not older:
+        more, item = _reply(m, app, proposed, m.payload("other", **_about(job)), trusted=True, off_thread_ai=False)
+        changes.update(more)
+    if job.event == "rejected":
+        _close_answered_drafts(m, app)
+    written = _write(m, app, changes)
+    if is_reply and not older:
+        if written and job.event != "rejected":
+            item = _wait_for_you(m, code, item)
+            if item is not None:
+                item.payload.update(_about(job))
+        status_to = changes.get("status") if written else None
+        m.tell(app, classification=EVENT_CLASS[job.event], status_from=app["status"] if status_to else None, status_to=status_to)
+    if written and item is not None:
+        m.out.review.append(item)
+
+
+def _create(m: _Mail, data: dict[str, Any], *, link: bool, threads: list[str]) -> dict[str, Any]:
+    values = {k: v for k, v in data.items() if v is not None}
+    values.setdefault("status", "Waiting for Reply")
+    values.setdefault("last_update_date", values["date_applied"])
+    values["gmail_thread_ids"] = threads
+    row = m.store.insert_app(values)
+    index_app(m.idx, row)
+    m.counters.bump("created")
+    if link:
+        m.out.app_code = row["app_code"]
+    return row
+
+
+def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
+    threads = [m.meta.thread_id] if single else []
+    verified = m.verified
+    if job.event in CONFIRMING_EVENTS:
+        if verified and m.can_create and job.company and job.role:
+            app = _create(m, _draft(m, job, platform), link=single, threads=threads)
+            _close_answered_drafts(m, app)
+            m.tell(app, classification="Application Confirmation", new_application=True)
+        else:
+            m.ask("new_application", m.payload("other" if verified else "unconfirmed", **_about(job), draft=_draft(m, job, platform)),
+                  "Application confirmation for a job that is not on your list.")
+        return
+
+    if job.event == "rejected":
+        waiting = _waiting_drafts(m, job.company, job.role)
+        if verified and m.can_create and waiting:
+            # Rejected before you added it: one application, already rejected.
+            first = min((i["payload"]["draft"] for i in waiting), key=lambda d: d.get("date_applied") or "")
+            threads += [i["payload"]["thread_id"] for i in waiting
+                        if i["payload"].get("thread_id") and not i["payload"].get("source_message_id")]
+            data = _draft(m, job, platform)
+            data.update({k: v for k, v in first.items() if k in data and v})
+            data.update(status="Rejected", last_update_date=m.received.isoformat(), latest_reply_summary=m.summary)
+            app = _create(m, data, link=single, threads=list(dict.fromkeys(threads)))
+            _close_drafts(m, waiting, app)
+            m.tell(app, classification="Rejection", status_to="Rejected", new_application=True)
+            return
+
+    status = STATUS_FOR_CLASS[EVENT_CLASS[job.event]]
+    group = "unconfirmed" if not verified else "other" if job.event == "rejected" else "answer"
+    m.ask("new_application", m.payload(group, **_about(job), draft=_draft(m, job, platform, status=status)),
+          "About a job that is not on your list.")
+    m.tell(None, classification=EVENT_CLASS[job.event])
+
+
+def _which_one(m: _Mail, job: JobEvent, platform: str, match: JobMatch) -> None:
+    """It may be an application already tracked: never merged, never added, only asked."""
+    proposed = STATUS_FOR_CLASS[EVENT_CLASS[job.event]]
+    confirmation = job.event == "applied" or (job.event == "acknowledged" and bool(job.role))
+    if match.outcome == "duplicate" or confirmation or not match.candidates:
+        similar = match.app_code or next(iter(match.candidates), None)
+        group = "other" if not similar else "duplicate"
+        extra = {"draft": _draft(m, job, platform, **({"status": proposed} if proposed else {})),
+                 "similar_app_code": similar, "candidates": match.candidates}
+        reason = (f"You may have applied to this again: it looks like {similar}." if match.outcome == "duplicate" else
+                  "It may be an application you already have." if similar else "It could not be matched to an application.")
+        type_ = "new_application"
+    else:
+        group = "answer" if m.reading.action_needed else "other"
+        extra = {"candidates": match.candidates, "suggested_status": proposed}
+        reason = "Fits more than one application, so nothing was changed."
+        type_ = "unmatched_email"
+    m.ask(type_, m.payload(group if m.verified else "unconfirmed", **_about(job), **extra), reason)
+
+
+# ---- a known sender, an unexpected layout ----------------------------------------------------------------------
+
+
+def _from_broken_layout(m: _Mail) -> None:
+    """Never writes to an application: what was read is offered for you to decide."""
+    if m.cls.classification == "Irrelevant":
+        m.counters.bump("irrelevant")
+        return
+    jobs: list[JobEvent | None] = list(distinct_jobs(m.reading.jobs)) or [None]
+    platform = platform_of(m.meta.from_header)
+    on_thread = m.idx.by_thread.get(m.meta.thread_id, [])
+    linked = m.idx.apps[on_thread[0]] if len(on_thread) == 1 and len(jobs) == 1 else None
+    if linked:
+        m.out.app_code = linked["app_code"]
+    m.counters.bump("matched" if linked else "unmatched")
+    waits = m.reading.action_needed or m.cls.classification in ("Interview", "Assessment")
+    group = "unconfirmed" if not m.verified else "answer" if waits else "other"
+    why = "The layout of this e-mail was not the expected one, so nothing was changed. "
+
+    for job in jobs:
+        confirming = m.cls.classification in _CONFIRMING or bool(job and job.event in CONFIRMING_EVENTS)
+        proposed = None if confirming else m.cls.status
+        about = _about(job) if job else {"event": None, "company": None, "role": None}
+        if linked:
+            if proposed and m.cls.confident and proposed != linked["status"]:
+                m.ask("blocked_status_change",
+                      m.payload(group, **about, current_status=linked["status"], suggested_status=proposed),
+                      why + "Check what it says.", linked["app_code"])
+            elif waits and not _answered(m, linked["app_code"]):
+                m.ask("unmatched_email", m.payload("answer", **about), "Waits for your answer.", linked["app_code"])
+            continue
+        if confirming and _offer_as_new(m, job, platform, group, about, why):
+            continue
+        match = match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received) \
+            if job and job.company else None
+        if confirming or m.cls.is_human_reply or job or platform not in _JOB_BOARDS:
+            found = match or match_email(m.idx, m.meta.thread_id, m.meta.from_header, m.meta.subject, m.reading.text)
+            m.ask("unmatched_email",
+                  m.payload(group, **about, suggested_app_code=found.app_code, candidates=found.candidates,
+                            suggested_status=proposed),
+                  why + "Attach it to the application it is about.")
+
+
+def _offer_as_new(m: _Mail, job: JobEvent | None, platform: str, group: str, about: dict, why: str) -> bool:
+    """A confirmation in an unexpected layout that is probably not one already tracked: nothing tracked matches, the
+    role it mentions is another one, or it comes too long after that application."""
+    draft = _draft(m, job, platform) if job else _draft_from_words(m, None)
+    draft["company"] = draft["company"] or _draft_from_words(m, job)["company"]
+    if not draft["company"]:
+        return False
+    event = job.event if job else CLASS_EVENT.get(m.cls.classification)
+    applied = (job.applied_on if job else None) or m.received
+    match = match_job(m.idx, draft["company"], draft["role"], platform, event=event, applied_on=applied)
+    other_role = late = False
+    if match.outcome == "attach":
+        app = m.idx.apps[match.app_code]
+        other_role = not draft["role"] and not role_matches(app.get("role"), f"{m.meta.subject} {m.reading.text[:800]}")
+        late = event == "applied" and not confirms(app, platform, applied)
+        if not (other_role or late):
+            return False
+    m.ask("new_application",
+          m.payload(group if other_role or match.outcome == "new" else "duplicate", **about, draft=draft,
+                    similar_app_code=match.app_code, candidates=match.candidates),
+          why + "Check the details before adding it.")
+    return True
+
+
+# ---- words: rules or AI ----------------------------------------------------------------------------------------
+
+
+def resolve_link(
+    idx: Index, cls: Classification, match: Match, meta: MailMeta, body: str, human_sender: bool = True, role: str | None = None
+):
+    """Which application, if any, may this email be linked to? Returns (application, role_conflict).
+
+    - Irrelevant mail, ambiguous and weak matches: never linked.
+    - A tracked thread is authoritative: it links anything that is not Irrelevant, and adds nothing to the application.
+    - Any other match (contact / company) must come from a confident Confirmation, Auto-ack or human reply, and for
+      Confirmation / Auto-ack the ROLE must match too: the stated one (`role`) when there is one, else the role's words
+      near the top. A same-company, different-role mail comes back as `role_conflict` (the application that matched on
+      company only) so it can be offered as a new application."""
+    if cls.classification == "Irrelevant" or match.app_code is None or match.weak:
+        return None, None
+    app = idx.apps[match.app_code]
+    if match.method == "thread":
+        return app, None
+    if not (cls.confident and cls.classification in LINKABLE):
+        return None, None
+    if cls.classification == "Recruiter Reply" and not human_sender:
+        return None, None  # an automated mail the AI called a reply: not evidence about any application
+    if cls.classification in _CONFIRMING:
+        same = compare_role(role, app.get("role")) == SAME if role else role_matches(app.get("role"), f"{meta.subject} {body[:800]}")
+        if not same:
+            return None, app
+    return app, None
+
+
+def _draft_from_words(m: _Mail, job: JobEvent | None) -> dict[str, Any]:
+    """Best-effort fields for a confirmation that matches nothing: only what its wording states."""
+    company = job.company if job else None
+    if company is None:
+        found = re.search(r"(?:submitted|sent) to\s+(.{2,60}?)\s*(?:[.!\n]|$)", m.reading.text, re.I)
+        company = found.group(1).strip() if found else None
+    return {
+        "company": company,
+        "role": job.role if job else None,
+        "platform": platform_of(m.meta.from_header),
+        "date_applied": m.received.isoformat(),
+        "subject": m.meta.subject[:200],
+    }
+
+
+def _from_words(m: _Mail) -> None:
+    cls, meta, idx, body = m.cls, m.meta, m.idx, m.reading.text
+    job = m.reading.jobs[0] if m.reading.jobs else None
+    on_thread = meta.thread_id in idx.by_thread
+    # "unknown": nothing tracked points to this sender, so its words may suggest and nothing more.
+    unknown = not on_thread and prefilter(idx, meta.thread_id, meta.from_header, meta.subject, meta.snippet) in (None, "unknown")
+    # A "Recruiter Reply" counts when a person sent it (or a job board relayed one), or when a mailbox somebody reads
+    # asks you something on a tracked thread. An automated mail read as a reply changes nothing.
+    person = sender_is_human(meta.from_header, meta.subject) or (m.reading.asks and on_thread)
+    automated_reply = cls.classification == "Recruiter Reply" and not person
+    human_reply = cls.is_human_reply and not automated_reply
+    if automated_reply:
+        m.counters.bump("automated_replies_ignored")
+    # Irrelevant mail (alerts, marketing, notifications) is never matched, linked or used to touch an application.
+    match = (Match(None, "none") if cls.classification == "Irrelevant"
+             else match_email(idx, meta.thread_id, meta.from_header, meta.subject, body))
+    app, role_conflict = resolve_link(idx, cls, match, meta, body, person, job.role if job else None)
+    if unknown and match.method not in _STRONG_LINKS:
+        app = None
+    waits = human_reply and (cls.classification in ("Interview", "Assessment") or m.reading.action_needed
+                             or bool(m.ai and m.ai.action_needed))
+    about = {"company": job.company if job else None, "role": job.role if job else None,
+             "event": job.event if job else None}
+
+    if app is not None:
+        m.counters.bump("matched")
+        m.out.app_code = app["app_code"]
+        # A tracked thread is trusted (only its real participants can reply there). Any other match needs a sender that
+        # Gmail verified, or anyone could write "From: hr@<company>" and move the application (see trust.py).
+        trusted = match.method == "thread" or m.verified
+        if not trusted:
+            m.counters.bump("unverified_senders")
+        changes: dict[str, Any] = {}
+        item = None
+        threads = app.get("gmail_thread_ids") or []
+        if not app.get("status_locked") and trusted and match.method != "thread" and meta.thread_id not in threads:
+            changes["gmail_thread_ids"] = [*threads, meta.thread_id]  # only for mail that earned the link
+        older = _covered_by_an_earlier_update(m, app)
+        if cls.confident and human_reply and not older:
+            more, item = _reply(m, app, cls.status, m.payload("other", **about), trusted=trusted,
+                                off_thread_ai=bool(m.ai) and match.method != "thread")
+            changes.update(more)
+        written = _write(m, app, changes)
+        if cls.confident and human_reply and not older:
+            if written and waits and trusted:
+                item = _wait_for_you(m, app["app_code"], item)
+            status_to = changes.get("status") if written else None
+            m.tell(app, status_from=app["status"] if status_to else None, status_to=status_to)
+        if written and item is not None:
+            m.out.review.append(item)
+        return
+
+    m.counters.bump("irrelevant" if cls.classification == "Irrelevant" else "unmatched")
+    if cls.confident and human_reply:
+        m.tell(None)
+    if cls.classification == "Irrelevant":
+        return
+    group = "unconfirmed" if unknown or not m.verified else "answer" if waits else "other"
+    confirming = cls.classification in _CONFIRMING
+    from_platform = is_platform_sender(domain_of(split_from(meta.from_header)[1]))
+    # Shared mailers send mostly notifications: an unsure one is not worth your attention until the AI has looked.
+    noise = (from_platform and not cls.confident) or (automated_reply and not m.reading.asks)
+    if role_conflict is not None:
+        # Same company, different role: most likely a NEW application, so offer it as a draft.
+        draft = _draft_from_words(m, job)
+        draft["company"] = draft["company"] or role_conflict["company"]
+        m.ask("new_application", m.payload(group, **about, draft=draft, similar_app_code=role_conflict["app_code"]),
+              f"Confirmation for {role_conflict['company']}, but the role differs from "
+              f"{role_conflict['app_code']} ({role_conflict['role']}): probably a new application.")
+        return
+    if noise and not (unknown and not automated_reply):
+        return
+    tracked = idx.apps.get(match.app_code or "")
+    names_another = bool(job and job.company) and (tracked is None or compare_company(job.company, tracked["company"]) != SAME)
+    if (cls.classification == "Application Confirmation" and match.method == "none") or (confirming and names_another):
+        m.ask("new_application", m.payload(group, **about, draft=_draft_from_words(m, job), candidates=match.candidates),
+              "Application confirmation with no matching application.")
+        return
+    payload = m.payload(group, **about, candidates=match.candidates)
+    if match.app_code:  # weak (body-only / approximate) match, or an unknown sender: suggest, don't act
+        payload["suggested_app_code"] = match.app_code
+        reason = ("The sender is new: confirm before it is attached." if unknown else
+                  "Only a weak company-name match (body text or approximate spelling); confirm before it is attached.")
+    elif match.ambiguous:
+        reason = "Fits several applications equally well."
+    else:
+        reason = "Could not match this email to an application."
+    m.ask("unmatched_email", payload, reason)
+
+
+# ---- the mail system reporting on your mail --------------------------------------------------------------------
+
+
+def _bounced(m: _Mail) -> None:
+    """Link a delivery failure so that the application shows "Not delivered": by its thread, else by the exact address
+    it names when one application has that contact. Never a reply, never a write, nothing to decide."""
+    m.counters.bump("bounces")
+    codes = set(m.idx.by_thread.get(m.meta.thread_id, [])) or set(m.store.thread_apps(m.meta.thread_id))
+    if len(codes) != 1:
+        named = {a.lower() for a in _ADDRESS.findall(f"{m.meta.subject}\n{m.reading.text}")}
+        codes = {c for a in named if a != m.own and not is_delivery_notice(a) for c in m.idx.by_contact_email.get(a, [])}
+    if len(codes) == 1:
+        m.out.app_code = codes.pop()

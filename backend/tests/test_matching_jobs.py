@@ -222,4 +222,6 @@ def test_an_email_is_unfinished_only_while_no_item_of_any_status_names_it():
                  "payload": {"source_message_id": "m2"}}
     lost = stored("m3", "t1") | {"needs_review": True}
     store = SupabaseStore(database(DemoDB, [mail, second, lost], [item, dismissed]))
-    assert [e["gmail_message_id"] for e in store.unfinished_emails(10)] == ["m3"]
+    # m2 names several jobs and the item carrying its id (written last) is missing: the run was cut short, so it is
+    # done again (what was already asked is recognised and not asked twice)
+    assert [e["gmail_message_id"] for e in store.unfinished_emails(10)] == ["m2", "m3"]
