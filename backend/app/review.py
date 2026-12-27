@@ -14,18 +14,33 @@ are attributed to you in activity_log and optimistic-concurrency checked):
                           Reassign: it is not new after all - attach the e-mail to an existing application.
 - every type              Dismiss: close the item without changing anything else.
 
+Groups (what the page sorts by): `answer` (something waits for your reply; an unmatched_email item with an app_code is
+mail already on that application, and approving it just says it is dealt with), `duplicate`, `unconfirmed`, `other`.
+
+One e-mail can name several applications. Each of its items then carries payload.source_message_id (only one of them can
+also carry gmail_message_id), and resolving one never links the e-mail or its thread to an application: they belong to
+all of its jobs, and the next such e-mail would be pulled into one of them.
+
 Nothing is ever deleted; a resolved item keeps its payload with status approved / reassigned / dismissed.
 """
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from . import applications_repo, emails_repo
+from pydantic import ValidationError
+
+from . import applications_repo, emails_repo, logs
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
 from .constants import DISPLAY_TZ
+from .mail_text import mask_codes
+from .schemas import ApplicationCreate
 from .status_rules import APPLY, REVIEW, decide_status
+from .textclean import tidy
 
 ACTIONS = ("approve", "reassign", "dismiss")
+BULK_ACTIONS = ("create", "dismiss")
+GROUPS = ("answer", "duplicate", "unconfirmed", "other")
+_DRAFT_FIELDS = ("company", "role", "location", "platform", "job_ref", "contact", "status", "date_applied")
 _TZ = ZoneInfo(DISPLAY_TZ)
 
 
@@ -128,14 +143,115 @@ def attach_changes(app: dict[str, Any], email: dict[str, Any] | None, suggested_
     return changes
 
 
+def _one_of_many(item: dict[str, Any]) -> bool:
+    return bool((item.get("payload") or {}).get("source_message_id"))
+
+
+def _email_of(store: Store, item: dict[str, Any]) -> dict[str, Any] | None:
+    mid = emails_repo.item_message_id(item)
+    return store.get_email(mid) if mid else None
+
+
 def _attach(store: Store, item: dict[str, Any], app_code: str | None) -> dict[str, Any]:
     app = _app_or_fail(store, app_code)
-    email = store.get_email(item["gmail_message_id"]) if item.get("gmail_message_id") else None
+    email = _email_of(store, item)
     suggested = (item.get("payload") or {}).get("suggested_status")
-    row = _write(store, app, attach_changes(app, email, suggested))
-    if email is not None:
+    changes = attach_changes(app, email, suggested)
+    if _one_of_many(item):
+        changes.pop("gmail_thread_ids", None)
+    row = _write(store, app, changes)
+    if email is not None and not _one_of_many(item):
         store.link_email(email["gmail_message_id"], app["app_code"])
     return row
+
+
+def _create(store: Store, item: dict[str, Any], application: dict[str, Any]) -> dict[str, Any]:
+    email = _email_of(store, item)
+    data = dict(application)
+    if email:
+        if email.get("gmail_thread_id") and not _one_of_many(item):
+            data["gmail_thread_ids"] = [email["gmail_thread_id"]]
+        if email.get("direction") != "out" and email.get("classification") in HUMAN_REPLY_CLASSES:
+            # Created from a rejection or a reply: that mail is the latest thing that happened to it.
+            if email.get("summary"):
+                data.setdefault("latest_reply_summary", email["summary"])
+            if received := _local_date(email.get("received_at")):
+                data["last_update_date"] = max(str(data.get("last_update_date") or ""), received.isoformat())
+    row = store.insert_app(data)
+    if email is not None and not _one_of_many(item):
+        store.link_email(email["gmail_message_id"], row["app_code"])
+    return row
+
+
+# ---- what the page shows ----------------------------------------------------------------------------------------
+
+
+def group_of(item: dict[str, Any]) -> str:
+    """The group the sync gave the item, else (items written before there were groups) derived from what it is."""
+    payload = item.get("payload") or {}
+    if payload.get("group") in GROUPS:
+        return payload["group"]
+    if item["type"] == "unmatched_email" and (item.get("app_code") or payload.get("classification") in
+                                              ("Interview", "Assessment", "Recruiter Reply")):
+        return "answer"
+    return "other"
+
+
+def can_create(item: dict[str, Any]) -> bool:
+    """A draft complete enough to be created without opening the form."""
+    draft = (item.get("payload") or {}).get("draft") or {}
+    return item["type"] == "new_application" and all(str(draft.get(k) or "").strip() for k in ("company", "role"))
+
+
+def stored_email_view(item: dict[str, Any], email: dict[str, Any] | None) -> dict[str, Any]:
+    """The e-mail as far as it was stored: the summary, never a body (none is kept)."""
+    email, payload = email or {}, item.get("payload") or {}
+    return {
+        "subject": mask_codes(tidy(email.get("subject") or payload.get("subject")) or ""),
+        "from": email.get("from_address") or payload.get("from"),
+        "received_at": email.get("received_at") or payload.get("received_at"),
+        "text": mask_codes(tidy(email.get("summary") or payload.get("summary")) or ""),
+        "source": "summary",
+    }
+
+
+def application_from_draft(item: dict[str, Any], today: date) -> dict[str, Any]:
+    """The application a complete draft describes, checked like one typed into the form."""
+    if not can_create(item):
+        raise ReviewError("Open this one: the draft has no company or no role.")
+    payload = item.get("payload") or {}
+    data = {k: v for k in _DRAFT_FIELDS if (v := payload["draft"].get(k))}
+    received = _local_date(payload.get("received_at"))
+    data.setdefault("date_applied", (received or today).isoformat())
+    data.setdefault("last_update_date", data["date_applied"])
+    try:
+        return ApplicationCreate(**data).model_dump(mode="json", exclude_none=True)
+    except ValidationError as e:
+        fields = ", ".join(sorted({str(err["loc"][0]) for err in e.errors() if err["loc"]}))
+        raise ReviewError(f"Open this one: the draft's {fields} cannot be saved as it is.") from e
+
+
+def bulk(store: Store, ids: list[int], action: str, *, today: date) -> list[dict[str, Any]]:
+    """Create or dismiss several items. Each stands alone: one that cannot be done stays open and says why."""
+    if action not in BULK_ACTIONS:
+        raise ReviewError(f"action must be one of {BULK_ACTIONS}")
+    results = []
+    for item_id in dict.fromkeys(ids):
+        try:
+            application = None
+            if action == "create":
+                item = store.get_item(item_id)
+                if item is not None and item["status"] == "open":
+                    application = application_from_draft(item, today)
+            out = resolve(store, item_id, "approve" if action == "create" else "dismiss", application=application)
+            results.append({"id": item_id, "ok": True, "status": out["status"], "app_code": out["app_code"], "error": None})
+        except ReviewError as e:
+            results.append({"id": item_id, "ok": False, "status": None, "app_code": None, "error": str(e)})
+        except Exception as e:  # noqa: BLE001 - one item must not stop the others; type and location only in the log
+            eid = logs.failure("bulk review", e)
+            results.append({"id": item_id, "ok": False, "status": None, "app_code": None,
+                            "error": f"Could not be saved (error {eid})."})
+    return results
 
 
 # ---- the one entry point ---------------------------------------------------------------------------------------
@@ -168,7 +284,7 @@ def resolve(
         row = _attach(store, item, app_code)
         status = "reassigned"
     elif kind == "unmatched_email":
-        row = _attach(store, item, app_code or payload.get("suggested_app_code"))
+        row = _attach(store, item, app_code or payload.get("suggested_app_code") or item.get("app_code"))
         status = "approved"
     elif kind == "blocked_status_change":
         app = _app_or_fail(store, item.get("app_code"))
@@ -192,19 +308,13 @@ def resolve(
     elif kind == "new_application":
         if not application:
             raise ReviewError("Fill in the new application first.")
-        email = store.get_email(item["gmail_message_id"]) if item.get("gmail_message_id") else None
-        data = dict(application)
-        if email and email.get("gmail_thread_id"):
-            data["gmail_thread_ids"] = [email["gmail_thread_id"]]
-        row = store.insert_app(data)
-        if email is not None:
-            store.link_email(email["gmail_message_id"], row["app_code"])
+        row = _create(store, item, application)
         status = "approved"
     else:
         raise ReviewError(f"Unknown item type {kind}.")
 
     if not store.close_item(item_id, status):
         raise ReviewError("This item was resolved elsewhere a moment ago.", 409)
-    if item.get("gmail_message_id"):
-        store.clear_needs_review_if_done(item["gmail_message_id"])
+    if mid := emails_repo.item_message_id(item):
+        store.clear_needs_review_if_done(mid)
     return {"item_id": item_id, "status": status, "app_code": row["app_code"] if row else None, "application": row}

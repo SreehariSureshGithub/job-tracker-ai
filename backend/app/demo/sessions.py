@@ -106,6 +106,7 @@ RULES = [
     ("extract", "POST", re.compile(r"^/extract-job/?$"), 30, 3600),
     ("write", "PATCH", re.compile(r"^/applications/"), 120, 3600),
     ("resolve", "POST", re.compile(r"^/review/\d+/resolve/?$"), 60, 3600),
+    ("bulk", "POST", re.compile(r"^/review/bulk/?$"), 30, 3600),
 ]
 ALL_REQUESTS = ("all", 240, 60)          # per visitor, per minute
 PER_IP = ("ip", 600, 60)                 # per address, per minute (many tabs / many visitor ids)

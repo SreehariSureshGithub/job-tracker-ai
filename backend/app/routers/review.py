@@ -3,10 +3,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import review
+from .. import gmail, logs, review
 from ..auth import require_user
+from ..config import get_settings
 from ..db import get_client
+from ..emails_repo import item_message_id
 from ..logic import today_local
+from ..mail_text import MAX_BODY_CHARS, clean_body, mask_codes
 from ..schemas import ApplicationCreate
 from ..textclean import tidy
 from .applications import computed_after_write
@@ -18,9 +21,9 @@ _APP_COLS = "app_code,company,role,status,status_locked,platform,updated_at,last
 
 
 def open_items(client) -> list[dict[str, Any]]:
-    """Open review items, newest first, with the e-mail and the application(s) they refer to."""
+    """Open review items, newest first, with their group and the e-mail and the application(s) they refer to."""
     items = client.table("review_items").select("*").eq("status", "open").order("created_at", desc=True).limit(500).execute().data
-    mids = sorted({i["gmail_message_id"] for i in items if i.get("gmail_message_id")})
+    mids = sorted({m for i in items if (m := item_message_id(i))})
     emails = {e["gmail_message_id"]: e for e in client.table("emails").select(_EMAIL_COLS).in_("gmail_message_id", mids).execute().data} if mids else {}
     codes = set()
     for i in items:
@@ -33,10 +36,11 @@ def open_items(client) -> list[dict[str, Any]]:
         related = [apps[c] for c in dict.fromkeys(
             c for c in [i.get("app_code"), p.get("suggested_app_code"), p.get("similar_app_code"), *(p.get("candidates") or [])] if c
         ) if c in apps]
-        em = emails.get(i.get("gmail_message_id"))
+        em = emails.get(item_message_id(i))
         if em:
             em = {**em, "summary": tidy(em.get("summary")), "subject": tidy(em.get("subject"))}
-        out.append({**i, "email": em, "applications": related})
+        out.append({**i, "group": review.group_of(i), "deadline": p.get("deadline"), "can_create": review.can_create(i),
+                    "email": em, "applications": related})
     return out
 
 
@@ -44,15 +48,64 @@ def open_items(client) -> list[dict[str, Any]]:
 def list_review(_user: str = Depends(require_user)) -> dict[str, Any]:
     items = open_items(get_client())
     counts: dict[str, int] = {}
+    groups = dict.fromkeys(review.GROUPS, 0)
     for i in items:
         counts[i["type"]] = counts.get(i["type"], 0) + 1
-    return {"total": len(items), "counts": counts, "items": items}
+        groups[i["group"]] += 1
+    return {"total": len(items), "counts": counts, "groups": groups, "items": items}
 
 
 @router.get("/count")
 def count_review(_user: str = Depends(require_user)) -> dict[str, int]:
     res = get_client().table("review_items").select("id", count="exact").eq("status", "open").limit(1).execute()
     return {"open": int(res.count or 0)}
+
+
+class Bulk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[int] = Field(min_length=1, max_length=500)
+    action: Literal["create", "dismiss"]
+
+
+@router.post("/bulk")
+def bulk_resolve(body: Bulk, _user: str = Depends(require_user)) -> dict[str, Any]:
+    """Create the complete drafts, or dismiss, several items at once. The answer says what happened to each."""
+    results = review.bulk(review.SupabaseReviewStore(get_client()), body.ids, body.action, today=today_local())
+    done = sum(r["ok"] for r in results)
+    return {"results": results, "done": done, "failed": len(results) - done}
+
+
+def _from_gmail(client, message_id: str) -> dict[str, Any]:
+    """One message, read-only, cleaned the way the sync reads it, codes masked. Nothing is stored."""
+    from ..mail_templates import body_text, is_known_sender
+
+    creds = gmail.get_credentials(client, get_settings())
+    meta, body = gmail.GmailSource(gmail.gmail_service(creds)).fetch_full([message_id])[message_id]
+    read = body_text if is_known_sender(meta.from_header) else clean_body
+    return {
+        "subject": mask_codes(meta.subject),
+        "from": meta.from_header,
+        "received_at": meta.received_at.isoformat(),
+        "text": mask_codes(read(body.text, body.html))[:MAX_BODY_CHARS],
+        "source": "gmail",
+    }
+
+
+@router.get("/{item_id}/email")
+def item_email(item_id: int, _user: str = Depends(require_user)) -> dict[str, Any]:
+    """The e-mail behind a review item, to read beside the form. If Gmail cannot give it, the stored summary."""
+    client = get_client()
+    store = review.SupabaseReviewStore(client)
+    item = store.get_item(item_id)
+    if item is None:
+        raise HTTPException(404, "Review item not found.")
+    message_id = item_message_id(item)
+    if message_id and not get_settings().demo_mode:  # the demo has no Gmail, only its seed text
+        try:
+            return _from_gmail(client, message_id)
+        except Exception as e:  # noqa: BLE001 - disconnected, deleted, rate-limited, unreadable: all the same here
+            logs.failure("reading one e-mail from Gmail", e)
+    return review.stored_email_view(item, store.get_email(message_id) if message_id else None)
 
 
 class Resolve(BaseModel):

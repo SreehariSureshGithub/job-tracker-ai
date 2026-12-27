@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from .actions import follow_ups_due
 from .constants import DISPLAY_TZ
+from .emails_repo import item_message_id
 from .logic import is_import_created
 from .senders import sender_is_human
 from .textclean import tidy
@@ -75,7 +76,7 @@ def build_notifications(
     closed_at = closed_at or {}
     out: list[dict[str, Any]] = []
     # An e-mail waiting in Needs review is shown once, as its review item (which names the sender), not twice.
-    under_review = {r["gmail_message_id"] for r in review_items if r.get("gmail_message_id")}
+    under_review = {m for r in review_items if (m := item_message_id(r))}
     for e in emails:
         if e["gmail_message_id"] in under_review:
             continue
@@ -106,7 +107,8 @@ def build_notifications(
         out.append({
             "id": f"review:{r['id']}",
             "kind": "review",
-            "title": _REVIEW_TITLES.get(r["type"], "Needs review") + (
+            "title": ("Needs your answer" if app and r["type"] == "unmatched_email" else
+                      _REVIEW_TITLES.get(r["type"], "Needs review")) + (
                 f" · {app['company']}" if app else (f" · {_sender(p.get('from'))}" if p.get("from") else "")),
             "detail": tidy(p.get("subject")) or tidy(r.get("reason")),
             "at": r.get("created_at"),
