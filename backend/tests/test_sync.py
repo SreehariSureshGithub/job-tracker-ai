@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from app import sync
+from app import intake, sync
 from app.applications_repo import WRITABLE_COLUMNS
 from app.constants import PLATFORMS, STATUSES
 from app.gmail import MailBody, MailMeta, MailRef
@@ -122,6 +122,12 @@ class FakeStore:
 
     def count_pending(self):
         return sum(1 for e in self.emails.values() if e["summary_source"] == "pending")
+
+    def items_about(self, message_id):
+        return [dict(r) for r in self.review if message_id in (r["gmail_message_id"], r["payload"].get("source_message_id"))]
+
+    def thread_apps(self, thread_id):
+        return sorted({e["app_code"] for e in self.emails.values() if e["gmail_thread_id"] == thread_id and e["app_code"]})
 
     def app_emails(self, app_code, thread_ids):
         return [e for e in self.emails.values() if e["app_code"] == app_code or e["gmail_thread_id"] in thread_ids]
@@ -243,7 +249,11 @@ def test_never_regresses_a_more_advanced_status():
     store = FakeStore([app("APP-001", "Globex", status="Interview Scheduled", threads=["t1"], by="user")])
     run(store, FakeSource([mail("m1", "t1", "hr@globex.example", "Hi", "We have decided to move to assessment: please do the HackerRank challenge.")]))
     assert store.apps["APP-001"]["status"] == "Interview Scheduled"
-    assert store.review == []  # stale suggestion: silently ignored
+    assert not any("status" in changes for _, changes, _ in store.updates)
+    # the lower status is not even suggested; the challenge itself still waits for an answer
+    (item,) = store.review
+    assert item["type"] == "unmatched_email" and item["app_code"] == "APP-001" and item["payload"]["group"] == "answer"
+    assert "suggested_status" not in item["payload"]
 
 
 def test_rejection_after_an_interview_the_user_set_asks_instead_of_overwriting():
@@ -394,13 +404,30 @@ def test_confirmation_for_a_different_role_at_the_same_company_is_not_linked():
     assert item["payload"]["draft"]["company"] == "Globex"
 
 
+# The plain part of each board's confirmation, with every row its layout has.
+LINKEDIN_SENT = ("Your application was sent to Globex\n\nAI Engineer\nGlobex \u00b7 Dubai, United Arab Emirates (On-site)\n"
+                 "Applied on November 24, 2026\n")
+INDEED_SENT = "Application submitted\nAI Engineer\nGlobex - Dubai\nThe following items were sent to Globex. Good luck!\n\u2022 Application\n"
+
+
 def test_confirmation_for_the_same_role_is_linked_and_the_thread_remembered():
     store = FakeStore([app("APP-001", "Globex", role="AI Engineer", date_applied="2026-11-22")])  # two days before the mail
     run(store, FakeSource([mail("m1", "zzz", "LinkedIn <jobs-noreply@linkedin.com>",
-                                "Sam, your application was sent to Globex",
-                                "Your application was sent to Globex. AI Engineer, Dubai.")]))
+                                "Sam, your application was sent to Globex", LINKEDIN_SENT)]))
     assert store.emails["m1"]["app_code"] == "APP-001"
-    assert store.apps["APP-001"]["gmail_thread_ids"] == ["zzz"]
+    assert store.apps["APP-001"]["gmail_thread_ids"] == ["zzz"] and store.review == []
+
+
+@pytest.mark.parametrize("sender,subject,body", [
+    ("LinkedIn <jobs-noreply@linkedin.com>", "Sam, your application was sent to Globex", "Your application was sent to Globex. AI Engineer, Dubai."),
+    ("Indeed <indeedapply@indeed.com>", "Indeed Application: AI Engineer", "Your application has been submitted to Globex."),
+])
+def test_a_confirmation_with_parts_of_its_layout_missing_writes_nothing_and_asks(sender, subject, body):
+    before = app("APP-001", "Globex", date_applied="2026-11-22", platform="Indeed" if "indeed" in sender else "LinkedIn")
+    store = FakeStore([before])
+    run(store, FakeSource([mail("m1", "zzz", sender, subject, body)]))
+    assert store.apps == {"APP-001": before} and store.emails["m1"]["app_code"] is None
+    assert len(store.review) == 1 and "APP-001" in repr(store.review[0]["payload"])
 
 
 def test_summary_never_starts_with_separator_lines():
@@ -433,7 +460,7 @@ def test_one_bad_email_does_not_stop_the_sync_and_holds_the_cursor_back():
     store = FakeStore([app("APP-001", "Globex", threads=["t1", "t2"])])
     src = FakeSource([mail("m1", "t1", "hr@globex.example", "x", REJECT, at="2026-11-23T08:00:00+00:00"),
                       mail("m2", "t2", "hr@globex.example", "y", REJECT, at="2026-11-24T08:00:00+00:00")])
-    original = sync.clean_body
+    original = intake.clean_body
 
     def flaky(text, html):
         if text == "boom":
@@ -441,11 +468,11 @@ def test_one_bad_email_does_not_stop_the_sync_and_holds_the_cursor_back():
         return original(text, html)
 
     src.mails["m1"] = (src.mails["m1"][0], "boom", [])
-    sync.clean_body = flaky
+    intake.clean_body = flaky
     try:
         events, done = run(store, src)
     finally:
-        sync.clean_body = original
+        intake.clean_body = original
     assert any(e["type"] == "warning" for e in events)
     assert "m2" in store.emails and "m1" not in store.emails
     assert done["summary"]["errors"] == 1
@@ -566,8 +593,8 @@ def test_hirevue_invite_is_not_auto_promoted_to_interview_scheduled():
 def test_confirmation_naming_an_already_tracked_company_raises_no_review_item():
     store = FakeStore([app("APP-001", "Globex", platform="Indeed", date_applied="2026-11-22")])
     run(store, FakeSource([mail("m1", "zzz", "Indeed <indeedapply@indeed.com>", "Indeed Application: AI Engineer",
-                                "Your application has been submitted to Globex.")]))
-    assert store.review == []
+                                INDEED_SENT)]))
+    assert store.review == [] and store.emails["m1"]["app_code"] == "APP-001" and len(store.apps) == 1
 
 
 @pytest.mark.parametrize("platform,sender,subject,body", [

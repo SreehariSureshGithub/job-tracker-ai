@@ -314,7 +314,8 @@ def test_the_seed_looks_like_a_seven_week_search(seeded):
     iv = upcoming_interviews(apps, NOW)
     assert len(iv["timed"]) == 2 and len(iv["untimed"]) == 1
     assert sum(a["status_locked"] for a in apps) == 2
-    assert Counter(r["status"] for r in seeded.tables["review_items"])["open"] == 3
+    waiting = [r for r in seeded.tables["review_items"] if r["status"] == "open"]
+    assert len(waiting) == 6 and {r["payload"].get("group") for r in waiting} >= {"answer", "duplicate", "unconfirmed"}
     assert len(seeded.tables["emails"]) > 100 and len(seeded.tables["activity_log"]) > 100
     assert {"claude", "app", "user"} <= {l["actor"] for l in seeded.tables["activity_log"]}
 

@@ -7,6 +7,8 @@ from phase1_support import (
     APPLIED_ON, FIX, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, new_apps, run_sync, stated, substitute, tracked, unchanged,
 )
 
+from app import sync
+
 COMPANY, ROLE = "Palm Circuit", "AI Engineer"
 
 
@@ -102,8 +104,10 @@ EMPLOYER = ["workable", "ashby", "teamtailor", "oracle"]
 PLATFORM = {"indeed": "Indeed", "naukrigulf": "Naukrigulf"}
 
 
-def end(kind, before):
+def end(kind, before, *, last_sync=None):
     db = MemDB(before)
+    if last_sync:
+        sync.SupabaseStore(db).set_state(sync.KEY_LAST_SYNC, {"at": last_sync})
     run_sync(db, [fixture_msg(CONFIRMATIONS[kind], "m1")])
     return db, endings(db, "m1", before)
 
@@ -120,7 +124,8 @@ def test_a_new_job_is_created(kind, state):
 @pytest.mark.parametrize("kind", BOARD)
 def test_within_three_days_on_the_same_platform_it_is_the_confirmation_of_that_application(kind, applied):
     before = [tracked(1, COMPANY, ROLE, applied=applied, platform=PLATFORM.get(kind, "LinkedIn"))]
-    db, ends = end(kind, before)
+    # synced before: a first run would start at the only application's date, which is after the mail in the last case
+    db, ends = end(kind, before, last_sync="2026-12-09T06:00:00+00:00")
     assert ends == {"attached"} and db.emails["m1"]["app_code"] == "APP-001" and "t-m1" in db.apps["APP-001"]["gmail_thread_ids"]
 
 

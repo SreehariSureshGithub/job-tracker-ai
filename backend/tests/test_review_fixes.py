@@ -7,7 +7,7 @@ from test_backfill import OLD_SENT, store_after_a_sync_that_predates_sent_mail
 from test_outbound import APPLIED, GLOBEX, followup
 from test_sync import FakeSource, FakeStore, app, mail, run
 
-from app import emails_repo, sync
+from app import emails_repo, intake, sync
 from app.gemini import GeminiClient, parse_result
 from app.matcher import build_index, match_email, norm_company, prefilter
 from app.prompting import known_names, redact
@@ -133,8 +133,8 @@ def test_a_sync_cut_short_after_a_follow_up_still_gets_it_counted_next_time(monk
 
 def test_one_failing_email_elsewhere_does_not_block_follow_up_counting(monkeypatch):
     store = FakeStore([GLOBEX(), app("APP-002", "Initech", threads=["other"])])
-    original = sync.clean_body
-    monkeypatch.setattr(sync, "clean_body", lambda t, h: (_ for _ in ()).throw(RuntimeError("boom")) if t == "BOOM" else original(t, h))
+    original = intake.clean_body
+    monkeypatch.setattr(intake, "clean_body", lambda t, h: (_ for _ in ()).throw(RuntimeError("boom")) if t == "BOOM" else original(t, h))
     poison = mail("bad", "other", "hr@initech.example", "Hi", "BOOM", at="2026-11-20T08:00:00+00:00")
     _, done = run(store, FakeSource([APPLIED, followup("s1", 14), poison]))
     assert done["summary"]["errors"] == 1
@@ -144,8 +144,8 @@ def test_one_failing_email_elsewhere_does_not_block_follow_up_counting(monkeypat
 
 def test_a_failing_email_on_the_applications_own_thread_holds_its_count_back(monkeypatch):
     store = FakeStore([GLOBEX()])
-    original = sync.clean_body
-    monkeypatch.setattr(sync, "clean_body", lambda t, h: (_ for _ in ()).throw(RuntimeError("boom")) if t == "BOOM" else original(t, h))
+    original = intake.clean_body
+    monkeypatch.setattr(intake, "clean_body", lambda t, h: (_ for _ in ()).throw(RuntimeError("boom")) if t == "BOOM" else original(t, h))
     reply = mail("r1", "t0", "hr@globex.example", "Re: Application", "BOOM", at="2026-11-13T08:00:00+00:00")  # might close the window
     run(store, FakeSource([APPLIED, followup("s1", 12), reply, followup("s2", 18)]))
     assert store.apps["APP-001"]["follow_up_count"] == 0 and store.state[sync.KEY_FU_DIRTY]["codes"] == ["APP-001"]

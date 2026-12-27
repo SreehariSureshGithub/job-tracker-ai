@@ -101,9 +101,19 @@ def test_an_automated_recruiter_reply_never_earns_a_link_by_company():
 def test_rejections_and_interviews_from_mailers_still_count():
     """Only 'Recruiter Reply' needs a person; an ATS no-reply rejection is still a rejection."""
     apps = [app("APP-001", "Globex", threads=["t1"])]
-    store, _, _, _ = go(apps, [mail("m1", "t1", "no-reply@greenhouse-mail.io", "Update", "Unfortunately we will not be moving forward.",
-                                    at="2026-11-24T08:00:00+00:00")], [])
-    assert store.apps["APP-001"]["status"] == "Rejected"
+    said = "Thank you for applying for the AI Engineer position at Globex. Unfortunately we will not be moving forward."
+    store, _, _, _ = go(apps, [mail("m1", "t1", "no-reply@greenhouse-mail.io", "Update", said, at="2026-11-24T08:00:00+00:00")], [])
+    assert store.apps["APP-001"]["status"] == "Rejected" and store.review == []
+
+
+def test_a_rejection_from_a_mailer_that_names_no_company_is_asked_not_lost():
+    """An unexpected layout may not write, even on the application's own thread: it is suggested there instead."""
+    store, _, _, _ = go([app("APP-001", "Globex", threads=["t1"])],
+                        [mail("m1", "t1", "no-reply@greenhouse-mail.io", "Update", "Unfortunately we will not be moving forward.",
+                              at="2026-11-24T08:00:00+00:00")], [])
+    assert store.apps["APP-001"]["status"] == "Waiting for Reply"
+    (item,) = store.review
+    assert (item["type"], item["app_code"], item["payload"]["suggested_status"]) == ("blocked_status_change", "APP-001", "Rejected")
 
 
 # ---- the prompt --------------------------------------------------------------------------------------------------
