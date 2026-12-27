@@ -59,6 +59,33 @@ def is_noise_local(local: str) -> bool:
     return bool(NOISE_LOCAL.match(local))
 
 
+# Something being sold or published that uses the words of a hiring process: coaching, courses, apps, newsletters.
+_ADVERT = tuple(
+    re.compile(x, re.I)
+    for x in (
+        r"\b(save|get) \d+ ?%|\b\d+ ?% off\b",
+        r"\bupgrade to\b|\bfree trial\b|\bsubscribe (now|today)\b",
+        r"\b(enrol|enroll|sign up|register) (now|today|before|by)\b",
+        r"\bour ([\w-]+ ){0,3}(course|coach|coaching|webinar|bootcamp|masterclass|e-?book|app|tool|blog)\b",
+        r"\bmock interviews?\b|\b(practi[cs]e|ace) (your|every|the) ([\w-]+ ){0,2}(interview|answers|test)|\brehearse\b",
+        r"\b(this|next) (week|month)['\u2019]s (issue|edition)\b|\bin this (issue|edition)\b|\bnewsletter\b",
+        r"\bwe(['\u2019]ve| have)? (just )?launched\b|\bintroducing\b",
+    )
+)
+# an employer talks about your application, whatever else the mail promotes
+_ABOUT_YOURS = re.compile(
+    r"\byour (job )?(application|candidacy)\b|\byou(['\u2019]ve| have)? applied\b|\b(position|role) (at|with)\b|"
+    r"\binvit(e|ing|ed) you (to|for)\b",
+    re.I,
+)
+
+
+def is_advert(text: str | None) -> bool:
+    """Two signs of selling, and nothing about an application of yours."""
+    said = text or ""
+    return sum(bool(rx.search(said)) for rx in _ADVERT) >= 2 and not _ABOUT_YOURS.search(said)
+
+
 # A delivery notice is the mail system talking, not the employer. Only a permanent failure means "not delivered": a
 # delay notice says it is still being tried.
 _DAEMON_LOCAL = re.compile(r"^(mailer-?daemon|postmaster|microsoftexchange[0-9a-f]*)$")

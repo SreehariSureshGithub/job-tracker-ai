@@ -10,7 +10,7 @@ from datetime import date, datetime
 from .classifier import Classification, asks_something, classify
 from .mail_templates import JobEvent, body_text, extract, is_known_sender
 from .mail_templates.base import same_name
-from .mail_templates.wording import from_subject, role_and_company, tidy_name
+from .mail_templates.wording import MUST_FILL, company_name, from_subject, role_and_company, says, tidy_name
 from .mail_text import MAX_BODY_CHARS, clean_body, delivers_a_code, mask_codes
 from .matcher import domain_of, split_from
 from .noise import is_bounce, looks_job_related
@@ -94,7 +94,7 @@ def _stated_names(subject: str, text: str) -> tuple[str | None, str | None]:
     role, company = role_and_company(text)
     subject_role, subject_company = from_subject(subject)
     if m := _SENT_TO.search(subject):
-        subject_company = subject_company or tidy_name(m.group(1))
+        subject_company = subject_company or company_name(m.group(1))
     if m := _INDEED_SUBJECT.search(subject):
         subject_role = subject_role or tidy_name(m.group(1))
     role, subject_role = stated_name(role), stated_name(subject_role)
@@ -155,6 +155,7 @@ def read_mail(
             jobs = [JobEvent(CLASS_EVENT[cls.classification], company=company, role=role)]
     return Reading(
         "rules", name, False, jobs, found.deadline if found else None, cls, body, asks=asks,
-        action_needed=asks or cls.classification in ("Interview", "Assessment"),
+        action_needed=asks or cls.classification in ("Interview", "Assessment")
+        or (cls.classification == "Recruiter Reply" and says(body, MUST_FILL)),
         needs_ai=not sure and cls.classification != "Irrelevant",
     )

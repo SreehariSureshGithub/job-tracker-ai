@@ -42,13 +42,33 @@ _ACKNOWLEDGED = re.compile(
     r"\byour (job )?application (for [^\n]{1,160}? )?(was|has been) (successfully )?(submitted|received)\b",
     re.I,
 )
+# somebody else has the job, or nobody can get it any more
+_OTHER = r"(?:someone else|somebody else|(?:another|a different|an alternative) (?:candidate|applicant|person|individual)|other (?:candidate|applicant)s?)"
+TAKEN = re.compile(
+    rf"\b(?:chos(?:e|en)|select(?:ed)?|identified|appoint(?:ed)?|hir(?:e|ed|ing)|prefer(?:red)?|picked|offer(?:ed)?|gave|given|awarded|"
+    rf"(?:go|going|gone|went) (?:with|to)|pursu(?:e|ing))\b(?:(?!\byou\b)[^.!?]){{0,40}}?\b{_OTHER}\b|"
+    rf"\b{_OTHER} (?:has|have|was|were) (?:now )?(?:been )?(?:chosen|selected|identified|appointed|hired|offered|accepted)\b|"
+    r"\b(?:identified|selected|chosen|found) (?:an? )?(?:candidate|applicant|person)s? (?:whose|who|with)\b[^.!?]{0,80}?"
+    r"\b(?:closer|better|more (?:closely|relevant|suited|suitable)|stronger)\b|"
+    r"\b(?:our|the) (?:preferred|chosen|successful|selected) (?:candidate|applicant) (?:has )?accepted\b|"
+    r"\b(?:position|role|job|vacancy|opening|post) (?:is|was|has|have) (?:now |already |since )?(?:been )?(?:now |since )?filled\b|"
+    r"\b(?:we|they) (?:have )?(?:now |already )?filled (?:the|this) (?:position|role|vacancy|opening|post)\b",
+    re.I,
+)
+# something you have to hand in before the application goes on
+MUST_FILL = re.compile(
+    r"\b(?:you (?:must|need to|have to|will need to|are required to)|(?:applicants|candidates) (?:are required to|must|need to)|"
+    r"until you)\b[^.!?]{0,60}?\b(?:fill (?:in|out)|complete|submit|sign|upload|return)\b[^.!?]{0,80}?\b(?:form|questionnaire|declaration)\b",
+    re.I,
+)
 # bad news in words we do not know well enough to call it: never to be taken for a plain acknowledgement
 _DOUBT = re.compile(
     r"\b(unfortunately|we regret)\b(?![^.!?]*\b(respond|reply|feedback)\b)|\bunsuccessful\b|\bdecided not\b|\b(other|another) (candidate|applicant)s?\b|"
-    r"\bsomeone else\b|\bnot (to )?tak(e|ing) your application (any )?(further|forward)\b|\bnot a (match|fit)\b",
+    r"\bsomeone else\b|\bnot (to )?tak(e|ing) your application (any )?(further|forward)\b|\bnot a (match|fit)\b|"
+    r"\bno longer (hiring|recruiting)\b|\b(position|role|vacancy) (has been|was|is now) (closed|cancelled|canceled|withdrawn)\b",
     re.I,
 )
-_CONDITION = re.compile(r"\b(if|should|unless|whether|in case)\b", re.I)
+_CONDITION = re.compile(r"\b(if|should|unless|whether|in case|once)\b", re.I)
 
 
 def sentences(prose: str) -> Iterator[str]:
@@ -62,11 +82,11 @@ def says(prose: str, rx: re.Pattern) -> bool:
 
 
 def what_happened(prose: str) -> str | None:
-    if says(prose, _REJECTED):
+    if says(prose, _REJECTED) or says(prose, TAKEN):
         return "rejected"
     if says(prose, _DOUBT):
         return None
-    for event, rx in (("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW)):
+    for event, rx in (("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW), ("message", MUST_FILL)):
         if says(prose, rx):
             return event
     if says(prose, _ASKS):
@@ -92,7 +112,7 @@ _ROLE = [
 ]
 _NOT_A_ROLE = re.compile(r"^(same|position|role|this|that|the|your|our|a|an)\b", re.I)
 
-_END = r"(?=[.!?]+(?:\s+(?!(?:Ltd|LLC|Inc|FZ|FZE|FZCO|Limited|L\.L\.C)\b)|$)| and (?:for|we|your)\b|$)"
+_END = r"(?=[.!?]+(?:\s+(?!(?:Ltd|LLC|Inc|FZ|FZE|FZCO|Limited|L\.L\.C)\b)|$)| and (?:for|we|your|our)\b|$)"
 _NOT_A_NAME = r"(?!(?:the|our|this|that|these|a|an|your|us|opportunities|joining|employment|working)\b)"
 _AT_AFTER_ROLE = re.compile(rf"^(?: {_NOUN})?(?: here)? (?:at|with) {_NOT_A_NAME}(?P<company>.+?){_END}")
 _COMPANY = [
@@ -119,6 +139,19 @@ _SUBJECT = [
     )
 ]
 _ABBREVIATION = re.compile(r"\b(Co|Inc|Ltd|Pvt|L\.L\.C)$")
+_TITLE = re.compile(
+    r"^(head of|director of|vp|vice president|chief|senior|junior|sr\.?|jr\.?|trainee|intern|lead|principal|assistant|associate|graduate)\b|"
+    r"\b(accountant|administrator|advis[eo]r|agent|analyst|architect|assistant|associate|auditor|buyer|cashier|chef|clerk|consultant|"
+    r"controller|coordinator|designer|developer|director|driver|editor|electrician|engineer|executive|foreman|intern|manager|mechanic|"
+    r"nurse|officer|operator|pharmacist|planner|programmer|receptionist|recruiter|representative|scientist|secretary|specialist|"
+    r"strategist|supervisor|surveyor|teacher|technician|trainee|writer)\b",
+    re.I,
+)
+_FIRM = re.compile(
+    r"\b(ltd|llc|l\.l\.c|inc|limited|gmbh|fze|fzco|plc|corp|company|group|holdings?|consult(ing|ancy)|solutions|services|bank|"
+    r"university|studios?|labs?|technologies)\b",
+    re.I,
+)
 
 
 def tidy_name(name: str | None) -> str | None:
@@ -127,11 +160,18 @@ def tidy_name(name: str | None) -> str | None:
     return name[:200] or None
 
 
+def company_name(name: str | None) -> str | None:
+    """What stands where a company is expected, unless it is a job title: "thank you for applying to Senior Accountant".
+    No name is better than a wrong one."""
+    name = tidy_name(name)
+    return None if name and _TITLE.search(name) and not _FIRM.search(name) else name
+
+
 def _company(match: re.Match, sentence: str) -> str | None:
     name = match.group("company")
     if _ABBREVIATION.search(name) and sentence[match.end("company") :].startswith("."):
         name += "."
-    return tidy_name(name)
+    return company_name(name)
 
 
 def role_and_company(prose: str) -> tuple[str | None, str | None]:
@@ -155,7 +195,7 @@ def role_and_company(prose: str) -> tuple[str | None, str | None]:
 def from_subject(subject: str) -> tuple[str | None, str | None]:
     for rx in _SUBJECT:
         if m := rx.search(subject.strip()):
-            return tidy_name(m.groupdict().get("role")), tidy_name(m.group("company"))
+            return tidy_name(m.groupdict().get("role")), company_name(m.group("company"))
     return None, None
 
 

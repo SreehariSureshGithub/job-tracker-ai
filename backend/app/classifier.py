@@ -8,7 +8,8 @@ not sure and the email should go to the AI fallback (step 6) - or wait as 'pendi
 import re
 from dataclasses import dataclass, field
 
-from .noise import is_delivery_notice, is_noise_domain, is_noise_local, split_sender
+from .mail_templates.wording import MUST_FILL, TAKEN
+from .noise import is_advert, is_delivery_notice, is_noise_domain, is_noise_local, split_sender
 
 CONFIDENT = 0.8  # at/above this, rules alone decide
 
@@ -45,7 +46,6 @@ _RULES: dict[str, list[tuple[str, float]]] = {
         (r"will not (be )?(mov(e|ing)|proceed(ing)?) forward", 0.92),
         ("not selected", 0.90),
         ("did not select", 0.90),
-        ("other candidates", 0.85),
         ("pursue other candidates", 0.92),
         ("regret to inform", 0.92),
         ("unfortunately", 0.65),  # on its own it is often boilerplate ("unfortunately we cannot reply to everyone")
@@ -142,12 +142,24 @@ _RULES: dict[str, list[tuple[str, float]]] = {
 }
 
 _COMPILED = {cls: [(_rx(p), w, p) for p, w in rules] for cls, rules in _RULES.items()}
+# the two wordings the templates read too
+_COMPILED["Rejection"].append((TAKEN, 0.92, "somebody else has the job"))
+_COMPILED["Recruiter Reply"] = [(MUST_FILL, 0.92, "a form you must fill in")]
 
 # Assessment vendors: mail from them is an assessment regardless of wording.
 _ASSESSMENT_DOMAINS = ("hirevue", "hackerrank", "codility", "codesignal", "testgorilla", "mettl")
 # A sentence containing one of these is hypothetical ("if you are shortlisted we will schedule an interview").
 _CONDITIONAL = re.compile(r"\b(if|in case|in the event|unless|whether|should (you|we)|once)\b", re.I)
-_DOWNGRADED = {"Rejection", "Interview", "Assessment"}
+# a step that will come in a mail of its own is announced here, not asked for
+_LATER = re.compile(
+    r"(\bwill\b|'ll\b)[^.!?]*?\b(follow (separately|shortly|later|soon)|in due course|(in|by) (a )?(separate|another|follow[- ]?up|later) (e-?mail|message|mail)|"
+    r"(another|a separate|a second|a follow[- ]?up) (e-?mail|message|mail|invitation))\b",
+    re.I,
+)
+_ASKED_NOW = re.compile(
+    r"\b(invit(e|ing) you|you are invited|we would like|your availability|please (complete|book|schedule|choose|select|share|confirm))\b", re.I
+)
+_DOWNGRADED = {"Rejection", "Interview", "Assessment", "Recruiter Reply"}
 _CONDITIONAL_WEIGHT = 0.55
 _CONFIRMING_DOMAINS = ("linkedin.com", "indeed.com", "indeedapply.com")
 
@@ -209,10 +221,12 @@ def _scan(text: str) -> dict[str, list[tuple[float, str]]]:
     for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text):
         if not sentence.strip():
             continue
-        conditional = bool(_CONDITIONAL.search(sentence))
+        conditional = bool(_CONDITIONAL.search(sentence) or (_LATER.search(sentence) and not _ASKED_NOW.search(sentence)))
         for cls, rules in _COMPILED.items():
             for rx, w, p in rules:
                 if rx.search(sentence):
+                    if conditional and rx is TAKEN:  # "if the position is filled ..." says nothing at all
+                        continue
                     if conditional and cls in _DOWNGRADED:
                         w = min(w, _CONDITIONAL_WEIGHT)
                     key = (cls, p)
@@ -248,6 +262,8 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
     if is_delivery_notice(from_address):  # whatever it quotes, the mail system is not answering the application
         return Classification("Irrelevant", 0.95, hits=["delivery-notice"])
     text = f"{subject or ''}\n\n{body or ''}"  # blank line: the subject is its own sentence
+    if is_advert(text):
+        return Classification("Irrelevant", 0.9, hits=["advert"])
     found = _scan(text)
     domain = sender_domain(from_address)
 
