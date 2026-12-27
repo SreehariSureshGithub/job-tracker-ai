@@ -8,7 +8,7 @@ not sure and the email should go to the AI fallback (step 6) - or wait as 'pendi
 import re
 from dataclasses import dataclass, field
 
-from .mail_templates.wording import MUST_FILL, TAKEN
+from .mail_templates.wording import CLOSED, MUST_FILL, TAKEN, says
 from .noise import is_advert, is_delivery_notice, is_noise_domain, is_noise_local, split_sender
 
 CONFIDENT = 0.8  # at/above this, rules alone decide
@@ -295,6 +295,8 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
                 return Classification(top_cls, 0.5, conflict=True, hits=hits)
             return Classification(top_cls, top_score, hits=hits)
         # Only boilerplate: LinkedIn/Indeed saying the application went out is a Confirmation, an ATS an Auto-ack.
+        if says(text, CLOSED):  # thanks for applying to a job that is gone is not just an acknowledgement
+            return Classification("Unknown", 0.5, hits=hits)
         top_cls, top_score = max(employer_strong.items(), key=lambda kv: kv[1])
         on_board = any(domain == d or domain.endswith("." + d) for d in _CONFIRMING_DOMAINS)
         cls = "Application Confirmation" if (on_board or top_cls == "Application Confirmation") else "Auto-ack"

@@ -61,14 +61,20 @@ MUST_FILL = re.compile(
     r"until you)\b[^.!?]{0,60}?\b(?:fill (?:in|out)|complete|submit|sign|upload|return)\b[^.!?]{0,80}?\b(?:form|questionnaire|declaration)\b",
     re.I,
 )
+# the job itself is gone: bad news, though no decision about you
+CLOSED = re.compile(
+    r"\bno longer (hiring|recruiting|looking to fill)\b|"
+    r"\b(position|role|vacancy|job|opening) (has (now )?been|have been|was|is now) (closed|cancelled|canceled|withdrawn)\b|"
+    r"\b(we have|we['\u2019]ve|we) (now )?(closed|cancelled|canceled|withdrawn) (the|this) (position|role|vacancy|job|opening)\b",
+    re.I,
+)
 # bad news in words we do not know well enough to call it: never to be taken for a plain acknowledgement
 _DOUBT = re.compile(
     r"\b(unfortunately|we regret)\b(?![^.!?]*\b(respond|reply|feedback)\b)|\bunsuccessful\b|\bdecided not\b|\b(other|another) (candidate|applicant)s?\b|"
-    r"\bsomeone else\b|\bnot (to )?tak(e|ing) your application (any )?(further|forward)\b|\bnot a (match|fit)\b|"
-    r"\bno longer (hiring|recruiting)\b|\b(position|role|vacancy) (has been|was|is now) (closed|cancelled|canceled|withdrawn)\b",
+    r"\bsomeone else\b|\bnot (to )?tak(e|ing) your application (any )?(further|forward)\b|\bnot a (match|fit)\b",
     re.I,
 )
-_CONDITION = re.compile(r"\b(if|should|unless|whether|in case|once)\b", re.I)
+_CONDITION = re.compile(r"\b(if|should|unless|whether|in case|in the event|once)\b", re.I)
 
 
 def sentences(prose: str) -> Iterator[str]:
@@ -84,7 +90,7 @@ def says(prose: str, rx: re.Pattern) -> bool:
 def what_happened(prose: str) -> str | None:
     if says(prose, _REJECTED) or says(prose, TAKEN):
         return "rejected"
-    if says(prose, _DOUBT):
+    if says(prose, _DOUBT) or says(prose, CLOSED):
         return None
     for event, rx in (("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW), ("message", MUST_FILL)):
         if says(prose, rx):

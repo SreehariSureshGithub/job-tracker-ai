@@ -33,7 +33,7 @@ def _removed(attrs: dict, style: dict[str, str]) -> bool:
     """The element and everything in it is not shown, whatever its children say."""
     clipped = "hidden" in style.get("overflow", "") and any(_ZERO.fullmatch(style.get(x, "")) for x in ("max-height", "height"))
     off_page = style.get("position") in ("absolute", "fixed") and any(_FAR_OFF.fullmatch(style.get(x, "")) for x in ("left", "top"))
-    return ("hidden" in attrs or clipped or off_page or style.get("display") == "none" or style.get("mso-hide") == "all"
+    return ("hidden" in attrs or clipped or off_page or style.get("display") == "none"
             or bool(_ZERO.fullmatch(style.get("opacity", ""))) or bool(_FAR_OFF.fullmatch(style.get("text-indent", ""))))
 
 

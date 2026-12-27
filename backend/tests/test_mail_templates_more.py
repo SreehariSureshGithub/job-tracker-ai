@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from app.mail_templates import extract
+from app.intake import read_mail
+from app.mail_templates import body_text, extract
 from app.mail_text import clean_body
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "mail_templates_more.json").read_text(encoding="utf-8"))["emails"]
@@ -51,3 +52,19 @@ def test_a_footer_under_a_heading_gives_way_to_the_html():
     html = page(["Your application was viewed by Copper Finch", "Great job getting noticed."])
     assert "getting noticed" in clean_body(plain, html)
     assert clean_body(plain, None)  # no HTML: the plain part is all there is
+
+
+@pytest.mark.parametrize("sentence", ["The position has been closed.", "This role was cancelled.", "We have withdrawn this vacancy.",
+                                      "We are no longer hiring for this."])
+@pytest.mark.parametrize("sender", ["no-reply@us.greenhouse-mail.io", "Copper Finch <no-reply@copperfinch.example>"])
+def test_a_job_that_is_gone_is_neither_an_acknowledgement_nor_a_rejection(sentence, sender):
+    said = f"Thank you for applying for the Data Engineer position at Copper Finch. {sentence}"
+    reading = read_mail(sender, "Your application to Copper Finch", said, None)
+    assert reading.classification.classification == "Unknown" and reading.needs_ai and not reading.jobs
+    hypothetical = f"Thank you for applying for the Data Engineer position at Copper Finch. If so, or if it is closed: {sentence.lower()}"
+    assert read_mail(sender, "Your application to Copper Finch", hypothetical, None).classification.classification == "Auto-ack"
+
+
+def test_text_hidden_from_outlook_only_is_read():
+    html = '<html><body><p>One more step.</p><a style="mso-hide:all">Complete the additional step</a></body></html>'
+    assert "Complete the additional step" in body_text(None, html)
