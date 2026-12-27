@@ -95,6 +95,12 @@ _IF = re.compile(
 )
 # a turn in the sentence: whatever it looked like, it goes on to say something else
 _TURN = re.compile(r"\b(but|however|yet(?<!not yet)|although|though|instead|sorry|regret\w*|unfortunately)\b", re.I)
+# a goodbye that sends you elsewhere is how many a "no" is said; only a plain closing wish says nothing
+_FAREWELL = re.compile(
+    r"\b(wish(es|ing)?|good luck|best of luck|all the best)\b[^.!?]{0,80}?"
+    r"\b(job (search|hunt)|your (\w+ )?search|future|career|elsewhere|endeavou?rs?)\b",
+    re.I,
+)
 # they cannot answer everybody: a note about them, with its own "unfortunately" and "but"
 _TO_EVERYBODY = re.compile(
     r"^(?!.*\b(further|forward|proceed\w*|progressing|continu\w+|filled|closed|rejected|declined)\b)"
@@ -214,6 +220,8 @@ def _no_sentence(text: str) -> bool:
 
 def _understood(sentence: str) -> bool:
     text = _OPENING.sub("", sentence.strip())
+    if _FAREWELL.search(text):
+        return False
     if not re.search(r"[^\W\d_]", text) or _TO_EVERYBODY.search(text):
         return True
     if _TURN.search(text):
@@ -317,10 +325,19 @@ def tidy_name(name: str | None) -> str | None:
     return name if 0 < len(name) <= 120 else None
 
 
+# Where the sentence goes on after a name read from prose: at a verb, or where somebody starts to speak. "Acme, Inc."
+# and "Smith, Jones & Partners" hold none of these. Lower case only, so that a name like "Free Will" stays whole.
+_SENTENCE_GOES_ON = re.compile(
+    r"(?:^|\s+)(?=(?:is|are|was|were|has|have|had|will|would|can|could|may|might|shall|should)\b)|"
+    r",?\s+(?=(?:and|or|but|so) (?:I|I['\u2019]m|we|you|my|an?)\b)|"
+    r",\s*(?=(?:I|we|We|you|they|it|my|our|your|their|which|where|who|please)\b|an? [a-z])"
+)
+
+
 def company_name(name: str | None, sender: str = "") -> str | None:
     """What stands where a company is expected. A name the sender also carries is the company, whatever it says;
     otherwise a job title is no company ("thank you for applying to Senior Accountant"). No name beats a wrong one."""
-    name = tidy_name(name)
+    name = tidy_name(_SENTENCE_GOES_ON.split(name or "")[0])
     if not name or len(name.split()) > 12:
         return None
     squashed = re.sub(r"\W", "", name.lower())

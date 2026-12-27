@@ -9,7 +9,7 @@ import pytest
 
 from app.intake import read_mail
 from app.mail_templates import body_text, extract
-from app.mail_templates.wording import what_happened
+from app.mail_templates.wording import company_name, role_and_company, what_happened
 from app.mail_text import clean_body
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "mail_templates_more.json").read_text(encoding="utf-8"))["emails"]
@@ -156,3 +156,39 @@ def test_a_sentence_about_the_outcome_is_never_a_plain_acknowledgement(sentence)
 ])
 def test_the_second_half_of_a_sentence_is_read_too(text):
     assert what_happened(f"Thank you for applying to Copper Finch. We have received your application.\n{text}") != "acknowledged"
+
+
+@pytest.mark.parametrize("text,company", [
+    ("A career at Copper Finch is about seeing further.", "Copper Finch"),
+    ("Thank you for your interest in Copper Finch, we wish you a pleasant week.", "Copper Finch"),
+    ("I am applying to Copper Finch, and I am still keen.", "Copper Finch"),
+    ("I am applying to Copper Finch, or a junior seat on the same team.", "Copper Finch"),
+    ("Thank you for applying to Copper Finch, a leading maker of lamps.", "Copper Finch"),
+    ("Thank you for applying to Copper Finch and I hope you are well.", "Copper Finch"),
+    ("Thank you for applying to Copper Finch, Inc.", "Copper Finch, Inc."),
+    ("Thank you for applying to Finch, Lantern & Partners.", "Finch, Lantern & Partners"),
+    ("Thank you for applying to Free Will Studios.", "Free Will Studios"),
+])
+def test_a_company_name_ends_where_the_sentence_goes_on(text, company):
+    assert role_and_company(text)[1] == company
+
+
+def test_a_name_that_is_all_sentence_is_no_name():
+    assert company_name("is about to change") is None
+
+
+@pytest.mark.parametrize("wish", [
+    "We wish you success in your job search.", "We wish you all the best for your future.",
+    "Wishing you every success in your career.", "We wish you the best of luck elsewhere.", "Good luck with your search.",
+])
+def test_a_goodbye_that_sends_you_elsewhere_is_left_undecided(wish):
+    assert what_happened(f"Thank you for applying to Copper Finch. We have received your application. {wish}") is None
+
+
+@pytest.mark.parametrize("wish", ["We wish you a great week.", "Wishing you success,", "Good luck!", "All the best,"])
+def test_a_plain_closing_wish_says_nothing(wish):
+    assert what_happened(f"Thank you for applying to Copper Finch. We have received your application.\n{wish}") == "acknowledged"
+
+
+def test_a_stated_rejection_stays_one_whatever_it_wishes():
+    assert what_happened("Thank you for applying. We will not be moving forward. We wish you success in your job search.") == "rejected"
