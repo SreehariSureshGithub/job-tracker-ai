@@ -75,19 +75,36 @@ def item_message_id(item: dict[str, Any]) -> str | None:
     return item.get("gmail_message_id") or (item.get("payload") or {}).get("source_message_id")
 
 
-def _items_without_message_id(client, *, only_open: bool) -> list[dict[str, Any]]:
+def item_message_ids(item: dict[str, Any]) -> list[str]:
+    """Every e-mail an item is about: its own, then the others about the same job (payload.related, see folding.py)."""
+    related = [r["id"] for r in (item.get("payload") or {}).get("related") or []]
+    return list(dict.fromkeys(m for m in [item_message_id(item), *related] if m))
+
+
+def _items(client, cols: str, *, only_open: bool) -> list[dict[str, Any]]:
     def query():
-        q = client.table(REVIEW).select("id,gmail_message_id,payload").is_("gmail_message_id", "null")
+        q = client.table(REVIEW).select(cols)
         return (q.eq("status", "open") if only_open else q).order("id")
 
     return _all_pages(query)
 
 
+def open_review_items(client) -> list[dict[str, Any]]:
+    return _items(client, "*", only_open=True)
+
+
+def update_review_item(client, item_id: int, fields: dict[str, Any]) -> bool:
+    """Change an OPEN item: another e-mail about its job arrived, or its job is on the list now. False when it was
+    resolved meanwhile: what you decided is never rewritten."""
+    res = client.table(REVIEW).update(_clean(fields)).eq("id", item_id).eq("status", "open").execute()
+    return bool(res.data)
+
+
 def clear_needs_review_if_done(client, message_id: str) -> None:
     """Unmark the e-mail once no open item is about it. It is dealt with then: no later sync reads it for the AI again,
     which is what keeps a dismissed item from coming back."""
-    still = client.table(REVIEW).select("id").eq("gmail_message_id", message_id).eq("status", "open").limit(1).execute().data
-    if still or any(item_message_id(i) == message_id for i in _items_without_message_id(client, only_open=True)):
+    open_ = _items(client, "id,gmail_message_id,payload", only_open=True)
+    if any(message_id in item_message_ids(i) for i in open_):
         return
     client.table(EMAILS).update({"needs_review": False}).eq("gmail_message_id", message_id).execute()
     client.table(EMAILS).update({"summary_source": "rules"}).eq("gmail_message_id", message_id).eq("summary_source", "pending").execute()
@@ -95,10 +112,8 @@ def clear_needs_review_if_done(client, message_id: str) -> None:
 
 def items_about(client, message_id: str) -> list[dict[str, Any]]:
     """Every item of any status about one e-mail, including those that can only name it in the payload."""
-    cols = "id,type,status,app_code,gmail_message_id,payload"
-    by_id = client.table(REVIEW).select(cols).eq("gmail_message_id", message_id).execute().data
-    rest = _all_pages(lambda: client.table(REVIEW).select(cols).is_("gmail_message_id", "null").order("id"))
-    return [*by_id, *(i for i in rest if item_message_id(i) == message_id)]
+    items = _items(client, "id,type,status,app_code,gmail_message_id,payload", only_open=False)
+    return [i for i in items if message_id in item_message_ids(i)]
 
 
 def thread_apps(client, thread_id: str) -> list[str]:
@@ -130,20 +145,26 @@ def close_review_item(client, item_id: int, status: str) -> bool:
     return bool(res.data)
 
 
+def answered_by(item: dict[str, Any], mails: dict[str, dict[str, Any]], thread_id: str, before_iso: str) -> bool:
+    """Is a sent mail on `thread_id` at `before_iso` your answer to this item? The thread must carry one of its e-mails,
+    and nothing about the job may have arrived after you wrote. `mails`: the stored rows, by message id."""
+    if not (item["type"] == "unmatched_email" and item.get("app_code") and (item.get("payload") or {}).get("group") == "answer"):
+        return False
+    about = [r for m in item_message_ids(item) if (r := mails.get(m)) and r.get("received_at")]
+    before = datetime.fromisoformat(before_iso)
+    return (any(r["gmail_thread_id"] == thread_id for r in about)
+            and all(datetime.fromisoformat(r["received_at"]) < before for r in about))
+
+
 def open_answer_items(client, thread_id: str, before_iso: str) -> list[dict[str, Any]]:
     """Open "needs an answer" items about mail of an application that had arrived on this thread by `before_iso`."""
-    items = [
-        i for i in client.table(REVIEW).select("*").eq("type", "unmatched_email").eq("status", "open").execute().data
-        if i.get("app_code") and (i.get("payload") or {}).get("group") == "answer" and item_message_id(i)
-    ]
-    if not items:
+    items = client.table(REVIEW).select("*").eq("type", "unmatched_email").eq("status", "open").execute().data
+    mids = sorted({m for i in items if i.get("app_code") for m in item_message_ids(i)})
+    if not mids:
         return []
-    mids = sorted({item_message_id(i) for i in items})
     rows = client.table(EMAILS).select("gmail_message_id,gmail_thread_id,received_at").in_("gmail_message_id", mids).execute().data
-    before = datetime.fromisoformat(before_iso)
-    asked = {r["gmail_message_id"] for r in rows
-             if r["gmail_thread_id"] == thread_id and r.get("received_at") and datetime.fromisoformat(r["received_at"]) < before}
-    return [i for i in items if item_message_id(i) in asked]
+    mails = {r["gmail_message_id"]: r for r in rows}
+    return [i for i in items if answered_by(i, mails, thread_id, before_iso)]
 
 
 def close_answer_items(client, thread_id: str, before_iso: str) -> int:
@@ -152,22 +173,22 @@ def close_answer_items(client, thread_id: str, before_iso: str) -> int:
     for item in open_answer_items(client, thread_id, before_iso):
         if close_review_item(client, item["id"], "approved"):
             closed += 1
-            clear_needs_review_if_done(client, item_message_id(item))
+            for message_id in item_message_ids(item):
+                clear_needs_review_if_done(client, message_id)
     return closed
 
 
 def unfinished_emails(client, limit: int) -> list[dict[str, Any]]:
-    """Stored as needing review but no item of any status carries their id: the run died between the two writes. The
-    item carrying the id is written last (an e-mail naming several jobs has others that only name it in the payload),
-    and a dismissed item is still an item, so what you dismissed never comes back."""
+    """Stored as needing review but no item of any status carries their id or lists them as related: the run died
+    between the two writes. The item carrying the id is written last (an e-mail naming several jobs has others that only
+    name it in the payload), and a dismissed item is still an item, so what you dismissed never comes back."""
     rows = _all_pages(lambda: client.table(EMAILS).select("*").eq("needs_review", True).order("gmail_message_id"))
     if not rows:
         return []
     named: set[str] = set()
-    ids = [r["gmail_message_id"] for r in rows]
-    for i in range(0, len(ids), _CHUNK):
-        res = client.table(REVIEW).select("gmail_message_id").in_("gmail_message_id", ids[i : i + _CHUNK]).execute()
-        named.update(r["gmail_message_id"] for r in res.data)
+    for item in _items(client, "gmail_message_id,payload", only_open=False):
+        named.add(item.get("gmail_message_id"))
+        named.update(r["id"] for r in (item.get("payload") or {}).get("related") or [])
     return sorted((r for r in rows if r["gmail_message_id"] not in named), key=lambda r: r.get("received_at") or "")[:limit]
 
 

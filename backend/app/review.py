@@ -21,6 +21,9 @@ One e-mail can name several applications. Each of its items then carries payload
 also carry gmail_message_id), and resolving one never links the e-mail or its thread to an application: they belong to
 all of its jobs, and the next such e-mail would be pulled into one of them.
 
+One item can also be about several e-mails on one job (payload.related, see folding.py). Resolving it covers them all:
+they are linked to the application it ends on, and none of them is left waiting.
+
 Nothing is ever deleted; a resolved item keeps its payload with status approved / reassigned / dismissed.
 """
 from datetime import date, datetime
@@ -33,6 +36,7 @@ from . import applications_repo, emails_repo, logs
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
 from .constants import DISPLAY_TZ
 from .mail_text import mask_codes
+from .matcher import SAME, app_requisitions, compare_company, compare_role, confirms, requisitions
 from .schemas import ApplicationCreate
 from .status_rules import APPLY, REVIEW, decide_status
 from .textclean import tidy
@@ -59,6 +63,7 @@ class Store(Protocol):
     def get_app(self, app_code: str) -> dict[str, Any] | None: ...
     def update_app(self, app_code: str, changes: dict[str, Any], expected_updated_at: str) -> dict[str, Any] | None: ...
     def insert_app(self, data: dict[str, Any]) -> dict[str, Any]: ...
+    def all_apps(self) -> list[dict[str, Any]]: ...
 
 
 class SupabaseReviewStore:
@@ -92,6 +97,9 @@ class SupabaseReviewStore:
 
     def insert_app(self, data):
         return applications_repo.insert_application(self.c, data, actor="user")
+
+    def all_apps(self):
+        return applications_repo.fetch_all_applications(self.c)
 
 
 # ---- helpers ---------------------------------------------------------------------------------------------------
@@ -150,6 +158,17 @@ def _one_of_many(item: dict[str, Any]) -> bool:
 def _email_of(store: Store, item: dict[str, Any]) -> dict[str, Any] | None:
     mid = emails_repo.item_message_id(item)
     return store.get_email(mid) if mid else None
+
+
+def _cover(store: Store, item: dict[str, Any], app: dict[str, Any]) -> dict[str, Any]:
+    """The item's other e-mails go where the item went: linked to the application, their threads added to it."""
+    threads = list(app.get("gmail_thread_ids") or [])
+    for message_id in [r["id"] for r in (item.get("payload") or {}).get("related") or []]:
+        if email := store.get_email(message_id):
+            store.link_email(message_id, app["app_code"])
+            if (thread := email.get("gmail_thread_id")) and thread not in threads:
+                threads.append(thread)
+    return _write(store, app, {"gmail_thread_ids": threads}) if threads != list(app.get("gmail_thread_ids") or []) else app
 
 
 def _attach(store: Store, item: dict[str, Any], app_code: str | None) -> dict[str, Any]:
@@ -231,6 +250,21 @@ def application_from_draft(item: dict[str, Any], today: date) -> dict[str, Any]:
         raise ReviewError(f"Open this one: the draft's {fields} cannot be saved as it is.") from e
 
 
+def _already_listed(store: Store, application: dict[str, Any]) -> str | None:
+    """The application this one would be a second copy of. Ticking several drafts must not add one job twice: the same
+    company and title in the same days is that application. The same requisition number on another one needs a look."""
+    refs = requisitions(application.get("job_ref"), application.get("role"))
+    applied = date.fromisoformat(application["date_applied"])
+    for app in store.all_apps():
+        same = (compare_company(application["company"], app.get("company")) == SAME
+                and compare_role(application["role"], app.get("role")) == SAME)
+        if same and confirms(app, application.get("platform"), applied):
+            return app["app_code"]
+        if refs & app_requisitions(app):
+            raise ReviewError(f"{app['app_code']} has this requisition number: open this one.")
+    return None
+
+
 def bulk(store: Store, ids: list[int], action: str, *, today: date) -> list[dict[str, Any]]:
     """Create or dismiss several items. Each stands alone: one that cannot be done stays open and says why."""
     if action not in BULK_ACTIONS:
@@ -238,12 +272,14 @@ def bulk(store: Store, ids: list[int], action: str, *, today: date) -> list[dict
     results = []
     for item_id in dict.fromkeys(ids):
         try:
-            application = None
+            application, listed = None, None
             if action == "create":
                 item = store.get_item(item_id)
                 if item is not None and item["status"] == "open":
                     application = application_from_draft(item, today)
-            out = resolve(store, item_id, "approve" if action == "create" else "dismiss", application=application)
+                    listed = _already_listed(store, application)
+            step = "dismiss" if action == "dismiss" else "reassign" if listed else "approve"
+            out = resolve(store, item_id, step, app_code=listed, application=application)
             results.append({"id": item_id, "ok": True, "status": out["status"], "app_code": out["app_code"], "error": None})
         except ReviewError as e:
             results.append({"id": item_id, "ok": False, "status": None, "app_code": None, "error": str(e)})
@@ -316,8 +352,10 @@ def resolve(
     else:
         raise ReviewError(f"Unknown item type {kind}.")
 
+    if row is not None:
+        row = _cover(store, item, row)
     if not store.close_item(item_id, status):
         raise ReviewError("This item was resolved elsewhere a moment ago.", 409)
-    if mid := emails_repo.item_message_id(item):
+    for mid in emails_repo.item_message_ids(item):
         store.clear_needs_review_if_done(mid)
     return {"item_id": item_id, "status": status, "app_code": row["app_code"] if row else None, "application": row}

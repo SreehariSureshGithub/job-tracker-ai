@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Protocol
 from zoneinfo import ZoneInfo
 
-from . import applications_repo, emails_repo, state_repo
+from . import applications_repo, emails_repo, folding, state_repo
 from .ai import AiService
 from .classifier import Classification, classify
 from .constants import DISPLAY_TZ
@@ -76,6 +76,8 @@ class Store(Protocol):
     def unfinished_emails(self, limit: int) -> list[dict[str, Any]]: ...
     def items_about(self, message_id: str) -> list[dict[str, Any]]: ...
     def thread_apps(self, thread_id: str) -> list[str]: ...
+    def open_review_items(self) -> list[dict[str, Any]]: ...
+    def update_review_item(self, item_id: int, fields: dict[str, Any]) -> bool: ...
 
 
 class SupabaseStore:
@@ -146,6 +148,12 @@ class SupabaseStore:
     def thread_apps(self, thread_id):
         return emails_repo.thread_apps(self.c, thread_id)
 
+    def open_review_items(self):
+        return emails_repo.open_review_items(self.c)
+
+    def update_review_item(self, item_id, fields):
+        return emails_repo.update_review_item(self.c, item_id, fields)
+
 
 # ---- helpers ---------------------------------------------------------------------------------------------------
 
@@ -196,9 +204,14 @@ class Counters(dict):
         self.layouts[kind][domain] = self.layouts[kind].get(domain, 0) + 1
 
 
+def _storable(text: str | None) -> str | None:
+    """Postgres refuses the NUL character, so no write may carry one."""
+    return text.replace("\x00", "") if text else text
+
+
 def _read(idx: Index, meta: MailMeta, body: MailBody) -> Reading:
-    return read_mail(meta.from_header, meta.subject, body.text, body.html, received_at=meta.received_at,
-                     on_tracked_thread=meta.thread_id in idx.by_thread)
+    return read_mail(meta.from_header, meta.subject, _storable(body.text), _storable(body.html),
+                     received_at=meta.received_at, on_tracked_thread=meta.thread_id in idx.by_thread)
 
 
 def ai_priority(idx: Index, meta: MailMeta, reading: Reading) -> int | None:
@@ -234,9 +247,12 @@ def _named(payload: dict[str, Any]) -> tuple[str | None, str | None]:
     return draft.get("company"), draft.get("role")
 
 
-def _store_items(store: Store, meta: MailMeta, filed: Filed, *, several: bool, again: bool, counters: Counters) -> None:
+def _store_items(
+    store: Store, idx: Index, meta: MailMeta, filed: Filed, *, several: bool, again: bool, counters: Counters
+) -> None:
     """Only one open item per type and e-mail can carry the e-mail's id. So the items of an e-mail naming several jobs
-    name it in their payload, and only the last carries the id too: see emails_repo.unfinished_emails."""
+    name it in their payload, and only the last carries the id too: see emails_repo.unfinished_emails. Mail about one
+    job that already has an open item goes into that item (folding.py)."""
     review = filed.review
     if several and again:  # cut short last time: what was already asked is not asked twice
         asked = {job_key(*_named(i.get("payload") or {})) for i in store.items_about(meta.id)}
@@ -246,6 +262,8 @@ def _store_items(store: Store, meta: MailMeta, filed: Filed, *, several: bool, a
         if several:
             item.payload.update(source_message_id=meta.id, source_thread_id=meta.thread_id)
             mid = meta.id if n == len(review) - 1 else None
+        elif folding.place(store, idx, meta.id, item.type, item.app_code, item.payload, item.reason):
+            continue
         if store.create_review_item(item.type, app_code=item.app_code, gmail_message_id=mid, payload=item.payload,
                                     reason=item.reason):
             counters.bump("review_items")
@@ -275,7 +293,7 @@ def process_email(
     use_ai = ai is not None and reading.needs_ai
     if use_ai:
         cls = Classification(ai.classification, ai.confidence, hits=["ai"])
-        summary = mask_codes(ai.summary or "") or summary
+        summary = _storable(mask_codes(ai.summary or "")) or summary
     filed = file_mail(store, idx, meta, reading, cls, summary, ai=ai if use_ai else None, counters=counters, own=own,
                       can_create=can_create)
 
@@ -305,7 +323,7 @@ def process_email(
         store.insert_email(row)
     counters.bump("by_ai" if use_ai else "pending" if pending else "by_rules")
     counters.layout(meta, reading)
-    _store_items(store, meta, filed, several=len(jobs) > 1, again=existing, counters=counters)
+    _store_items(store, idx, meta, filed, several=len(jobs) > 1, again=existing, counters=counters)
 
     for entry in filed.away:
         away.append({"gmail_message_id": meta.id, "subject": mask_codes(meta.subject)[:160],
@@ -445,7 +463,8 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
         readings: dict[str, Any] = {}  # incoming: a Reading; sent: the cleaned text
         for m, b in items:
             try:
-                readings[m.id] = mask_codes(clean_body(b.text, b.html)) if m.is_sent else _read(idx, m, b)
+                m.subject = _storable(m.subject)
+                readings[m.id] = _storable(mask_codes(clean_body(b.text, b.html))) if m.is_sent else _read(idx, m, b)
             except Exception as e:  # one unreadable e-mail must not take the rest of the chunk with it
                 counters.bump("errors")
                 failed_threads.add(m.thread_id)

@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.db import get_client
 from app.folder_source import FolderSource
 from app.followups import follow_ups
+from app.matcher import split_from
 from scripts import repair_preview
 from scripts.cleanup_bad_thread_links import BAD_LINKS
 
@@ -59,10 +60,39 @@ class Recording:
         return out
 
 
+class Replayed:
+    """The mail an earlier pass opened, served again: no call to Gmail or the export."""
+
+    def __init__(self, opened: dict):
+        self.opened = opened
+
+    def profile_history_id(self):
+        return None
+
+    def list_refs(self, query):  # newest first, like Gmail
+        newest = sorted(self.opened.values(), key=lambda it: it[0].received_at, reverse=True)
+        return [gmail.MailRef(meta.id, meta.thread_id) for meta, _ in newest]
+
+    def metadata(self, ids):
+        return {i: self.opened[i][0] for i in ids if i in self.opened}
+
+    def fetch_full(self, ids):
+        return {i: self.opened[i] for i in ids if i in self.opened}
+
+
+def _own_address(opened: dict) -> str | None:
+    return next((split_from(meta.from_header)[1] for meta, _ in opened.values() if meta.is_sent), None)
+
+
 class DryRunStore(sync.SupabaseStore):
     def __init__(self, client, *, replay: bool, assume_cleaned: bool):
         super().__init__(ReadOnly(client))  # a write that is not overridden below cannot reach the database
         self.replay, self.assume_cleaned = replay, assume_cleaned
+        self.corrected: dict[str, dict] = {}  # {app_code: {column: value}} the repair preview applies to its copy
+        self._forget()
+
+    def _forget(self) -> None:
+        """Nothing planned yet."""
         self.would_update: list[tuple[str, dict, list[str], dict]] = []  # (code, changes, appended threads, before)
         self.would_email: list[dict] = []
         self.would_email_updates: list[tuple[str, dict]] = []
@@ -73,6 +103,14 @@ class DryRunStore(sync.SupabaseStore):
         self.apps: list[dict] = []
         self.orig_apps: dict[str, dict] = {}
         self._tick = 0
+
+    def replay_corrected(self, opened: dict, corrected: dict[str, dict]) -> list[dict]:
+        """The replay once more, on the applications as they will be once corrected, from the mail already opened.
+        Returns the run's warnings."""
+        self.corrected = corrected
+        self._forget()
+        return [e for e in sync.run_sync(self, Replayed(opened), own_address=_own_address(opened))
+                if e["type"] in ("warning", "error")]
 
     def schema_ready(self):  # a preview does not need the column
         return True
@@ -117,7 +155,24 @@ class DryRunStore(sync.SupabaseStore):
 
     def items_about(self, message_id):
         stored = [] if self.replay else super().items_about(message_id)
-        return [*stored, *(i for i in self.planned_items if emails_repo.item_message_id(i) == message_id)]
+        changed = {i["id"] for i in self.planned_items}
+        return [*(i for i in stored if i["id"] not in changed),
+                *(i for i in self.planned_items if message_id in emails_repo.item_message_ids(i))]
+
+    def open_review_items(self):
+        stored = [] if self.replay else super().open_review_items()
+        changed = {i["id"] for i in self.planned_items}
+        return self._still_open([*(i for i in stored if i["id"] not in changed), *self.planned_items])
+
+    def update_review_item(self, item_id, fields):  # NEVER write in a preview
+        if any(i == item_id for i, _ in self.would_close):
+            return False
+        item = next((i for i in self.planned_items if i["id"] == item_id), None)
+        if item is None:  # a stored item: what it would become is remembered, the row is not touched
+            item = next(i for i in super().open_review_items() if i["id"] == item_id)
+            self.planned_items.append(item)
+        item.update(fields)
+        return True
 
     def thread_apps(self, thread_id):
         stored = [] if self.replay else super().thread_apps(thread_id)
@@ -153,7 +208,9 @@ class DryRunStore(sync.SupabaseStore):
 
     def open_new_applications(self):
         stored = [] if self.replay else super().open_new_applications()
-        return self._still_open([*stored, *(i for i in self.planned_items if i["type"] == "new_application")])
+        changed = {i["id"] for i in self.planned_items}
+        return self._still_open([*(i for i in stored if i["id"] not in changed),
+                                 *(i for i in self.planned_items if i["type"] == "new_application")])
 
     def close_review_item(self, item_id, status):
         if any(i == item_id for i, _ in self.would_close):
@@ -163,14 +220,10 @@ class DryRunStore(sync.SupabaseStore):
 
     def close_answer_items(self, thread_id, before_iso):
         stored = [] if self.replay else emails_repo.open_answer_items(self.c, thread_id, before_iso)
-        threads = {e["gmail_message_id"]: e for e in self.would_email}
-        planned = [
-            i for i in self.planned_items
-            if i["type"] == "unmatched_email" and i["app_code"] and i["payload"].get("group") == "answer"
-            and (e := threads.get(emails_repo.item_message_id(i))) and e["gmail_thread_id"] == thread_id
-            and e["received_at"] < before_iso
-        ]
-        return sum(self.close_review_item(i["id"], "approved") for i in self._still_open([*stored, *planned]))
+        mails = {e["gmail_message_id"]: e for e in self.would_email}
+        planned = [i for i in self.planned_items if emails_repo.answered_by(i, mails, thread_id, before_iso)]
+        found = {i["id"]: i for i in [*stored, *planned]}
+        return sum(self.close_review_item(i["id"], "approved") for i in self._still_open(list(found.values())))
 
     def unfinished_emails(self, limit):
         return [] if self.replay else super().unfinished_emails(limit)
@@ -181,6 +234,7 @@ class DryRunStore(sync.SupabaseStore):
             for a in apps:
                 bad = set(BAD_LINKS.get(a["app_code"], []))
                 a["gmail_thread_ids"] = [t for t in a["gmail_thread_ids"] if t not in bad]
+        apps = [{**a, **self.corrected.get(a["app_code"], {})} for a in apps]
         self.apps = apps
         self.orig_apps = {a["app_code"]: dict(a) for a in apps}
         return apps

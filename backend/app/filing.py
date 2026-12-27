@@ -10,7 +10,7 @@ How much a reading may do:
   ask. From a sender nothing tracked points to, they only ask.
 """
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -20,14 +20,16 @@ from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification
 from .constants import DISPLAY_TZ
 from .emails_repo import item_message_id
 from .gmail import MailMeta
-from .intake import CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, stated_name
+from .intake import ACTION_EVENTS, CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, stated_name
 from .mail_templates import JobEvent
 from .mail_text import summarize
 from .matcher import (
-    DIFFERENT, SAME, Index, JobMatch, Match, compare_company, compare_role, confirms, domain_of, index_app, is_platform_sender,
-    match_email, match_job, norm_text, prefilter, role_matches, split_from,
+    CONFIRM_DAYS, DIFFERENT, SAME, Index, JobMatch, Match, app_requisitions, compare_company, compare_role, confirms, domain_of, index_app,
+    is_placeholder_company, is_platform_sender, match_email, match_job, norm_company, norm_text, other_number, prefilter,
+    requisitions, role_matches, split_from,
 )
 from .noise import is_delivery_notice
+from .schemas import SHORT_TEXT
 from .senders import sender_is_human
 from .status_rules import APPLY, REVIEW, decide_status, needs_status_actor
 from .trust import interview_time_is_plausible, sender_verified
@@ -141,9 +143,19 @@ def job_key(company: str | None, role: str | None) -> tuple[str, str]:
     return norm_text(company), norm_text(role)
 
 
+def _fits(job: JobEvent) -> JobEvent:
+    """Names no longer than the form takes."""
+    return replace(job, **{k: v[:SHORT_TEXT] for k in ("company", "role", "location", "job_ref") if (v := getattr(job, k))})
+
+
 def distinct_jobs(jobs: list[JobEvent]) -> list[JobEvent]:
-    """The same company and role named twice in one e-mail is one application."""
-    return list({job_key(j.company, j.role): j for j in jobs}.values())
+    """The same company and role named twice in one e-mail is one application, except at a hidden employer: two
+    "Confidential" jobs in one list are two."""
+    out: dict[Any, JobEvent] = {}
+    for n, job in enumerate(map(_fits, jobs)):
+        hidden = job.company and is_placeholder_company(norm_company(job.company))
+        out[n if hidden else job_key(job.company, job.role)] = job
+    return list(out.values())
 
 
 def template_summary(jobs: list[JobEvent], text: str) -> str:
@@ -277,14 +289,52 @@ def _close_drafts(m: _Mail, items: list[dict[str, Any]], app: dict[str, Any]) ->
 
 
 def _close_answered_drafts(m: _Mail, app: dict[str, Any]) -> None:
-    """A draft that is this application's own confirmation (same job, same days) has nothing left to ask."""
+    """A draft that is this application's own mail (same job, same days) no longer asks whether to add it. A
+    confirmation has nothing left to ask. A rejection is applied to the application first, and mail that waits for your
+    answer goes on waiting, now on the application: neither may be lost with the draft."""
     stale = []
     for item in _waiting_drafts(m, app.get("company"), app.get("role")):
-        draft = item["payload"]["draft"]
+        payload = item["payload"]
+        draft = payload["draft"]
         applied = draft.get("date_applied")
-        if applied and confirms(app, draft.get("platform"), date.fromisoformat(applied)):
+        if not (applied and confirms(app, draft.get("platform"), date.fromisoformat(applied))):
+            continue
+        verified = payload.get("group") != "unconfirmed"
+        if payload.get("event") == "rejected":
+            if verified and _take_rejection(m, app["app_code"], payload):
+                stale.append(item)
+        elif verified and (payload.get("group") == "answer" or payload.get("event") in ACTION_EVENTS):
+            _still_waits(m, item, m.idx.apps[app["app_code"]])
+        else:
             stale.append(item)
     _close_drafts(m, stale, app)
+
+
+def _take_rejection(m: _Mail, code: str, payload: dict[str, Any]) -> bool:
+    """A rejection that arrived before its application was added. False: it stays a question."""
+    app = m.idx.apps[code]
+    if app["status"] == "Rejected":
+        return True
+    actor = m.store.status_actor(code) if needs_status_actor(app["status"], "Rejected") else "app"
+    if decide_status(app["status"], "Rejected", locked=bool(app.get("status_locked")), updated_by=actor).action != APPLY:
+        return False
+    day = local_date(datetime.fromisoformat(payload["received_at"])).isoformat()
+    changes = {"status": "Rejected", "last_update_date": max(day, str(app.get("last_update_date") or "")[:10])}
+    if payload.get("summary"):
+        changes["latest_reply_summary"] = payload["summary"]
+    return _write(m, app, changes)
+
+
+def _still_waits(m: _Mail, item: dict[str, Any], app: dict[str, Any]) -> None:
+    """The draft's e-mail needs an answer: it becomes the application's "waits for you" item. The e-mail first, the item
+    last, as for a closed draft."""
+    payload = {k: v for k, v in item["payload"].items() if k != "draft"}
+    payload.update(group="answer", company=app["company"], role=app["role"])
+    mid = item_message_id(item)
+    if mid and not payload.get("source_message_id"):
+        m.store.update_email(mid, {"app_code": app["app_code"]})
+    m.store.update_review_item(item["id"], {"type": "unmatched_email", "app_code": app["app_code"], "payload": payload,
+                                            "reason": "Waits for your answer."})
 
 
 # ---- a complete template ---------------------------------------------------------------------------------------
@@ -295,9 +345,13 @@ def _from_template(m: _Mail) -> None:
     platform = platform_of(m.meta.from_header)
     m.summary = template_summary(jobs, m.reading.text)
     matched = False
+    taken: set[str] = set()  # applications this e-mail's earlier jobs are about
     for job in jobs:
         single = len(jobs) == 1
         match = _match_job_event(m, job, platform, single)
+        if match.app_code in taken and is_placeholder_company(norm_company(job.company)):
+            match = JobMatch("unclear", candidates=[match.app_code])  # two listed jobs of hidden employers are two
+        before = set(m.idx.apps)
         matched |= match.outcome == "attach"
         if len(jobs) > 1:
             m.summary = template_summary([job], m.reading.text)
@@ -309,23 +363,37 @@ def _from_template(m: _Mail) -> None:
             _not_tracked(m, job, platform, single)
         else:
             _which_one(m, job, platform, match)
+        taken |= set(m.idx.apps) - before | ({match.app_code} if match.outcome == "attach" else set())
     m.summary = template_summary(jobs, m.reading.text)
     m.counters.bump("matched" if matched else "irrelevant" if m.cls.classification == "Irrelevant" else "unmatched")
 
 
-def _names_differ(job: JobEvent, app: dict[str, Any]) -> bool:
-    return bool(job.company and compare_company(job.company, app.get("company")) == DIFFERENT) or bool(
-        job.role and compare_role(job.role, app.get("role")) == DIFFERENT)
+def _stated_refs(m: _Mail, job: JobEvent | None, single: bool = True) -> frozenset[str]:
+    """The requisition numbers the e-mail states for this job. A subject speaks for one job only."""
+    subject = m.meta.subject if single else None
+    return requisitions(job.job_ref, job.role, subject) if job else requisitions(subject=subject)
+
+
+def closes_a_later_attempt(job: JobEvent, app: dict[str, Any], drafts: list[dict[str, Any]]) -> bool:
+    """A rejection that says you applied on a day `app` was not applied on, while another attempt of about that day
+    waits in review: it is that attempt's, and never closes the earlier one."""
+    day = job.applied_on
+    if job.event != "rejected" or not day or confirms(app, app.get("platform"), day):
+        return False
+    return any(d.get("date_applied") and abs((date.fromisoformat(d["date_applied"]) - day).days) <= CONFIRM_DAYS
+               for d in drafts)
 
 
 def _match_job_event(m: _Mail, job: JobEvent, platform: str, single: bool) -> JobMatch:
-    """The tracked thread wins unless the template names another company or role: shared mailers put mail about
-    several jobs in one thread. "Applied" is always matched by name, since it is a claim about one attempt."""
-    if single and job.event != "applied":
-        on_thread = [c for c in m.idx.by_thread.get(m.meta.thread_id, []) if not _names_differ(job, m.idx.apps[c])]
-        if len(on_thread) == 1:
-            return JobMatch("attach", on_thread[0])
-    return match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received)
+    """A confirmation that states no day was sent on the day it arrived."""
+    found = match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received,
+                      refs=_stated_refs(m, job, single), thread=m.meta.thread_id if single else None,
+                      board=platform in _JOB_BOARDS)
+    if found.outcome == "attach" and job.event == "rejected":
+        drafts = [i["payload"]["draft"] for i in _waiting_drafts(m, job.company, job.role)]
+        if closes_a_later_attempt(job, m.idx.apps[found.app_code], drafts):
+            return JobMatch("unclear", candidates=[found.app_code])
+    return found
 
 
 def _draft(m: _Mail, job: JobEvent, platform: str, **extra: Any) -> dict[str, Any]:
@@ -341,7 +409,8 @@ def _draft(m: _Mail, job: JobEvent, platform: str, **extra: Any) -> dict[str, An
 
 
 def _about(job: JobEvent) -> dict[str, Any]:
-    return {"event": job.event, "company": job.company, "role": job.role}
+    number = {"job_ref": job.job_ref} if job.job_ref else {}
+    return {"event": job.event, "company": job.company, "role": job.role, **number}
 
 
 def _attach(m: _Mail, job: JobEvent, app: dict[str, Any], platform: str, single: bool) -> None:
@@ -372,9 +441,9 @@ def _attach(m: _Mail, job: JobEvent, app: dict[str, Any], platform: str, single:
     if is_reply and not older:
         more, item = _reply(m, app, proposed, m.payload("other", **_about(job)), trusted=True, off_thread_ai=False)
         changes.update(more)
-    if job.event == "rejected":
-        _close_answered_drafts(m, app)
     written = _write(m, app, changes)
+    if written and job.event in (*CONFIRMING_EVENTS, "rejected"):
+        _close_answered_drafts(m, m.idx.apps[code])  # also what a run cut short left open
     if is_reply and not older:
         if written and job.event != "rejected":
             item = _wait_for_you(m, code, item)
@@ -440,10 +509,11 @@ def _which_one(m: _Mail, job: JobEvent, platform: str, match: JobMatch) -> None:
     confirmation = job.event == "applied" or (job.event == "acknowledged" and bool(job.role))
     if match.outcome == "duplicate" or confirmation or not match.candidates:
         similar = match.app_code or next(iter(match.candidates), None)
-        group = "other" if not similar else "duplicate"
+        group = "other" if not similar else "answer" if job.event in ACTION_EVENTS else "duplicate"
         extra = {"draft": _draft(m, job, platform, **({"status": proposed} if proposed else {})),
                  "similar_app_code": similar, "candidates": match.candidates}
-        reason = (f"You may have applied to this again: it looks like {similar}." if match.outcome == "duplicate" else
+        reason = (f"It may be {similar}: {match.why}." if match.why else
+                  f"You may have applied to this again: it looks like {similar}." if match.outcome == "duplicate" else
                   "It may be an application you already have." if similar else "It could not be matched to an application.")
         type_ = "new_application"
     else:
@@ -487,8 +557,8 @@ def _from_broken_layout(m: _Mail) -> None:
             continue
         if confirming and _offer_as_new(m, job, platform, group, about, why):
             continue
-        match = match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received) \
-            if job and job.company else None
+        match = match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received,
+                          refs=_stated_refs(m, job, len(jobs) == 1)) if job and job.company else None
         if confirming or m.cls.is_human_reply or job or platform not in _JOB_BOARDS:
             found = match or match_email(m.idx, m.meta.thread_id, m.meta.from_header, m.meta.subject, m.reading.text)
             m.ask("unmatched_email",
@@ -506,7 +576,8 @@ def _offer_as_new(m: _Mail, job: JobEvent | None, platform: str, group: str, abo
         return False
     event = job.event if job else CLASS_EVENT.get(m.cls.classification)
     applied = (job.applied_on if job else None) or m.received
-    match = match_job(m.idx, draft["company"], draft["role"], platform, event=event, applied_on=applied)
+    match = match_job(m.idx, draft["company"], draft["role"], platform, event=event, applied_on=applied,
+                      refs=_stated_refs(m, job))
     other_role = late = False
     if match.outcome == "attach":
         app = m.idx.apps[match.app_code]
@@ -585,6 +656,13 @@ def _from_words(m: _Mail) -> None:
     app, role_conflict = resolve_link(idx, cls, match, meta, body, person, job.role if job else None)
     if unknown and match.method not in _STRONG_LINKS:
         app = None
+    # Another requisition number is another job: nothing is linked or suggested on the strength of the company alone.
+    refs = _stated_refs(m, job)
+    numbered = next((a["app_code"] for a in idx.apps.values() if refs & app_requisitions(a)), None)
+    if any(a and other_number(refs, a) for a in (app, role_conflict, idx.apps.get(match.app_code or ""))):
+        app, role_conflict, match = None, None, Match(numbered, "company_body" if numbered else "none")
+    elif app is None and numbered and cls.classification != "Irrelevant":
+        role_conflict, match = None, Match(numbered, "company_body")  # suggested, never acted on
     waits = human_reply and (cls.classification in ("Interview", "Assessment") or m.reading.action_needed
                              or bool(m.ai and m.ai.action_needed))
     about = {"company": job.company if job else None, "role": job.role if job else None,
