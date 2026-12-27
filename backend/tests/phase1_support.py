@@ -27,6 +27,8 @@ MAIL_AT = "2026-12-09T09:00:00+00:00"
 # ---- the answer key --------------------------------------------------------------------------------------------------
 
 KEY = json.loads((Path(__file__).parent / "fixtures" / "email_templates.json").read_text(encoding="utf-8"))["emails"]
+for _job in (j for f in KEY for j in f["expected"]["jobs"] if j["company"]):
+    _job["company"] = _job["company"].split("|")[0].strip()  # ruling 34 is younger than the key: a name is saved without its slogan
 FIX = {f["name"]: f for f in KEY}
 _FIXED_LAYOUTS = ("li_", "indeed_", "naukri_", "bayt_", "workable_")
 FIXED = [f for f in KEY if f["expected"]["template"].startswith(_FIXED_LAYOUTS)]  # the brief's 19
@@ -388,12 +390,38 @@ def counting_ai(classification="Interview", confidence=0.99, summary="They invit
 # ---- running it ------------------------------------------------------------------------------------------------------
 
 
+def requisitions(app):
+    """The requisition numbers an application row states, in its reference ("H10475", "Oracle Recruiting req. 12345") or its role. Never in
+    the notes: a phone number or a salary there is not one."""
+    said = re.findall(r"\b[a-z]{0,4}-?\d{3,}", str(app.get("job_ref") or "").lower())
+    said += [n for n in re.findall(r"\d{4,}", app.get("role") or "") if not re.fullmatch(r"(19|20)\d\d", n)]
+    return {re.sub(r"\W", "", n) for n in said}
+
+
+def created_twice(db, before):
+    """Ruling 29: each application added since `before` (rows or codes) that is another one's job, by company and role or by requisition number."""
+    from app.matcher import SAME, compare_company, compare_role
+
+    old = {a if isinstance(a, str) else a["app_code"] for a in before}
+    out = []
+    for a in (a for c, a in db.apps.items() if c not in old):
+        for b in db.apps.values():
+            if b["app_code"] in old or b["app_code"] < a["app_code"]:  # every pair once
+                names = compare_company(a["company"], b["company"]) == SAME and compare_role(a["role"], b["role"]) == SAME
+                if names or requisitions(a) & requisitions(b):
+                    out.append(f"{a['app_code']} {a['company']} | {a['role']} is {b['app_code']} {b['company']} | {b['role']}")
+    return out
+
+
 def run_sync(db, mails, *, ai=None, now=NOW):
-    """One whole sync. Fails the test when an e-mail raised inside it: the sync only turns that into a warning."""
+    """One whole sync. Fails the test when an e-mail raised inside it (the sync only turns that into a warning), and when it added an
+    application that was already there: that must hold after every sync of every test."""
+    before = list(db.apps)
     source = mails if isinstance(mails, Mailbox) else Mailbox(mails)
     events = list(sync.run_sync(sync.SupabaseStore(db), source, own_address="me@example.com", now=now, ai=ai))
     assert events[-1]["type"] == "done", events[-1]
     assert not [e for e in events if e["type"] == "warning"], events
+    assert not created_twice(db, before)
     return events[-1]
 
 

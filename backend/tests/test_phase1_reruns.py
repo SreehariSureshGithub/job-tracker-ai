@@ -4,7 +4,7 @@ import copy
 
 import pytest
 from phase1_support import (
-    FIX, KEY, NOW, Killed, Mailbox, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, stated, substitute, tracked,
+    FIX, KEY, NOW, Killed, Mailbox, MemDB, counting_ai, created_twice, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, stated, substitute, tracked,
 )
 
 from app import review, sync
@@ -183,6 +183,7 @@ def test_a_sync_killed_between_any_two_writes_is_finished_by_the_next_one():
         db.kill_after = None
         run_sync(db, mails())
         got = state(db)
+        assert not created_twice(db, apps()), f"killed after write {n}"
         for part in want:
             lost = [x for x in want[part] if want[part].count(x) > got[part].count(x)]
             extra = [x for x in got[part] if got[part].count(x) > want[part].count(x)]
