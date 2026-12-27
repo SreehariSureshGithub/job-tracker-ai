@@ -3,14 +3,17 @@ from datetime import date
 
 import pytest
 
-from phase1_support import MemDB, run_sync
-from test_phase1_fixes_tracking import FULL, REF, ROLE, amber, oracle
+from phase1_support import FIX, MemDB, fixture_msg, msg, run_sync, sent_msg, substitute, tracked
+from test_phase1_fixes_tracking import FULL, OTHER_NAME, REF, ROLE, amber, oracle
 
+from app import review
 from app.demo.store import DemoDB
 from app.followups import mail_facts
+from app.mail_templates import JobEvent
 from app.matcher import build_index, compare_company, compare_role, match_job, requisitions
 from app.noise import is_bounce
 from app.sync import SupabaseStore
+from scripts import repair_preview
 from scripts.sync_dry_run import DryRunStore
 
 
@@ -303,3 +306,44 @@ def test_a_reference_ending_in_a_letter_is_read_alike_wherever_it_stands(subject
 @pytest.mark.parametrize("title", ["Engineer 5000m", "A320F Licensed Engineer", "D365 Consultant", "Graduate Programme 2026"])
 def test_a_title_with_digits_and_letters_states_no_reference(title):
     assert requisitions(role=title) == requisitions(subject=title) == frozenset()
+
+
+# ---- rulings 41 and 42 -----------------------------------------------------------------------------------------------------
+
+
+def test_two_listed_jobs_of_hidden_employers_are_asked_about_two_applications():
+    f = FIX["naukri_summary_15"]
+    jobs = f["expected"]["jobs"][1:3]
+    f = substitute(f, {k: v for job in jobs for k, v in ((job["company"], "Confidential Company"), (job["role"], "Graduate Analyst"))})
+    day = f["received_at"][:10]
+    db = MemDB([tracked(n, "Confidential Company", "Graduate Analyst", platform="Naukrigulf", applied=day) for n in (1, 2)])
+    run_sync(db, [fixture_msg(f, "m1")])
+    asked = [r["payload"].get("similar_app_code") for r in db.open_reviews if r["payload"].get("company") == "Confidential Company"]
+    assert sorted(asked) == ["APP-001", "APP-002"], asked
+
+
+def test_an_item_on_an_application_shows_its_names_when_the_mail_states_none():
+    db = MemDB([tracked(1, "Umber Works", "Tidal Data Engineer", threads=["t1"])])
+    run_sync(db, [msg("m1", "Priya Nair <priya@umberworks.example>", "Re: a question", "Hi Alex, what is your notice period? Priya", thread="t1")])
+    assert [(r["app_code"], r["payload"].get("company"), r["payload"].get("role")) for r in db.open_reviews] == \
+        [("APP-001", "Umber Works", "Tidal Data Engineer")]
+
+
+def test_a_cv_sent_while_the_question_is_open_is_asked_not_added():
+    db = MemDB([amber(threads=("t9",), applied="2026-12-07")])
+    run_sync(db, [oracle(OTHER_NAME, ROLE, REF, "ack", at="2026-12-08T08:00:00Z"),
+                  sent_msg("s1", "jobs@lanternbay.example", f"Application for {ROLE}", at="2026-12-08T14:00:00Z")])
+    assert len(db.apps) == 1 and all(r["payload"].get("similar_app_code") == "APP-001" for r in db.open_reviews)
+
+
+def test_ticking_a_draft_with_another_number_does_not_attach_it_to_the_one_with_the_same_name():
+    db = MemDB([tracked(1, "Umber Works", ROLE, job_ref="REQ-48213", applied="2026-12-08")])
+    other = {"company": "Umber Works", "role": ROLE, "platform": "LinkedIn", "job_ref": "REQ-99001", "date_applied": "2026-12-09"}
+    assert review._already_listed(review.SupabaseReviewStore(db), other) is None
+
+
+@pytest.mark.parametrize("company,role,said", [("Lantern Bay", "Tidal Data Engineer", True), ("Lantern Bay", "Senior Tidal Data Engineer", False),
+                                               ("Umber", "Senior Tidal Data Engineer", True)])
+def test_the_preview_takes_another_employers_number_only_with_the_same_title(company, role, said):
+    job = JobEvent("rejected", company=company, role=role, job_ref="48213")
+    assert repair_preview.about(job, tracked(1, "Umber Works", "Tidal Data Engineer", job_ref="48213")) is said

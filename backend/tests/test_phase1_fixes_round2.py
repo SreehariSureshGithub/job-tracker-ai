@@ -216,7 +216,6 @@ def employers_in(item, truth):
 
 @pytest.mark.parametrize("roles", [("Payroll Accountant - 1024", "Drone Pilot - 1024"), ("AS9100 Auditor", "AS9100 Auditor")],
                          ids=["one number, two titles", "a standard in the title"])
-@owner("tracking-dev", "a number alone joins two employers: one invitation is only a line under the other")
 def test_two_employers_never_share_an_item_because_of_a_number(roles):
     db, truth = MemDB(), {"a": "Umber Works", "b": "Quill Harbor"}
     run_sync(db, [invite("a", truth["a"], roles[0]), invite("b", truth["b"], roles[1], "2026-12-08T15:00:00Z")])
@@ -224,7 +223,6 @@ def test_two_employers_never_share_an_item_because_of_a_number(roles):
     assert all(len(employers_in(item, truth)) == 1 for item in db.open_reviews), [r["payload"].get("company") for r in db.open_reviews]
 
 
-@owner("tracking-dev", "the invitation is lost and the application is written as Rejected, by another employer's mail")
 def test_another_employers_rejection_never_rides_into_an_application_on_a_number():
     db = MemDB([tracked(1, "Umber Works", ROLE, job_ref=REF, applied="2026-12-07")])
     run_sync(db, [invite("inv", "Quill Harbor", f"{ROLE} (Req. {REF})", "2026-12-08T08:00:00Z"),
@@ -234,14 +232,12 @@ def test_another_employers_rejection_never_rides_into_an_application_on_a_number
     assert db.emails["inv"]["app_code"] or [r for r in db.open_reviews if "inv" in (r["gmail_message_id"], *related_ids(r))]
 
 
-@owner("tracking-dev", "the question about a rejection is folded away under a newer invitation; attaching the item does not apply it")
 def test_an_open_question_about_a_rejection_stays_a_question_of_its_own():
     db = MemDB([tracked(1, "Umber Works", ROLE, job_ref=REF, applied="2026-12-07")])
     run_sync(db, [oracle(OTHER_NAME, ROLE, REF, "rej", "rejection", at="2026-12-08T08:00:00Z"), invite("inv", "Umber Works", ROLE, "2026-12-08T12:00:00Z")])
     assert [r for r in db.open_reviews if r["gmail_message_id"] == "rej" and r["payload"]["event"] == "rejected"]
 
 
-@owner("tracking-dev", "an interview mail shows the deadline of the older assessment, already past")
 def test_a_deadline_is_not_carried_over_to_another_kind_of_mail():
     db = MemDB([tracked(1, "Umber Works", ROLE, applied="2026-12-07")])
     run_sync(db, [invite("a", "Umber Works", ROLE), msg("b", "talent@umberworks.example", f"Interview invitation - {ROLE}", "Hi Alex,\n\nWe would like to invite "
@@ -268,7 +264,6 @@ def test_two_businesses_of_one_group_and_two_places_are_two_items():
 
 
 @pytest.mark.parametrize("later", [confirmed, rejected], ids=["confirmation", "rejection"])
-@owner("tracking-dev", "a later board mail answers the open question with a second copy")
 def test_an_open_question_about_a_number_is_not_answered_by_a_later_mail(later):
     db = MemDB([amber(threads=("t9",), applied="2026-12-07")])
     extra = {"day": "2026-12-08"} if later is confirmed else {}
@@ -281,8 +276,7 @@ def test_an_open_question_about_a_number_is_not_answered_by_a_later_mail(later):
 
 @pytest.mark.parametrize("subject", [
     f"Application for {ROLE} (Req. {REF})", f"Application for {ROLE}, Job ID {REF}",
-    *[pytest.param(s, marks=owner("tracking-dev", "an unmarked number in a sent subject is not read: a second copy is created"))
-      for s in (f"Application for {ROLE} - {REF}", f"{ROLE} {REF}", f"Application: {REF} {ROLE}")],
+    f"Application for {ROLE} - {REF}", f"{ROLE} {REF}", f"Application: {REF} {ROLE}",
 ])
 def test_a_cv_sent_with_a_tracked_number_is_asked_however_the_number_is_written(subject):
     db = MemDB([amber(threads=("t9",), applied="2026-12-07")])

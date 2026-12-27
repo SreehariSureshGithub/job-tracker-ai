@@ -53,11 +53,13 @@ def numbers(job: JobEvent) -> frozenset[str]:
 
 
 def about(job: JobEvent, app: dict[str, Any]) -> bool:
-    """Could this be said about this application? Only a clear difference says no, and a requisition number outweighs a
-    company's name either way."""
+    """Could this be said about this application? Only a clear difference says no. A requisition number outweighs a
+    short or unclear name; under another employer's name it counts only with plainly the same title."""
     if other_number(numbers(job), app):
         return False
     if numbers(job) & app_requisitions(app):
+        if compare_company(job.company, app.get("company")) == DIFFERENT:
+            return compare_role(job.role, app.get("role")) == SAME
         return not job.role or compare_role(job.role, app.get("role")) != DIFFERENT
     return compare_company(job.company, app.get("company")) != DIFFERENT and (
         not job.role or compare_role(job.role, app.get("role")) != DIFFERENT)

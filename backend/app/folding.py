@@ -5,6 +5,8 @@ e-mail that needs you, about a job that already has an open item, goes into that
 the item shows the newest e-mail (date, subject, deadline, link), keeps the fullest names, and lists the others in
 payload.related. A possible-duplicate question and an e-mail that needs you about the same job are one item too.
 
+A rejection is the exception: it stays an item of its own, so that answering another question never hides it.
+
 Nothing here writes to an application, and nothing but the one item is written: either it now names the e-mail, or it
 does not and a run cut short does that e-mail again.
 """
@@ -12,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .emails_repo import item_message_id, item_message_ids
-from .intake import ACTION_EVENTS
+from .intake import ACTION_EVENTS, CLASS_EVENT
 from .mailers import is_shared_mailer
 from .matcher import (
     DIFFERENT, SAME, Index, app_requisitions, compare_company, compare_role, domain_of, is_placeholder_company, norm_company,
@@ -43,12 +45,23 @@ def _needs_you(payload: dict[str, Any]) -> bool:
     return payload.get("group") == "answer" or payload.get("event") in ACTION_EVENTS
 
 
+def _rejection(payload: dict[str, Any]) -> bool:
+    return (payload.get("event") == "rejected" or payload.get("classification") == "Rejection"
+            or payload.get("suggested_status") == "Rejected")
+
+
 def _foldable(type_: str, payload: dict[str, Any]) -> bool:
     """Incoming mail about one job that either needs you or asks whether the job is one you have. An e-mail naming
-    several jobs keeps one item for each."""
-    if type_ == "conflict" or payload.get("direction") == "out" or payload.get("source_message_id"):
+    several jobs keeps one item for each, and so does a rejection."""
+    if type_ == "conflict" or payload.get("direction") == "out" or payload.get("source_message_id") or _rejection(payload):
         return False
     return _needs_you(payload) or payload.get("group") == "duplicate"
+
+
+def _kind(payload: dict[str, Any]) -> str | None:
+    """What it is you are asked to do, for a deadline: a reminder is about the assessment it reminds of."""
+    event = payload.get("event") or CLASS_EVENT.get(payload.get("classification"))
+    return "assessment" if event == "reminder" else event if event in ACTION_EVENTS else None
 
 
 def _job(idx: Index, app_code: str | None, payload: dict[str, Any]) -> _Job:
@@ -63,7 +76,12 @@ def _job(idx: Index, app_code: str | None, payload: dict[str, Any]) -> _Job:
 
 def _same_job(a: _Job, b: _Job) -> bool:
     """One requisition number, or one application, or one title at one employer, or one thread. A hidden employer, and
-    an address that writes for many employers, join nothing by name: only the number or the thread does."""
+    an address that writes for many employers, join nothing by name: only the number or the thread does. Two named
+    employers that are not one another are two jobs, whatever number or application their mails share."""
+    hidden = a.hidden or b.hidden
+    both_named = bool(a.company and b.company)
+    if both_named and not hidden and compare_company(a.company, b.company) == DIFFERENT:
+        return False
     if a.refs and b.refs:
         return bool(a.refs & b.refs)  # two different numbers are two jobs, whatever else agrees
     if a.app and b.app:
@@ -71,13 +89,8 @@ def _same_job(a: _Job, b: _Job) -> bool:
     title = compare_role(a.role, b.role) if a.role and b.role else None
     if title == DIFFERENT:
         return False
-    hidden = a.hidden or b.hidden
-    both_named = bool(a.company and b.company)
-    if both_named and not hidden:
-        if compare_company(a.company, b.company) == DIFFERENT:
-            return False
-        if title == SAME:
-            return True
+    if both_named and not hidden and title == SAME:
+        return True
     if a.threads & b.threads:
         return True
     return (not hidden and not both_named and title == SAME and bool(a.sender) and a.sender == b.sender
@@ -117,6 +130,8 @@ def _merged(idx: Index, item: dict[str, Any], message_id: str, type_: str, app_c
     kind, code = asks[0], asks[1] or other[1]
 
     out = {**older, **{k: v for k, v in newer.items() if v is not None}}
+    if not newer.get("deadline") and _kind(newer) not in (None, _kind(older)):
+        out.pop("deadline", None)  # the older mail's date is for something else
     for key in _DECISION:
         out.pop(key, None)
         if key in asks[2]:
@@ -145,6 +160,18 @@ def _merged(idx: Index, item: dict[str, Any], message_id: str, type_: str, app_c
     if entries:
         out["related"] = sorted(entries.values(), key=lambda r: str(r.get("date")), reverse=True)
     return {"type": kind, "app_code": code, "gmail_message_id": primary, "payload": out, "reason": asks[3]}
+
+
+def open_question(store, idx: Index, payload: dict[str, Any]) -> str | None:
+    """The application an open "is it APP-x?" question about this job points at. Until you answer it, the job is neither
+    added nor taken off the list: later mail about it is asked too."""
+    mine = _job(idx, None, payload)
+    for item in store.open_review_items():
+        theirs = item.get("payload") or {}
+        code = theirs.get("similar_app_code") or theirs.get("suggested_app_code")
+        if code and _same_job(mine, _job(idx, item.get("app_code"), theirs)):
+            return code
+    return None
 
 
 def place(store, idx: Index, message_id: str, type_: str, app_code: str | None, payload: dict[str, Any], reason: str) -> bool:

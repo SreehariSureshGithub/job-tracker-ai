@@ -17,13 +17,14 @@ import re
 from datetime import date
 from typing import Any
 
+from . import folding
 from .followups import follow_up_changes, follow_ups, sent_date
 from .gmail import MailMeta
 from .mailers import is_unmatchable_address
 from .mail_text import mask_codes, summarize
 from .matcher import (
-    DIFFERENT, GENERIC_MAIL_DOMAINS, Index, JobMatch, addresses, compare_company, compare_role, domain_label, domain_of,
-    index_app, is_platform_sender, match_job, match_outbound, other_number, requisitions,
+    DIFFERENT, GENERIC_MAIL_DOMAINS, Index, JobMatch, addresses, app_requisitions, compare_company, compare_role,
+    domain_label, domain_of, index_app, is_platform_sender, match_job, match_outbound, other_number, requisitions,
 )
 
 _FILE_IS_CV = re.compile(r"(^|[^a-z])(cv|resume|résumé|curriculum)([^a-z]|$)", re.I)
@@ -98,6 +99,17 @@ def stated_role(subject: str | None) -> str | None:
     """The role in the subject, only when it reads like a job title ("My CV" does not name one)."""
     role = role_from_subject(subject)
     return role if role and _JOB_NOUN.search(role) else None
+
+
+_BARE_NUMBER = re.compile(r"^(\d{3,})\b|\s[-–—]\s+(\d{3,})\b|\b(\d{3,})$")
+
+
+def numbers_looked_up(idx: Index, subject: str | None) -> frozenset[str]:
+    """An unmarked number standing at the start or the end of a sent subject, or after a dash, when an application has
+    that number: a look-up, not a claim, so a number nothing has is nothing."""
+    s = _LEADING_APPLICATION.sub("", _REPLY_PREFIX.sub("", subject or "").strip()).strip(" .")
+    written = {n for found in _BARE_NUMBER.findall(s) for n in found if n}
+    return frozenset(written & {n for a in idx.apps.values() for n in app_requisitions(a)}) if written else frozenset()
 
 
 def _location(subject: str | None, body: str) -> str | None:
@@ -188,7 +200,7 @@ def process_outbound(
     role = stated_role(meta.subject)
     # A CV for another role, sent to someone you already deal with, is another application, not a follow-up. So is mail
     # stating another requisition number, whatever it is tied to by.
-    refs = requisitions(role_and_ref_from_subject(meta.subject)[1], subject=meta.subject)
+    refs = requisitions(role_and_ref_from_subject(meta.subject)[1], subject=meta.subject) | numbers_looked_up(idx, meta.subject)
     another = app is not None and (other_number(refs, app) or (
         match.method != "thread" and cv and role is not None and not _REPLY_PREFIX.match(meta.subject or "")
         and compare_role(role, app.get("role")) == DIFFERENT))
@@ -218,13 +230,14 @@ def process_outbound(
                 # A requisition number is evidence on its own: it is looked up even when the rest is not certain.
                 found = match_job(idx, draft["company"], role, "Direct Email", event="applied", refs=refs,
                                   applied_on=date.fromisoformat(draft["date_applied"])) if certain or refs else JobMatch("new")
+                asked = folding.open_question(store, idx, {**base, "draft": draft}) if found.outcome == "new" else None
                 if found.outcome == "attach" and certain:
                     app = idx.apps[found.app_code]
-                elif certain and found.outcome == "new":
+                elif certain and found.outcome == "new" and not asked:
                     app = added = _add_from_sent(store, idx, meta, draft)
                     counters.bump("created")
                 else:
-                    similar = found.app_code or next(iter(found.candidates), None)
+                    similar = found.app_code or next(iter(found.candidates), None) or asked
                     review.append(("new_application", None,
                                    {**base, "to": to[:5], "group": "duplicate" if similar else "other", "event": "applied",
                                     "draft": draft, "similar_app_code": similar},

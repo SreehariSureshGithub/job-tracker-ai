@@ -15,6 +15,7 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import folding
 from .ai import AiResult
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification
 from .constants import DISPLAY_TZ
@@ -133,6 +134,10 @@ def file_mail(
         _from_broken_layout(m)
     else:
         _from_words(m)
+    for item in m.out.review:  # an item on an application shows its names when the e-mail states none
+        if app := idx.apps.get(item.app_code or ""):
+            for key in ("company", "role"):
+                item.payload[key] = item.payload.get(key) or app.get(key)
     return m.out
 
 
@@ -291,13 +296,14 @@ def _close_drafts(m: _Mail, items: list[dict[str, Any]], app: dict[str, Any]) ->
 def _close_answered_drafts(m: _Mail, app: dict[str, Any]) -> None:
     """A draft that is this application's own mail (same job, same days) no longer asks whether to add it. A
     confirmation has nothing left to ask. A rejection is applied to the application first, and mail that waits for your
-    answer goes on waiting, now on the application: neither may be lost with the draft."""
+    answer goes on waiting, now on the application: neither may be lost with the draft. A draft that asks "is it
+    APP-x?" is a question for you, and later mail never answers it."""
     stale = []
     for item in _waiting_drafts(m, app.get("company"), app.get("role")):
         payload = item["payload"]
         draft = payload["draft"]
         applied = draft.get("date_applied")
-        if not (applied and confirms(app, draft.get("platform"), date.fromisoformat(applied))):
+        if payload.get("similar_app_code") or not (applied and confirms(app, draft.get("platform"), date.fromisoformat(applied))):
             continue
         verified = payload.get("group") != "unconfirmed"
         if payload.get("event") == "rejected":
@@ -346,6 +352,7 @@ def _from_template(m: _Mail) -> None:
     m.summary = template_summary(jobs, m.reading.text)
     matched = False
     taken: set[str] = set()  # applications this e-mail's earlier jobs are about
+    asked: set[str] = set()  # and those its earlier questions point at: two listed jobs point at two when two fit
     for job in jobs:
         single = len(jobs) == 1
         match = _match_job_event(m, job, platform, single)
@@ -362,7 +369,7 @@ def _from_template(m: _Mail) -> None:
         elif match.outcome == "new":
             _not_tracked(m, job, platform, single)
         else:
-            _which_one(m, job, platform, match)
+            asked.add(_which_one(m, job, platform, match, taken | asked))
         taken |= set(m.idx.apps) - before | ({match.app_code} if match.outcome == "attach" else set())
     m.summary = template_summary(jobs, m.reading.text)
     m.counters.bump("matched" if matched else "irrelevant" if m.cls.classification == "Irrelevant" else "unmatched")
@@ -469,21 +476,29 @@ def _create(m: _Mail, data: dict[str, Any], *, link: bool, threads: list[str]) -
 
 
 def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
+    """Nothing tracked is this job. While an "is it APP-x?" question about it is open, it is asked too, never added."""
     threads = [m.meta.thread_id] if single else []
     verified = m.verified
+    similar = folding.open_question(m.store, m.idx, {
+        **_about(job), "from": m.meta.from_header,
+        "thread_id": m.meta.thread_id if single else None, "subject": m.meta.subject if single else None,
+    })
+    extra = {"similar_app_code": similar} if similar else {}
+    why = f"It may be {similar}: you have not answered that question about this job yet." if similar else ""
     if job.event in CONFIRMING_EVENTS:
-        if verified and m.can_create and job.company and job.role:
+        if verified and m.can_create and job.company and job.role and not similar:
             app = _create(m, _draft(m, job, platform), link=single, threads=threads)
             _close_answered_drafts(m, app)
             m.tell(app, classification="Application Confirmation", new_application=True)
         else:
-            m.ask("new_application", m.payload("other" if verified else "unconfirmed", **_about(job), draft=_draft(m, job, platform)),
-                  "Application confirmation for a job that is not on your list.")
+            group = "unconfirmed" if not verified else "duplicate" if similar else "other"
+            m.ask("new_application", m.payload(group, **_about(job), draft=_draft(m, job, platform), **extra),
+                  why or "Application confirmation for a job that is not on your list.")
         return
 
     if job.event == "rejected":
-        waiting = _waiting_drafts(m, job.company, job.role)
-        if verified and m.can_create and waiting:
+        waiting = [i for i in _waiting_drafts(m, job.company, job.role) if not i["payload"].get("similar_app_code")]
+        if verified and m.can_create and waiting and not similar:
             # Rejected before you added it: one application, already rejected.
             first = min((i["payload"]["draft"] for i in waiting), key=lambda d: d.get("date_applied") or "")
             threads += [i["payload"]["thread_id"] for i in waiting
@@ -497,18 +512,21 @@ def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
             return
 
     status = STATUS_FOR_CLASS[EVENT_CLASS[job.event]]
-    group = "unconfirmed" if not verified else "other" if job.event == "rejected" else "answer"
-    m.ask("new_application", m.payload(group, **_about(job), draft=_draft(m, job, platform, status=status)),
-          "About a job that is not on your list.")
+    calm = "duplicate" if similar else "other"
+    group = "unconfirmed" if not verified else calm if job.event == "rejected" else "answer"
+    m.ask("new_application", m.payload(group, **_about(job), draft=_draft(m, job, platform, status=status), **extra),
+          why or "About a job that is not on your list.")
     m.tell(None, classification=EVENT_CLASS[job.event])
 
 
-def _which_one(m: _Mail, job: JobEvent, platform: str, match: JobMatch) -> None:
-    """It may be an application already tracked: never merged, never added, only asked."""
+def _which_one(m: _Mail, job: JobEvent, platform: str, match: JobMatch, spoken_for: set[str]) -> str | None:
+    """It may be an application already tracked: never merged, never added, only asked. Returns the one the question
+    points at: one that no other job of this e-mail is about, when one fits."""
     proposed = STATUS_FOR_CLASS[EVENT_CLASS[job.event]]
     confirmation = job.event == "applied" or (job.event == "acknowledged" and bool(job.role))
     if match.outcome == "duplicate" or confirmation or not match.candidates:
-        similar = match.app_code or next(iter(match.candidates), None)
+        fits = [c for c in (match.app_code, *match.candidates) if c]
+        similar = next((c for c in fits if c not in spoken_for), next(iter(fits), None))
         group = "other" if not similar else "answer" if job.event in ACTION_EVENTS else "duplicate"
         extra = {"draft": _draft(m, job, platform, **({"status": proposed} if proposed else {})),
                  "similar_app_code": similar, "candidates": match.candidates}
@@ -522,6 +540,7 @@ def _which_one(m: _Mail, job: JobEvent, platform: str, match: JobMatch) -> None:
         reason = "Fits more than one application, so nothing was changed."
         type_ = "unmatched_email"
     m.ask(type_, m.payload(group if m.verified else "unconfirmed", **_about(job), **extra), reason)
+    return extra.get("similar_app_code")
 
 
 # ---- a known sender, an unexpected layout ----------------------------------------------------------------------

@@ -381,10 +381,10 @@ _ROLE_PARTS = re.compile(r"[|()\[\],:\u2013\u2014]|\s-\s")  # separators; a hyph
 # are read from the reference and the title only, never from notes: a phone number or a salary there is not one.
 
 _IN_A_REFERENCE = re.compile(r"(?<![a-z0-9])[a-z]{0,4}[-_]?\d{3,}", re.I)  # "Oracle Recruiting req. 12345", "H10475"
-_IN_A_TITLE = re.compile(  # a letter may end one that starts with letters ("REF60482G"); "5000m" is a measure
-    r"(?<![a-z0-9])(?<!iso )(?<!iec )(?:[a-z]{1,4}[-_]?\d{4,}(?=[a-z]?(?![a-z0-9]))|\d{4,}(?![a-z0-9]))", re.I)
+# Unmarked in a title, only bare digits: with letters it is as often a standard ("AS9100") as a reference.
+_IN_A_TITLE = re.compile(r"(?<![a-z0-9])(?<!iso )(?<!iec )\d{4,}(?![a-z0-9])", re.I)
 _MARKED = re.compile(  # "Req. 123", "Job ID: 456", "#789", "(AB-1234)": what a subject has to say about a number
-    r"(?:\b(?:ref|req|requisition|reference|job\s*(?:id|code|ref|no|number))\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*|#\s*"
+    r"(?:\b(?:ref|req|requisition|reference|id|job\s*(?:id|code|ref|no|number))\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*|#\s*"
     r"|\((?=\s*(?:\d{4,}|[a-z]{1,4}[-_]?\d{4,}[a-z]?)\s*\))\s*|\b(?=(?:ref|req)[-_]?\d))([a-z]{0,4}[-_]?\d{3,})", re.I)
 
 

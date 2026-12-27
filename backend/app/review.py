@@ -36,7 +36,7 @@ from . import applications_repo, emails_repo, logs
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
 from .constants import DISPLAY_TZ
 from .mail_text import mask_codes
-from .matcher import SAME, app_requisitions, compare_company, compare_role, confirms, requisitions
+from .matcher import SAME, app_requisitions, compare_company, compare_role, confirms, other_number, requisitions
 from .schemas import ApplicationCreate
 from .status_rules import APPLY, REVIEW, decide_status
 from .textclean import tidy
@@ -257,7 +257,8 @@ def _already_listed(store: Store, application: dict[str, Any]) -> str | None:
     applied = date.fromisoformat(application["date_applied"])
     for app in store.all_apps():
         same = (compare_company(application["company"], app.get("company")) == SAME
-                and compare_role(application["role"], app.get("role")) == SAME)
+                and compare_role(application["role"], app.get("role")) == SAME
+                and not other_number(refs, app))  # two numbers are two openings
         if same and confirms(app, application.get("platform"), applied):
             return app["app_code"]
         if refs & app_requisitions(app):
