@@ -34,6 +34,7 @@ def test_codes_are_masked(text, code):
         "Please verify your identity before the interview on 12 March 2026.",
         "Salary 15000 AED. Call +971 50 123 4567 about the access code policy.",
         "Our postal code: 12345",
+        "Job code: 482913. Please quote the job code 482913 in your reply.",
         "We reviewed your application in 2026 and will be in touch.",
         "Enter the code of conduct module 101 before joining.",
         "Your verification code has been sent separately. Regards, LinkedIn",

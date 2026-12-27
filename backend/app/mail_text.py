@@ -144,8 +144,10 @@ _CODE_CUE = re.compile(
     r"\b(?:verification|security|confirmation|authentication|authori[sz]ation|access|log[- ]?in|sign[- ]?in|one[- ]?time|"
     r"temporary)[- ]+(?:pass[- ]?code|code|password|pin|token)\b"
     r"|\botp\b|\bpass[- ]?code\b|\b(?:verify|confirm) your identity\b"
-    r"|(?<!postal )(?<!zip )(?<!promo )(?<!discount )(?<!dress )(?<!source )"
-    r"(?:\b(?:your|this|the|following)\s+(?:\w+\s+)?code\b(?!\s+of)|\bcode\s*(?::|\bis\b))",
+    r"|\b(?:your|this|the|following)\s+(?:(?!job\b|postal\b|zip\b|area\b|country\b|reference\b|promo\b|discount\b|"
+    r"dress\b|source\b|error\b)\w+\s+)?code\b(?!\s+of)"
+    r"|(?<!job )(?<!postal )(?<!zip )(?<!area )(?<!country )(?<!reference )(?<!ref )(?<!promo )(?<!discount )(?<!dress )"
+    r"(?<!source )(?<!error )\bcode\s*(?::|\bis\b)",
     re.I,
 )
 _CODE_BEFORE, _CODE_AFTER = 70, 250  # how far from the announcing words a code can sit
