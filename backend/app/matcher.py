@@ -327,6 +327,17 @@ def _company_words(name: str | None) -> list[str]:
     return [w for w in norm_company(primary).split() if w != "and"]
 
 
+def _abbreviates(short: str, words: list[str]) -> bool:
+    """'bnrd' for blue | nrd, 'cvomt' for crescent | vale | omt | bank: the first words of the name, two or more, each
+    written whole or as its initial."""
+    def spells(rest: str, n: int) -> bool:
+        if not rest:
+            return n >= 2
+        return n < len(words) and any(rest.startswith(p) and spells(rest[len(p):], n + 1) for p in {words[n], words[n][0]})
+
+    return len(short) >= 3 and spells(short, 0)
+
+
 def compare_company(a: str | None, b: str | None) -> str:
     wa, wb = _company_words(a), _company_words(b)
     ca, cb = "".join(wa), "".join(wb)
@@ -340,6 +351,8 @@ def compare_company(a: str | None, b: str | None) -> str:
         return UNCLEAR
     initials = {"".join(w[0] for w in wa), "".join(w[0] for w in wb)}
     if any(len(c) >= 3 and c in initials for c in (ca, cb)):  # an acronym of the other name
+        return UNCLEAR
+    if (len(wa) == 1 and _abbreviates(ca, wb)) or (len(wb) == 1 and _abbreviates(cb, wa)):
         return UNCLEAR
     return UNCLEAR if SequenceMatcher(None, ca, cb).ratio() >= 0.9 else DIFFERENT
 
@@ -363,6 +376,48 @@ _REQUISITION = re.compile(
 _ROLE_PARTS = re.compile(r"[|()\[\],:\u2013\u2014]|\s-\s")  # separators; a hyphen only when it stands alone
 
 
+# ---- requisition numbers ------------------------------------------------------------------------------------------
+# Two mails, or a mail and a row, with one number are about one opening; two different numbers are two openings. They
+# are read from the reference and the title only, never from notes: a phone number or a salary there is not one.
+
+_IN_A_REFERENCE = re.compile(r"(?<![a-z0-9])[a-z]{0,4}[-_]?\d{3,}", re.I)  # "Oracle Recruiting req. 12345", "H10475"
+_IN_A_TITLE = re.compile(r"(?<![a-z0-9])(?<!iso )(?<!iec )(?:[a-z]{1,4}[-_]?)?\d{4,}(?![a-z0-9])", re.I)
+_MARKED = re.compile(  # "Req. 123", "Job ID: 456", "#789", "(AB-1234)": what a subject has to say about a number
+    r"(?:\b(?:ref|req|requisition|reference|job\s*(?:id|code|ref|no|number))\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*|#\s*"
+    r"|\((?=\s*[a-z]{0,4}[-_]?\d{4,}\s*\))\s*)([a-z]{0,4}[-_]?\d{3,})", re.I)
+
+
+def _number(found: str) -> str | None:
+    """One number however it was written; a bare year is not one."""
+    written = re.sub(r"[^a-z0-9]", "", found.lower())
+    if re.fullmatch(r"(19|20)\d\d", written):
+        return None
+    return re.sub(r"^(?:requisition|jobcode|jobref|jobid|jobno|req|ref|id|no)(?=\d)", "", written) or None
+
+
+# The reference column also holds what a job board calls its own posting (a link, an "app ID"). No employer's mail ever
+# states that, and read as a requisition number it would make the employer's own mail look like another job.
+_A_BOARDS_ID = re.compile(r"\b(indeed|linkedin|naukrigulf|bayt)\b|://|www\.|\w\.[a-z]{2,}/", re.I)
+
+
+def requisitions(job_ref: str | None = None, role: str | None = None, subject: str | None = None) -> frozenset[str]:
+    """The requisition numbers stated by a reference field, a title and a subject."""
+    employers = " ".join(part for part in (job_ref or "").split(";") if not _A_BOARDS_ID.search(part))
+    found = [*_IN_A_REFERENCE.findall(employers), *_IN_A_TITLE.findall(role or ""), *_MARKED.findall(role or ""),
+             *_MARKED.findall(subject or "")]
+    return frozenset(n for f in found if (n := _number(f)))
+
+
+def app_requisitions(app: dict[str, Any]) -> frozenset[str]:
+    return requisitions(app.get("job_ref"), app.get("role"))
+
+
+def other_number(refs: frozenset[str], app: dict[str, Any]) -> bool:
+    """Both state a requisition number and they are not the same one: another job, whatever else agrees."""
+    theirs = app_requisitions(app)
+    return bool(refs and theirs and not refs & theirs)
+
+
 @dataclass
 class _Role:
     words: list[str]  # every word that says which job it is
@@ -373,7 +428,7 @@ class _Role:
 
 def _role(title: str | None) -> _Role:
     text = (title or "").lower().replace("&", " and ")
-    refs = {re.sub(r"\W", "", m.group()) for m in _REQUISITION.finditer(text)}
+    refs = {n for m in _REQUISITION.finditer(text) if (n := _number(m.group()))}
     text = _REQUISITION.sub(" ", text)
     text = re.sub(r"\b[mfdx](?:\s*/\s*[mfdx]){1,2}\b", " ", text)  # (m/f/d)
     out = _Role([], set(), refs, set())
@@ -416,12 +471,14 @@ class JobMatch:
     """What the tracker holds for a job an e-mail names.
 
     attach: `app_code` is that job.   new: nothing tracked is this job.
-    duplicate: you applied again for `app_code`'s job.   unclear: it may be one of `candidates`, or nothing tells.
+    duplicate: you applied again for `app_code`'s job, or (`why` says so) it may be that job: ask.
+    unclear: it may be one of `candidates`, or nothing tells.
     """
 
     outcome: str
     app_code: str | None = None
     candidates: list[str] = field(default_factory=list)
+    why: str = ""  # the evidence that makes it "is it this one?" rather than a second attempt
 
 
 def _unclear(apps: list[dict[str, Any]]) -> JobMatch:
@@ -432,6 +489,18 @@ def _is_open(app: dict[str, Any]) -> bool:
     return app.get("status") not in _TERMINAL
 
 
+def _latest(apps: list[dict[str, Any]]) -> dict[str, Any]:
+    return max(apps, key=lambda a: (_is_open(a), str(a.get("date_applied") or ""), a["app_code"]))
+
+
+def _is_it(apps: list[dict[str, Any]], why: str) -> JobMatch:
+    return JobMatch("duplicate", _latest(apps)["app_code"], [a["app_code"] for a in apps], why)
+
+
+def _days_apart(app: dict[str, Any], day: date) -> int:
+    return abs((day - date.fromisoformat(str(app["date_applied"])[:10])).days)
+
+
 def confirms(app: dict[str, Any], platform: str | None, applied_on: date | None) -> bool:
     """Is a board's "applied" mail about the application already tracked, rather than a second attempt?"""
     theirs = app.get("platform")
@@ -439,18 +508,77 @@ def confirms(app: dict[str, Any], platform: str | None, applied_on: date | None)
         return False
     if applied_on is None or not app.get("date_applied"):
         return False
-    return abs((applied_on - date.fromisoformat(str(app["date_applied"])[:10])).days) <= CONFIRM_DAYS
+    return _days_apart(app, applied_on) <= CONFIRM_DAYS
+
+
+def named_alike(idx: Index, company: str | None, role: str | None) -> list[dict[str, Any]]:
+    """The applications with plainly this company and this title."""
+    if not company or not role:
+        return []
+    return [a for a in idx.apps.values()
+            if compare_company(company, a.get("company")) == SAME and compare_role(role, a.get("role")) == SAME]
+
+
+def same_opening(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Would two rows be one job listed twice: plainly the same company and title, or one requisition number?"""
+    names = (compare_company(a.get("company"), b.get("company")) == SAME
+             and compare_role(a.get("role"), b.get("role")) == SAME)
+    return names or bool(app_requisitions(a) & app_requisitions(b))
 
 
 def match_job(
     idx: Index, company: str | None, role: str | None, platform: str | None, *,
-    event: str | None = None, applied_on: date | None = None,
+    event: str | None = None, applied_on: date | None = None, refs: frozenset[str] = frozenset(),
+    thread: str | None = None, board: bool = False,
 ) -> JobMatch:
-    """Match by the company and role an e-mail states. `event` is the template's ("applied" is the only one that can be
-    a duplicate); `applied_on` is the day it says you applied, else the mail's Dubai date."""
+    """Which tracked application is the job an e-mail names? `event` is the template's; `applied_on` is the day the mail
+    says you applied (for "applied" and "acknowledged", else the mail's Dubai date); `refs` are the requisition numbers
+    it states; `thread` is its thread unless it is about several jobs; `board` says that thread is a job board's, which
+    mixes employers.
+
+    "new" means nothing tracked has this company and title, or this number: only then may an application be added."""
+    threaded = [idx.apps[c] for c in idx.by_thread.get(thread, [])] if thread else []
+    numbered = [a for a in idx.apps.values() if refs & app_requisitions(a)]
+    if numbered:
+        # Number, title and tracked thread together say which job, whatever the company is called. Less than all three
+        # is asked, never attached and never added.
+        all_three = [a for a in numbered if a in threaded and compare_role(role, a.get("role")) == SAME
+                     and not (board and compare_company(company, a.get("company")) == DIFFERENT)]
+        if len(all_three) == 1:
+            return JobMatch("attach", all_three[0]["app_code"])
+        return _is_it(numbered, "the requisition number is the same")
+    if found := _on_thread(idx, threaded, company, role, platform, event, applied_on, refs, board):
+        return found
+    found = _by_name(idx, company, role, platform, event, applied_on, refs)
+    if found.outcome == "new" and (alike := named_alike(idx, company, role)):
+        return _is_it(alike, "the company and the title are the same, but the requisition number is another")
+    return found
+
+
+def _on_thread(idx, threaded, company, role, platform, event, applied_on, refs, board) -> JobMatch | None:
+    """What the tracked thread adds. It never outweighs another requisition number or another title. None: nothing,
+    so the names decide."""
+    titles = [(a, compare_role(role, a.get("role")) if role else SAME) for a in threaded if not other_number(refs, a)]
+    fits = [(a, title) for a, title in titles if title != DIFFERENT]
+    if len(fits) != 1:
+        return None
+    app, title = fits[0]
+    elsewhere = any(a["app_code"] != app["app_code"] for a in named_alike(idx, company, role))
+    if company and compare_company(company, app.get("company")) == DIFFERENT:
+        if board or not role or title != SAME or elsewhere:
+            return None
+        return _is_it([app], "the e-mail is on its thread with the same title, under another company name")
+    if event == "applied" and not (title == SAME and confirms(app, platform, applied_on)):
+        return None  # a claim about one attempt, so the thread adds nothing to a title that is not plainly this one
+    if title != SAME and (event == "rejected" or elsewhere):
+        return None  # a title that is not clearly this one never closes it, nor beats the one that is
+    return JobMatch("attach", app["app_code"])
+
+
+def _by_name(idx, company, role, platform, event, applied_on, refs) -> JobMatch:
     if not (company or "").strip():
         return JobMatch("unclear")
-    apps = list(idx.apps.values())
+    apps = [a for a in idx.apps.values() if not other_number(refs, a)]
     hidden = [a for a in apps if is_placeholder_company(norm_company(a.get("company")))]
 
     if is_placeholder_company(norm_company(company)):
@@ -483,8 +611,9 @@ def match_job(
             return JobMatch("attach", recent[0]["app_code"])
         if recent:
             return _unclear(recent)
-        latest = max(same, key=lambda a: (_is_open(a), str(a.get("date_applied") or ""), a["app_code"]))
-        return JobMatch("duplicate", latest["app_code"], [a["app_code"] for a in same])
+        return JobMatch("duplicate", _latest(same)["app_code"], [a["app_code"] for a in same])
+    if event == "acknowledged" and not any(_is_open(a) or confirms(a, platform, applied_on) for a in same):
+        return JobMatch("duplicate", _latest(same)["app_code"], [a["app_code"] for a in same])  # a new attempt
     pool = [a for a in same if _is_open(a)] or same
     return JobMatch("attach", pool[0]["app_code"]) if len(pool) == 1 else _unclear(pool)
 

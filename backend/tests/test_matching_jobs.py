@@ -5,7 +5,7 @@ import pytest
 
 from app.demo.store import DemoDB
 from app.followups import mail_facts
-from app.matcher import build_index, compare_company, compare_role, match_job
+from app.matcher import build_index, compare_company, compare_role, match_job, requisitions
 from app.noise import is_bounce
 from app.sync import SupabaseStore
 from scripts.sync_dry_run import DryRunStore
@@ -225,3 +225,22 @@ def test_an_email_is_unfinished_only_while_no_item_of_any_status_names_it():
     # m2 names several jobs and the item carrying its id (written last) is missing: the run was cut short, so it is
     # done again (what was already asked is recognised and not asked twice)
     assert [e["gmail_message_id"] for e in store.unfinished_emails(10)] == ["m2", "m3"]
+
+
+# ---- requisition numbers -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("job_ref", [
+    "https://www.linkedin.com/jobs/view/4400000001", "Indeed app ID 1k00a000bcde0000", "Naukrigulf job ID 200000000001",
+    "careers.umberworks.example/jobs/9100000", "Bayt job 5500000",
+])
+def test_a_job_boards_posting_id_is_not_a_requisition_number(job_ref):
+    """The reference column also holds what a board calls its own posting. An employer's number never equals it, and it
+    must not make the employer's mail look like another job."""
+    assert requisitions(job_ref) == frozenset()
+
+
+@pytest.mark.parametrize("job_ref,number", [("Oracle Recruiting req. 48213", "48213"), ("SAP SuccessFactors req. 5400", "5400"), ("H4821", "h4821"),
+                                            ("Indeed app ID 1k00a000; Oracle Recruiting req. 48213", "48213")])
+def test_an_employers_number_is_taken_out_of_the_reference(job_ref, number):
+    assert requisitions(job_ref) == {number}
