@@ -25,6 +25,14 @@ class JobEvent:
     applied_on: date | None = None  # the day the mail itself says you applied
     job_ref: str | None = None
 
+    def __post_init__(self) -> None:  # here, so that matching, creation, drafts and notices all see the same name
+        self.company = without_slogan(self.company)
+
+
+def without_slogan(company: str | None) -> str | None:
+    """"Acme | Talent & Recruitment" is Acme. A role keeps what follows a bar; a company does not."""
+    return next((part for part in (x.strip() for x in (company or "").split("|")) if part), None)
+
 
 @dataclass
 class Extraction:
