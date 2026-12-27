@@ -23,7 +23,7 @@ from .mailers import is_unmatchable_address
 from .mail_text import mask_codes, summarize
 from .matcher import (
     DIFFERENT, GENERIC_MAIL_DOMAINS, Index, JobMatch, addresses, compare_company, compare_role, domain_label, domain_of,
-    index_app, is_platform_sender, match_job, match_outbound,
+    index_app, is_platform_sender, match_job, match_outbound, other_number, requisitions,
 )
 
 _FILE_IS_CV = re.compile(r"(^|[^a-z])(cv|resume|résumé|curriculum)([^a-z]|$)", re.I)
@@ -33,6 +33,18 @@ _APPLY_SUBJECT = re.compile(
 _APPLY_BODY = re.compile(
     r"\b(attached|enclosed|please find)\b[^.]{0,80}\b(cv|resume|résumé|curriculum vitae|cover letter)\b"
     r"|\bapplying (for|to)\b|\binterested in the\b[^.]{0,60}\b(position|role|opening|vacancy)\b",
+    re.I,
+)
+# What a mail that applies says besides having a CV attached, and what one that only shows it to somebody says.
+_SAYS_APPLYING = re.compile(
+    r"\b(application|applying|apply|candidacy|cover letter|vacancy|job opening|position|role|hiring (manager|team)|"
+    r"dear (sir|madam|recruit\w*))\b",
+    re.I,
+)
+_RECRUITING_BOX = re.compile(r"^(jobs?|careers?|hr|recruit|talent|hiring|apply|applications?|resumes?|cvs?|vacanc)", re.I)
+_ASKS_AN_OPINION = re.compile(
+    r"\bwhat do you think\b|\byour (thoughts|feedback|advice|opinion|comments)\b|"
+    r"\b(review|check|proof-?read|look (at|over|through)) (my|the|this) ([\w-]+ ){0,3}(cv|resume|résumé|cover letter)\b",
     re.I,
 )
 _REPLY_PREFIX = re.compile(r"^\s*((re|fw|fwd)\s*:\s*)+", re.I)
@@ -126,6 +138,24 @@ def _employer_domain_company(recipients: list[str]) -> str | None:
     return domain_label(d).replace("-", " ").title() or None
 
 
+def _one_per_employer(recipients: list[str]) -> list[list[str]]:
+    """The recipients of one application, split when they are at different employers: one CV to two companies is two."""
+    by_company: dict[str, list[str]] = {}
+    for address in recipients:
+        if company := _employer_domain_company([address]):
+            by_company.setdefault(company, []).append(address)
+    return list(by_company.values()) if len(by_company) > 1 else [recipients]
+
+
+def _applies(meta: MailMeta, recipients: list[str], body: str) -> bool:
+    """Is it plainly an application, rather than a CV shown to somebody? Needed before one is added by itself."""
+    said = f"{meta.subject or ''}\n{body[:600]}"
+    if _ASKS_AN_OPINION.search(said):
+        return False
+    return bool(_SAYS_APPLYING.search(said) or _APPLY_BODY.search(body[:600])
+                or any(_RECRUITING_BOX.match(a.split("@")[0]) for a in recipients))
+
+
 def _add_from_sent(store, idx: Index, meta: MailMeta, draft: dict[str, Any]) -> dict[str, Any]:
     values = {k: v for k, v in draft.items() if k not in ("subject", "attachments") and v is not None}
     values.update(status="Waiting for Reply", last_update_date=draft["date_applied"], gmail_thread_ids=[meta.thread_id])
@@ -156,9 +186,12 @@ def process_outbound(
     counters.bump("sent")
     cv = any(_FILE_IS_CV.search(f) for f in attachments)
     role = stated_role(meta.subject)
-    # A CV for another role, sent to someone you already deal with, is another application, not a follow-up.
-    another = (app is not None and match.method != "thread" and cv and role is not None
-               and not _REPLY_PREFIX.match(meta.subject or "") and compare_role(role, app.get("role")) == DIFFERENT)
+    # A CV for another role, sent to someone you already deal with, is another application, not a follow-up. So is mail
+    # stating another requisition number, whatever it is tied to by.
+    refs = requisitions(role_and_ref_from_subject(meta.subject)[1], subject=meta.subject)
+    another = app is not None and (other_number(refs, app) or (
+        match.method != "thread" and cv and role is not None and not _REPLY_PREFIX.match(meta.subject or "")
+        and compare_role(role, app.get("role")) == DIFFERENT))
     if another:
         app = None
 
@@ -177,21 +210,25 @@ def process_outbound(
         key = (",".join(sorted(recipients)), re.sub(r"\W+", " ", title).strip().lower())
         if key not in drafts_seen:  # the same application mailed twice is one draft
             drafts_seen.add(key)
-            draft = draft_from_sent(meta, recipients, attachments, body)
-            certain = bool(cv and role and draft["company"] and draft["company"] == _employer_domain_company(recipients))
-            found = match_job(idx, draft["company"], role, "Direct Email", event="applied",
-                              applied_on=date.fromisoformat(draft["date_applied"])) if certain else JobMatch("new")
-            if found.outcome == "attach":
-                app = idx.apps[found.app_code]
-            elif certain and found.outcome == "new":
-                app = added = _add_from_sent(store, idx, meta, draft)
-                counters.bump("created")
-            else:
-                similar = found.app_code or next(iter(found.candidates), None)
-                review.append(("new_application", None,
-                               {**base, "group": "duplicate" if similar else "other", "event": "applied", "draft": draft,
-                                "similar_app_code": similar},
-                               "You sent an application e-mail that matches no application."))
+            employers = _one_per_employer(recipients)
+            for to in employers:
+                draft = draft_from_sent(meta, to, attachments, body)
+                certain = bool(len(employers) == 1 and cv and role and draft["company"] and _applies(meta, to, body)
+                               and draft["company"] == _employer_domain_company(to))
+                # A requisition number is evidence on its own: it is looked up even when the rest is not certain.
+                found = match_job(idx, draft["company"], role, "Direct Email", event="applied", refs=refs,
+                                  applied_on=date.fromisoformat(draft["date_applied"])) if certain or refs else JobMatch("new")
+                if found.outcome == "attach" and certain:
+                    app = idx.apps[found.app_code]
+                elif certain and found.outcome == "new":
+                    app = added = _add_from_sent(store, idx, meta, draft)
+                    counters.bump("created")
+                else:
+                    similar = found.app_code or next(iter(found.candidates), None)
+                    review.append(("new_application", None,
+                                   {**base, "to": to[:5], "group": "duplicate" if similar else "other", "event": "applied",
+                                    "draft": draft, "similar_app_code": similar},
+                                   "You sent an application e-mail that matches no application."))
 
     if app is not None:
         counters.bump("sent_matched")
@@ -215,8 +252,12 @@ def process_outbound(
     # Writing on a thread answers what was waiting there. Before the row is stored: a run cut short does it again.
     store.close_answer_items(meta.thread_id, meta.received_at.isoformat())
     store.insert_email(row)
-    for type_, code, payload, reason in review:
-        if store.create_review_item(type_, app_code=code, gmail_message_id=meta.id, payload=payload, reason=reason):
+    for n, (type_, code, payload, reason) in enumerate(review):
+        mid: str | None = meta.id
+        if len(review) > 1:  # as for an incoming e-mail naming several jobs: only the last item carries the id
+            payload.update(source_message_id=meta.id, source_thread_id=meta.thread_id)
+            mid = meta.id if n == len(review) - 1 else None
+        if store.create_review_item(type_, app_code=code, gmail_message_id=mid, payload=payload, reason=reason):
             counters.bump("review_items")
     if added is not None and away is not None:
         away.append({
