@@ -30,7 +30,8 @@ def test_production_refuses_a_missing_short_or_placeholder_session_secret(secret
         Settings(_env_file=None, frontend_url="https://tracker.example", session_secret=secret, token_encryption_key=STRONG2)
 
 
-def test_production_requires_its_own_token_key_too():
+def test_production_requires_its_own_token_key_too(monkeypatch):
+    monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)  # the developer's own shell must not decide this
     with pytest.raises(ValueError, match="TOKEN_ENCRYPTION_KEY is not set"):
         Settings(_env_file=None, frontend_url="https://tracker.example", session_secret=STRONG)
     with pytest.raises(ValueError, match="must be different"):
@@ -38,7 +39,8 @@ def test_production_requires_its_own_token_key_too():
     assert Settings(_env_file=None, frontend_url="https://tracker.example", session_secret=STRONG, token_encryption_key=STRONG2)
 
 
-def test_localhost_and_the_demo_need_no_secrets():
+def test_localhost_and_the_demo_need_no_secrets(monkeypatch):
+    monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)  # the developer's own shell must not decide this
     assert Settings(_env_file=None, frontend_url="http://localhost:3000", session_secret="short")
     assert Settings(_env_file=None, frontend_url="https://demo.example", demo_mode=True)
 

@@ -18,6 +18,7 @@ def env(monkeypatch):
         "AUTH_DISABLED": "false",
         "ALLOWED_EMAIL": OWNER,
         "SESSION_SECRET": SECRET,
+        "TOKEN_ENCRYPTION_KEY": "",  # not set here, whatever the developer's own .env says (test_security covers it set)
         "GOOGLE_CLIENT_ID": "cid",
         "GOOGLE_CLIENT_SECRET": "csecret",
         "FRONTEND_URL": FRONT,
