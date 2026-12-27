@@ -341,6 +341,11 @@ START = {"nothing tracked": [], "tracked": [tracked(1, BANK, JOB, applied="2026-
 from_each_start = pytest.mark.parametrize("start", START)
 
 
+def soon_after(mail):
+    """The moment of a sync that has just seen this mail. The next sync only looks six hours further back than that."""
+    return mail[0].received_at.replace(minute=30)
+
+
 def related_ids(item):
     return [x["id"] for x in item["payload"].get("related") or []]
 
@@ -372,7 +377,7 @@ def test_the_same_mails_over_several_syncs_are_one_item(start):
     db = MemDB(START[start])
     box = one_job()
     for n in range(1, len(box) + 1):
-        run_sync(db, box[:n], now=box[n - 1][0].received_at.replace(minute=30))
+        run_sync(db, box[:n], now=soon_after(box[n - 1]))
     check_one_item(db)
     before = db.snapshot()
     run_sync(db, box)
@@ -381,10 +386,13 @@ def test_the_same_mails_over_several_syncs_are_one_item(start):
 
 @from_each_start
 def test_one_item_also_when_the_reminders_are_read_before_the_invitation(start):
+    """The invitation arrives late: with the first reminder already asked about."""
     db = MemDB(START[start])
     box = one_job()
-    run_sync(db, box[2:4])
+    box[1] = hirevue("hirevue_invite", BANK_SHORT, "inv", "2026-12-08T14:00:00Z")
+    run_sync(db, [box[0], box[2]], now=soon_after(box[2]))
     run_sync(db, box)
+    check_one_item(db)
     assert len(db.open_reviews) == 1 and db.open_reviews[0]["payload"]["deadline"] == "2026-12-14", about_the_job(db)
 
 
@@ -476,7 +484,7 @@ def test_a_hidden_employer_is_the_same_by_requisition_number_or_thread(by, names
 
 @pytest.mark.parametrize("how", ["create", "attach", "dismiss"])
 def test_resolving_the_item_covers_every_related_mail(how):
-    db = MemDB([tracked(1, "Umber Works", "Payroll Accountant")])
+    db = MemDB([tracked(1, "Umber Works", "Payroll Accountant", applied="2026-12-07")])  # the first sync starts on that day
     run_sync(db, one_job()[1:])  # no acknowledgement: the job is not tracked
     check_one_item(db)
     item, store = db.open_reviews[0], review.SupabaseReviewStore(db)
@@ -507,7 +515,7 @@ def test_what_was_dismissed_does_not_return(start):
 
 def test_a_new_reminder_after_the_item_was_dismissed_asks_again():
     db = MemDB(START["tracked"])
-    run_sync(db, one_job()[:3])
+    run_sync(db, one_job()[:3], now=soon_after(one_job()[2]))
     assert len(db.open_reviews) == 1, about_the_job(db)
     review.resolve(review.SupabaseReviewStore(db), db.open_reviews[0]["id"], "dismiss")
     run_sync(db, one_job()[:4])
@@ -601,7 +609,7 @@ def test_a_rejection_read_before_its_confirmation_is_not_lost(runs):
     box = [rejected("Umber Works", "Data Engineer", "m1", at="2026-12-09T12:00:00Z"), confirmed("Umber Works", "Data Engineer", "m2", at="2026-12-09T13:00:00Z")]
     db = MemDB()
     if runs == 2:
-        run_sync(db, box[:1])
+        run_sync(db, box[:1], now=soon_after(box[0]))
     run_sync(db, box)
     assert len(db.apps) == 1
     assert db.apps["APP-001"]["status"] == "Rejected" or items_for(db, "m1")
@@ -680,8 +688,8 @@ def test_a_nul_character_never_reaches_the_application():
 # ---- attack: killed where a waiting draft becomes an application ----------------------------------------------------------------------------
 
 CLOSES_A_DRAFT = {
-    "unverified, then verified": [confirmed("Umber Works", "Data Engineer", "m1", auth="fail", at="2026-12-08T12:00:00Z"),
-                                  confirmed("Umber Works", "Data Engineer", "m2", at="2026-12-08T13:00:00Z")],
+    "unverified, then verified": [confirmed("Umber Works", "Data Engineer", "m1", auth="fail", at="2026-12-09T12:00:00Z"),
+                                  confirmed("Umber Works", "Data Engineer", "m2", at="2026-12-09T13:00:00Z")],
     "rejected, then confirmed": [rejected("Umber Works", "Data Engineer", "m1", at="2026-12-09T12:00:00Z"),
                                  confirmed("Umber Works", "Data Engineer", "m2", at="2026-12-09T13:00:00Z")],
 }

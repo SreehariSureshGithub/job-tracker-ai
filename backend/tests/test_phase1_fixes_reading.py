@@ -272,13 +272,15 @@ def test_a_company_is_read_without_its_slogan(written, name):
         assert r.complete, "the usual form of a slogan must still be a recognised layout"
 
 
-def test_nothing_keeps_the_slogan():
+def test_no_company_name_keeps_the_slogan():
+    """A subject is quoted as it came; every place that names the company names it without."""
     f = substitute(FIX["li_sent_1"], {"Palm Circuit": "Umber Works | Talent & Recruitment"})
     db = MemDB()
     done = run_sync(db, [fixture_msg(f, "m1"), fixture_msg({**f, "sender": f["sender"]}, "m2", auth="fail", at="2026-12-09T10:00:00Z")])
     assert [a["company"] for a in db.apps.values()] == ["Umber Works"]
-    kept = [str(done.get("away")), *(str(r["payload"].get("company")) + str(draft_of(r)) for r in db.reviews), *(e["summary"] or "" for e in db.emails.values())]
-    assert not [x for x in kept if "Talent & Recruitment" in x], kept
+    said = [x for e in done["away"] for x in (e["company"], e["summary"])] + [e["summary"] for e in db.emails.values()]
+    said += [x for r in db.reviews for x in (r["payload"].get("company"), draft_of(r).get("company"), r["payload"]["summary"], r["reason"])]
+    assert "Umber Works" in said and not [x for x in said if "Talent" in (x or "")], said
 
 
 def test_a_role_keeps_what_follows_a_bar():
@@ -321,11 +323,12 @@ def test_a_bent_linkedin_card_never_creates_an_application_under_that_line(above
 
 # ---- attack: text you cannot see -------------------------------------------------------------------------------------------
 
+# Not here: `mso-hide:all`. Only Outlook hides that, so in Gmail you do read it.
 HIDDEN = {
     "display none": '<div style="display:none">{}</div>', "visibility": '<div style="visibility:hidden">{}</div>',
     "no size": '<span style="font-size:0px">{}</span>', "transparent": '<div style="opacity:0">{}</div>', "attribute": "<div hidden>{}</div>",
     "off the page": '<div style="position:absolute;left:-9999px">{}</div>', "no height": '<div style="max-height:0;overflow:hidden">{}</div>',
-    "outlook": '<div style="mso-hide:all">{}</div>', "comment": "<!-- {} -->",
+    "comment": "<!-- {} -->",
 }
 
 

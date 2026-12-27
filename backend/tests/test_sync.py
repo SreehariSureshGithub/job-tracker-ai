@@ -54,6 +54,24 @@ class FakeStore:
                                 payload=payload, reason=reason, status="open", resolved_at=None))
         return True
 
+    def open_review_items(self):
+        return [dict(r) for r in self.review if r["status"] == "open"]
+
+    def update_review_item(self, item_id, fields):
+        """Only an open item can change."""
+        for r in self.review:
+            if r["id"] == item_id and r["status"] == "open":
+                assert not {"id", "status", "resolved_at"} & set(fields), fields
+                r.update(fields)
+                return True
+        return False
+
+    @staticmethod
+    def _mails_of(item):
+        """The e-mails an item is about: its own, and those folded into it."""
+        p = item["payload"]
+        return {item["gmail_message_id"] or p.get("source_message_id"), *(r["id"] for r in p.get("related") or [])}
+
     def open_new_applications(self):
         return [dict(r) for r in self.review if r["type"] == "new_application" and r["status"] == "open"]
 
@@ -78,7 +96,7 @@ class FakeStore:
 
     def unfinished_emails(self, limit):
         """Stored as needing review, but no review item of any status is about them: the run died in between."""
-        named = {r["gmail_message_id"] or r["payload"].get("source_message_id") for r in self.review}
+        named = {m for r in self.review for m in self._mails_of(r)}
         return [dict(e) for i, e in self.emails.items() if e.get("needs_review") and i not in named][:limit]
 
     def insert_app(self, data):
@@ -124,7 +142,7 @@ class FakeStore:
         return sum(1 for e in self.emails.values() if e["summary_source"] == "pending")
 
     def items_about(self, message_id):
-        return [dict(r) for r in self.review if message_id in (r["gmail_message_id"], r["payload"].get("source_message_id"))]
+        return [dict(r) for r in self.review if message_id in self._mails_of(r)]
 
     def thread_apps(self, thread_id):
         return sorted({e["app_code"] for e in self.emails.values() if e["gmail_thread_id"] == thread_id and e["app_code"]})
