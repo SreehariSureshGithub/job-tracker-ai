@@ -4,6 +4,7 @@ One source of truth for the pre-filter (matcher.prefilter) and the classifier. P
 """
 import re
 from email.utils import parseaddr
+from html import unescape
 
 # Mailers that only ever send recommendations / marketing.
 NOISE_DOMAINS = (
@@ -71,6 +72,21 @@ def is_bounce(from_header: str | None, subject: str | None, text: str | None = N
     """A permanent delivery failure."""
     said = f"{subject or ''}\n{text or ''}"
     return is_delivery_notice(from_header) and not _DELAYED.search(said) and bool(_FAILED.search(said))
+
+
+# The words of mail about an application, read from the subject and Gmail's preview line. Only for senders nobody knows:
+# narrow on purpose, so that "interview" or "assessment" alone opens nobody's personal mail.
+_JOB_LIKE = re.compile(
+    r"\byour (job )?(application|candidacy)\b|\bapplication (for|to|update|status|received)\b|\bjob application\b|"
+    r"\b(thank you|thanks) for (applying|your application)\b|\bapplying (for|to)\b|\byou applied\b|\bshortlisted\b|"
+    r"\bvideo interview\b|\binterview (invitation|invite)\b|\binvit(e|ed|es|ing) you (to|for) (an? )?"
+    r"([a-z-]+ )?(interview|assessment)\b|\b(online|technical) assessment\b",
+    re.I,
+)
+
+
+def looks_job_related(subject: str | None, snippet: str | None = None) -> bool:
+    return bool(_JOB_LIKE.search(f"{subject or ''}\n{unescape(snippet or '')}"))
 
 
 def is_noise(from_header: str | None, subject: str | None = None) -> bool:

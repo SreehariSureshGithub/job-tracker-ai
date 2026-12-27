@@ -30,6 +30,11 @@ def _tokens(local: str) -> list[str]:
     return [t for t in re.split(r"[._+-]+", local.lower()) if t]
 
 
+def is_no_reply(addr: str) -> bool:
+    """Nobody reads what is sent there, so nothing asked from it waits for an answer. A role mailbox (careers@) is read."""
+    return bool(_AUTOMATED_ANYWHERE.search(addr.split("@")[0]))
+
+
 def is_automated_address(addr: str) -> bool:
     local = addr.split("@")[0]
     toks = _tokens(local)

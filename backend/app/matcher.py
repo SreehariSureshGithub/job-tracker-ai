@@ -13,7 +13,7 @@ from email.utils import parseaddr
 from typing import Any
 
 from .mailers import SHARED_MAILERS, is_shared_mailer, is_unmatchable_address
-from .noise import is_noise
+from .noise import is_delivery_notice, is_noise, looks_job_related
 
 # Job boards and hiring systems: one list, shared with the mail engine (mailers.py).
 PLATFORM_SENDERS = SHARED_MAILERS
@@ -101,32 +101,48 @@ class Index:
     companies: list[str] = field(default_factory=list)  # distinct normalised names, longest first
 
 
+def index_app(idx: Index, app: dict[str, Any]) -> None:
+    """Add an application, or what changed on one, so that the next e-mail of the same run finds it."""
+    code = app["app_code"]
+    idx.apps[code] = app
+
+    def add(table: dict[str, list[str]], key: str) -> None:
+        codes = table.setdefault(key, [])
+        if code not in codes:
+            codes.append(code)
+
+    for t in app.get("gmail_thread_ids") or []:
+        add(idx.by_thread, t)
+    for e in _contact_emails(app.get("contact")):
+        add(idx.by_contact_email, e)
+        d = domain_of(e)
+        if d and d not in GENERIC_MAIL_DOMAINS:
+            add(idx.by_contact_domain, d)
+    c = norm_company(app.get("company"))
+    if c and not is_placeholder_company(c):  # threads and contacts still match placeholder-company applications
+        if c not in idx.by_company:
+            idx.companies = sorted([*idx.companies, c], key=len, reverse=True)
+        add(idx.by_company, c)
+
+
 def build_index(apps: list[dict[str, Any]]) -> Index:
-    idx = Index(apps={a["app_code"]: a for a in apps})
+    idx = Index(apps={})
     for a in apps:
-        code = a["app_code"]
-        for t in a.get("gmail_thread_ids") or []:
-            idx.by_thread.setdefault(t, []).append(code)
-        for e in _contact_emails(a.get("contact")):
-            idx.by_contact_email.setdefault(e, []).append(code)
-            d = domain_of(e)
-            if d and d not in GENERIC_MAIL_DOMAINS:
-                idx.by_contact_domain.setdefault(d, []).append(code)
-        c = norm_company(a.get("company"))
-        if c and not is_placeholder_company(c):  # threads and contacts still match placeholder-company applications
-            idx.by_company.setdefault(c, []).append(code)
-    idx.companies = sorted(idx.by_company, key=len, reverse=True)
+        index_app(idx, a)
     return idx
 
 
 # ---- pre-filter (no AI, no body needed) ------------------------------------------------------------------------
 
 
-def prefilter(idx: Index, thread_id: str, from_header: str | None, subject: str | None = None) -> str | None:
+def prefilter(
+    idx: Index, thread_id: str, from_header: str | None, subject: str | None = None, snippet: str | None = None
+) -> str | None:
     """Why this message is worth fetching/processing, or None to ignore it.
 
     Job-alert and marketing mail is dropped here (before anything is fetched or linked) unless it sits on a tracked
-    thread or comes from a tracked contact's exact address."""
+    thread or comes from a tracked contact's exact address. "unknown" is mail that reads like it is about an application
+    from a sender nothing tracked points to: it may only suggest. "bounce" is the mail system reporting on your mail."""
     if thread_id in idx.by_thread:
         return "thread"
     _, addr = split_from(from_header)
@@ -135,6 +151,8 @@ def prefilter(idx: Index, thread_id: str, from_header: str | None, subject: str 
         return None
     if addr in idx.by_contact_email:
         return "contact"
+    if is_delivery_notice(from_header):
+        return "bounce"
     if is_noise(from_header, subject):
         return None
     if domain in idx.by_contact_domain:
@@ -143,7 +161,7 @@ def prefilter(idx: Index, thread_id: str, from_header: str | None, subject: str 
         return "platform"
     if domain not in GENERIC_MAIL_DOMAINS and _company_for_domain(idx, domain):
         return "company-domain"
-    return None
+    return "unknown" if looks_job_related(subject, snippet) else None
 
 
 def _company_for_domain(idx: Index, domain: str) -> list[str]:
@@ -414,7 +432,7 @@ def _is_open(app: dict[str, Any]) -> bool:
     return app.get("status") not in _TERMINAL
 
 
-def _confirms(app: dict[str, Any], platform: str | None, applied_on: date | None) -> bool:
+def confirms(app: dict[str, Any], platform: str | None, applied_on: date | None) -> bool:
     """Is a board's "applied" mail about the application already tracked, rather than a second attempt?"""
     theirs = app.get("platform")
     if theirs != platform and theirs not in _EMPLOYER_SIDE and platform not in _EMPLOYER_SIDE:
@@ -460,7 +478,7 @@ def match_job(
     if not same:
         return _unclear(maybe) if maybe else JobMatch("new")
     if event == "applied":
-        recent = [a for a in same if _confirms(a, platform, applied_on)]
+        recent = [a for a in same if confirms(a, platform, applied_on)]
         if len(recent) == 1:
             return JobMatch("attach", recent[0]["app_code"])
         if recent:

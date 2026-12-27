@@ -152,6 +152,27 @@ _CONDITIONAL_WEIGHT = 0.55
 _CONFIRMING_DOMAINS = ("linkedin.com", "indeed.com", "indeedapply.com")
 
 
+# A request or a question put to you: whatever else the mail says, it waits for an answer.
+_REQUEST = re.compile(
+    r"\b(could|can|would|will) you (please |kindly )?(share|send|provide|confirm|tell|let|fill|complete|attach|reply|advise)\b|"
+    r"\b(please|kindly) (share|send|provide|confirm|reply|respond|advise|fill|complete|attach|book|choose|select|answer|"
+    r"let (us|me) know)\b|"
+    r"\b(are|do|did|have|can|would|will|could) you\b[^.!?]{0,160}\?|"
+    r"\b(what|when|how much|how soon)\b[^.!?]{0,100}\byour\b[^.!?]{0,100}\?|"
+    r"\blet (us|me) know (your|when|if you|whether)\b",
+    re.I,
+)
+
+
+def asks_something(text: str | None) -> bool:
+    """A sentence that asks you to do or tell something. "If you have questions, please let us know" asks nothing."""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text or ""):
+        m = _REQUEST.search(sentence)
+        if m and not _CONDITIONAL.search(sentence[: m.start()]):
+            return True
+    return False
+
+
 @dataclass
 class Classification:
     classification: str
