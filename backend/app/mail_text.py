@@ -232,7 +232,7 @@ CODE_MASK = "******"
 _CODE_CUE = re.compile(
     r"\b(?:verification|security|confirmation|authentication|authori[sz]ation|access|log[- ]?in|sign[- ]?in|one[- ]?time|"
     r"temporary)[- ]+(?:pass[- ]?code|code|password|pin|token)\b"
-    r"|\botp\b|\bpass[- ]?code\b"
+    r"|\botp\b|\bpass[- ]?code\b|\byour pin\b"
     r"|\b(?:your|this|the|following)\s+(?:(?!job\b|postal\b|zip\b|area\b|country\b|reference\b|promo\b|discount\b|"
     r"dress\b|source\b|error\b)\w+\s+)?code\b(?!\s+of)"
     r"|(?<!job )(?<!postal )(?<!zip )(?<!area )(?<!country )(?<!reference )(?<!ref )(?<!promo )(?<!discount )(?<!dress )"
@@ -240,6 +240,25 @@ _CODE_CUE = re.compile(
     re.I,
 )
 _USE_CODE = re.compile(r"(?<![\w-])(\d{4,8}) to (?:confirm|verify) your (?:identity|e-?mail|account)\b", re.I)
+# "Enter 123456 on the sign-in page", "Use 123456 to log in": no word says "code"
+_SIGN_IN_WITH = re.compile(
+    r"\b(?:enter|use|type|input)\s+(?!(?:19|20)\d\d\b)(\d{4,8})\s+(?:[\w-]+\s+){0,5}?"
+    r"(?:(?:log|sign)[- ]?(?:in|on)\b|(?:confirm|verify|prove|continue)\b)", re.I
+)
+# "Type these characters to prove your identity", and the code alone on a line further down
+_PROVE_IT = re.compile(
+    r"\b(?:prove|confirm|verify) (?:your identity|(?:that )?it(?: i|'|\u2019)s (?:really )?you)\b|"
+    r"\b(?:type|enter|use|copy) (?:these|this|the following|the) (?:characters|digits|number|code)\b", re.I
+)
+_BARE_CODE_LINE = re.compile(
+    r"^[ \t]*(\d{4,8}|\d{3}[ -]\d{3}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10})[ \t\r]*$", re.M
+)
+# the words of a mail that lets you in somewhere, as opposed to one that happens to hold a code
+_LETS_YOU_IN = re.compile(
+    r"\b(?:log|sign)(?:ging|ing)?[- ]?(?:in|on)\b|\b(?:your identity|it(?: i|'|\u2019)s (?:really )?you|one[- ]?time|pass[- ]?code|otp)\b|"
+    r"\b(?:verification|security|access|confirmation|authentication|log[- ]?in|sign[- ]?in)[- ](?:code|password|pin|token)\b|"
+    r"\b(?:your|the|this) code\b|\byour pin\b", re.I
+)
 _CODE_BEFORE, _CODE_AFTER = 70, 250  # how far from the announcing words a code can sit
 _CODE_GIVEN = re.compile(r"\b(?:code|otp|pin|password)\s*(?:is|:)\s*$", re.I)  # "your code is <here>"
 _DIGIT_CODE = re.compile(
@@ -258,7 +277,9 @@ _NOT_A_CODE_AFTER = re.compile(r"\s*(?:AED|USD|INR|SAR)\b", re.I)
 def find_codes(text: str | None) -> set[str]:
     """The one-time codes in a piece of text, exactly as written there."""
     t = re.sub(r"https?://\S+", " ", text or "")
-    found: set[str] = {m.group(1) for m in _USE_CODE.finditer(t)}  # "Use 482913 to confirm your identity"
+    found: set[str] = {m.group(1) for rx in (_USE_CODE, _SIGN_IN_WITH) for m in rx.finditer(t)}
+    if prove := _PROVE_IT.search(t):
+        found.update(c for c in _BARE_CODE_LINE.findall(t, prove.start()) if not re.fullmatch(r"(19|20)\d\d", c))
     for cue in _CODE_CUE.finditer(t):
         lo, hi = max(0, cue.start() - _CODE_BEFORE), min(len(t), cue.end() + _CODE_AFTER)
         for m in _DIGIT_CODE.finditer(t, lo, hi):
@@ -277,6 +298,11 @@ def find_codes(text: str | None) -> set[str]:
             if sum(c.isupper() for c in word[1:]) >= 2 and not word.isupper():
                 found.add(word)
     return found
+
+
+def delivers_a_code(text: str) -> bool:
+    """A code to get in somewhere with. Whether the mail is about something else as well is the caller's question."""
+    return bool(_LETS_YOU_IN.search(text) or _SIGN_IN_WITH.search(text)) and bool(find_codes(text))
 
 
 def redact_codes(text: str, codes: set[str]) -> str:

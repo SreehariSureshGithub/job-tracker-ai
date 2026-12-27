@@ -11,7 +11,7 @@ from .classifier import Classification, asks_something, classify
 from .mail_templates import JobEvent, body_text, extract, is_known_sender
 from .mail_templates.base import same_name
 from .mail_templates.wording import from_subject, role_and_company, tidy_name
-from .mail_text import MAX_BODY_CHARS, clean_body, mask_codes
+from .mail_text import MAX_BODY_CHARS, clean_body, delivers_a_code, mask_codes
 from .matcher import domain_of, split_from
 from .noise import is_bounce, looks_job_related
 from .senders import is_no_reply
@@ -36,6 +36,8 @@ _PROVE_YOURSELF = re.compile(
     r"\b(verification|one[- ]time|security) (code|passcode|pin)\b",
     re.I,
 )
+# a meeting link comes with a passcode of its own
+_MEETING = re.compile(r"\b(meeting|zoom|microsoft teams|webex|google meet|dial[- ]?in|conference id)\b", re.I)
 _NOT_A_NAME = {"us", "our team", "the team", "you", "them", "this", "that", "me"}  # "submitted to us"
 
 
@@ -78,6 +80,15 @@ def _checked(job: JobEvent) -> JobEvent:
     return replace(job, company=stated_name(job.company), role=stated_name(job.role))
 
 
+def _is_code_mail(subject: str, body: str) -> bool:
+    """A mail that exists to give you a code to get in with, whatever its layout and whoever sends it. A rejection,
+    invitation or test that quotes a passcode is still that."""
+    if not delivers_a_code(f"{subject}\n\n{body}") or _MEETING.search(body):
+        return False
+    said = classify(subject, body)
+    return not (said.confident and said.classification in ("Rejection", "Interview", "Assessment"))
+
+
 def _stated_names(subject: str, text: str) -> tuple[str | None, str | None]:
     """(role, company) where a sentence or the subject states them. Two different employers mean neither."""
     role, company = role_and_company(text)
@@ -104,7 +115,12 @@ def read_mail(
 ) -> Reading:
     known = is_known_sender(from_header)
     found = extract(from_header, subject, text, html, received_at=received_at) if known else None
-    body = mask_codes(body_text(text, html) if known else clean_body(text, html))[:MAX_BODY_CHARS]
+    said = body_text(text, html) if known else clean_body(text, html)
+    ignored = found is not None and found.complete and not found.jobs  # a template that knows its own code mails
+    if not ignored and _is_code_mail(subject or "", said):
+        cls = Classification("Irrelevant", 0.95, hits=["code"])
+        return Reading("rules", None, False, [], None, cls, "", ignore=True)
+    body = mask_codes(said)[:MAX_BODY_CHARS]
     subject = mask_codes(subject or "")
 
     if found is not None and found.complete:
