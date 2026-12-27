@@ -301,8 +301,8 @@ function Card({
               <ExternalLink aria-hidden /> Open {item.app_code}
             </Link>
           )}
-          {item.type !== "conflict" && !answered && (
-            <Button variant="outline" className="h-11 md:h-8" disabled={busy} onClick={() => setPicking(true)}>
+          {item.type !== "conflict" && (
+            <Button variant={answered ? "ghost" : "outline"} className="h-11 md:h-8" disabled={busy} onClick={() => setPicking(true)}>
               {item.type === "new_application" ? "It's an existing application…" : approve ? "Attach elsewhere…" : "Attach to…"}
             </Button>
           )}
