@@ -8,6 +8,7 @@ import { ApplicationForm, createPayload, type FormValues } from "@/components/ap
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
 import type { Application } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 export const APPLICATIONS_CHANGED = "applications:changed";
 
@@ -17,6 +18,8 @@ export type AddOptions = {
   title?: string;
   description?: string;
   submitLabel?: string;
+  /** shown next to the form (above it on a phone), e.g. the e-mail being turned into an application */
+  aside?: React.ReactNode;
   /** replaces the default POST /applications; must return the created application */
   save?: (payload: Record<string, unknown>) => Promise<Application>;
 };
@@ -59,22 +62,31 @@ export function AddApplicationProvider({ children }: { children: React.ReactNode
     <Ctx.Provider value={value}>
       {children}
       <Dialog open={isOpen} onOpenChange={setOpen}>
-        <DialogContent className="max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:overflow-y-auto max-md:rounded-none sm:max-w-2xl md:max-h-[90vh] md:overflow-y-auto">
+        <DialogContent
+          className={cn(
+            "max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:overflow-y-auto max-md:rounded-none md:max-h-[90vh] md:overflow-y-auto",
+            opts.aside ? "sm:max-w-5xl" : "sm:max-w-2xl",
+          )}
+        >
           <DialogHeader>
             <DialogTitle>{opts.title ?? "Add application"}</DialogTitle>
             <DialogDescription>{opts.description ?? "Saved with you as the author. Company and role are required."}</DialogDescription>
           </DialogHeader>
-          {/* remount on open so the form resets */}
-          {isOpen && (
-            <ApplicationForm
-              mode="create"
-              prefill={opts.prefill}
-              submitting={saving}
-              submitLabel={opts.submitLabel ?? "Add application"}
-              onSubmit={submit}
-              onCancel={() => setOpen(false)}
-            />
-          )}
+          <div className={cn("grid min-w-0 grid-cols-1 gap-4", opts.aside && "md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:items-start")}>
+            {/* stays in view while the form scrolls on a laptop */}
+            {opts.aside && <div className="min-w-0 md:sticky md:top-0">{opts.aside}</div>}
+            {/* remount on open so the form resets */}
+            {isOpen && (
+              <ApplicationForm
+                mode="create"
+                prefill={opts.prefill}
+                submitting={saving}
+                submitLabel={opts.submitLabel ?? "Add application"}
+                onSubmit={submit}
+                onCancel={() => setOpen(false)}
+              />
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </Ctx.Provider>
