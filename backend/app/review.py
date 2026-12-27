@@ -16,11 +16,11 @@ are attributed to you in activity_log and optimistic-concurrency checked):
 
 Nothing is ever deleted; a resolved item keeps its payload with status approved / reassigned / dismissed.
 """
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from . import applications_repo
+from . import applications_repo, emails_repo
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
 from .constants import DISPLAY_TZ
 from .status_rules import APPLY, REVIEW, decide_status
@@ -55,15 +55,7 @@ class SupabaseReviewStore:
         return res.data[0] if res.data else None
 
     def close_item(self, item_id, status):
-        # Only an OPEN item can be closed: a second click (or a second tab) cannot resolve it twice.
-        res = (
-            self.c.table("review_items")
-            .update({"status": status, "resolved_at": datetime.now(timezone.utc).isoformat()})
-            .eq("id", item_id)
-            .eq("status", "open")
-            .execute()
-        )
-        return bool(res.data)
+        return emails_repo.close_review_item(self.c, item_id, status)
 
     def get_email(self, message_id):
         res = self.c.table("emails").select("*").eq("gmail_message_id", message_id).limit(1).execute()
@@ -73,9 +65,7 @@ class SupabaseReviewStore:
         self.c.table("emails").update({"app_code": app_code}).eq("gmail_message_id", message_id).execute()
 
     def clear_needs_review_if_done(self, message_id):
-        still = self.c.table("review_items").select("id").eq("gmail_message_id", message_id).eq("status", "open").limit(1).execute()
-        if not still.data:
-            self.c.table("emails").update({"needs_review": False}).eq("gmail_message_id", message_id).execute()
+        emails_repo.clear_needs_review_if_done(self.c, message_id)
 
     def get_app(self, app_code):
         return applications_repo.get_application(self.c, app_code)

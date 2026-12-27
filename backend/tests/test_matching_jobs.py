@@ -3,9 +3,12 @@ from datetime import date
 
 import pytest
 
+from app.demo.store import DemoDB
 from app.followups import mail_facts
 from app.matcher import build_index, compare_company, compare_role, match_job
 from app.noise import is_bounce
+from app.sync import SupabaseStore
+from scripts.sync_dry_run import DryRunStore
 
 
 @pytest.mark.parametrize("a,b", [
@@ -158,3 +161,65 @@ def test_a_bounce_on_the_thread_of_a_linked_mail_counts_even_if_the_row_does_not
 def test_what_clears_a_bounce(later, undelivered):
     rows = [stored("s1", "t9", "out", code="APP-001"), stored("b1", "t9", **FAILED, at=2), later]
     assert mail_facts([app(1)], rows)["APP-001"]["undelivered"] is undelivered
+
+
+# ---- the store's new methods ------------------------------------------------------------------------------------
+
+
+class ReadOnlyDB(DemoDB):
+    """Refuses every statement that is not a select."""
+
+    def table(self, name):
+        query = super().table(name)
+        for write in ("insert", "update", "upsert"):
+            setattr(query, write, lambda *a, _w=write, **k: pytest.fail(f"a preview tried to {_w} {name}"))
+        return query
+
+
+def asked(mid="m1", app_code="APP-001", item=1, at="2026-12-09T09:00:00+00:00"):
+    """An answer item and its e-mail."""
+    mail = stored(mid, "t1") | {"received_at": at, "needs_review": True}
+    return mail, {"id": item, "type": "unmatched_email", "app_code": app_code, "gmail_message_id": mid, "status": "open",
+                  "payload": {"group": "answer"}, "resolved_at": None}
+
+
+def database(cls, mails=(), items=(), apps=()):
+    tables = {"applications": list(apps), "emails": list(mails), "review_items": list(items), "activity_log": [],
+              "ai_usage": [], "sync_state": []}
+    return cls(tables, app_seq=len(apps), ids={"review_items": len(items)})
+
+
+def test_a_dry_run_plans_every_new_write_and_makes_none():
+    mail, item = asked()
+    orphan = stored("m2", "t2") | {"needs_review": True}
+    draft = {"id": 2, "type": "new_application", "app_code": None, "gmail_message_id": None, "status": "open",
+             "payload": {"source_message_id": "m1"}, "resolved_at": None}
+    store = DryRunStore(database(ReadOnlyDB, [mail, orphan], [item, draft]), replay=False, assume_cleaned=False)
+    store.fetch_apps()
+    new = store.insert_app({"company": "Brine", "role": "AI Engineer"})
+    assert new["app_code"] == "NEW-1" and store.update_app("NEW-1", {"location": "Dubai"}, new["updated_at"])["location"] == "Dubai"
+    assert [i["id"] for i in store.open_new_applications()] == [2]
+    assert store.close_review_item(2, "approved") is True and store.close_review_item(2, "approved") is False
+    assert store.open_new_applications() == []
+    assert store.close_answer_items("t1", "2026-12-10T00:00:00+00:00") == 1
+    assert [e["gmail_message_id"] for e in store.unfinished_emails(10)] == ["m2"]
+
+
+def test_writing_on_the_thread_closes_what_waited_there_and_nothing_else():
+    first, late, elsewhere = asked(), asked("m2", item=2, at="2026-12-11T09:00:00+00:00"), asked("m3", None, item=3)
+    db = database(DemoDB, [m for m, _ in (first, late, elsewhere)], [i for _, i in (first, late, elsewhere)])
+    store = SupabaseStore(db)
+    assert store.close_answer_items("t9", "2026-12-10T00:00:00+00:00") == 0
+    assert store.close_answer_items("t1", "2026-12-10T00:00:00+00:00") == 1
+    assert [i["status"] for i in db.tables["review_items"]] == ["approved", "open", "open"]
+    assert [e["needs_review"] for e in db.tables["emails"]] == [False, True, True]
+
+
+def test_an_email_is_unfinished_only_while_no_item_of_any_status_names_it():
+    mail, item = asked()
+    second = stored("m2", "t1") | {"needs_review": True}
+    dismissed = {"id": 2, "type": "new_application", "gmail_message_id": None, "status": "dismissed",
+                 "payload": {"source_message_id": "m2"}}
+    lost = stored("m3", "t1") | {"needs_review": True}
+    store = SupabaseStore(database(DemoDB, [mail, second, lost], [item, dismissed]))
+    assert [e["gmail_message_id"] for e in store.unfinished_emails(10)] == ["m3"]

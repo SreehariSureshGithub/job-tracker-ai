@@ -138,6 +138,8 @@ def process_outbound(
                            "You sent an application e-mail that matches no application."))
 
     row["needs_review"] = bool(review)
+    # Writing on a thread answers what was waiting there. Before the row is stored: a run cut short does it again.
+    store.close_answer_items(meta.thread_id, meta.received_at.isoformat())
     store.insert_email(row)
     for type_, code, payload, reason in review:
         if store.create_review_item(type_, app_code=code, gmail_message_id=meta.id, payload=payload, reason=reason):

@@ -13,7 +13,7 @@ records the writes it would make instead of making them.
 import sys
 from collections import Counter
 
-from app import gmail, sync
+from app import emails_repo, gmail, sync
 from app.config import get_settings
 from app.db import get_client
 from app.followups import follow_ups, sent_date
@@ -29,6 +29,9 @@ class DryRunStore(sync.SupabaseStore):
         self.would_email: list[dict] = []
         self.would_email_updates: list[tuple[str, dict]] = []
         self.would_review: list[tuple[str, str | None, dict]] = []
+        self.planned_items: list[dict] = []  # the same, as open items the run can find and close again
+        self.would_close: list[tuple[int, str]] = []  # (item id, status); planned items have negative ids
+        self.would_insert: list[dict] = []  # applications, under made-up codes NEW-1, NEW-2, ...
         self.apps: list[dict] = []
         self.orig_apps: dict[str, dict] = {}
         self._tick = 0
@@ -66,7 +69,47 @@ class DryRunStore(sync.SupabaseStore):
 
     def create_review_item(self, type_, *, app_code, gmail_message_id, payload, reason):
         self.would_review.append((type_, app_code, payload))
+        self.planned_items.append({"id": -len(self.would_review), "type": type_, "app_code": app_code,
+                                   "gmail_message_id": gmail_message_id, "payload": payload, "reason": reason, "status": "open"})
         return True
+
+    def insert_app(self, data):
+        self._tick += 1
+        row = {"status": "Waiting for Reply", "gmail_thread_ids": [], "contact": None, "follow_up_count": 0,
+               "last_follow_up_date": None, "status_locked": False, **data,
+               "app_code": f"NEW-{len(self.would_insert) + 1}", "updated_by": "app", "updated_at": f"dry-{self._tick}"}
+        self.would_insert.append(row)
+        self.apps = [*self.apps, row]
+        self.orig_apps[row["app_code"]] = dict(row)
+        return row
+
+    def _still_open(self, items: list[dict]) -> list[dict]:
+        closed = {i for i, _ in self.would_close}
+        return [i for i in items if i["id"] not in closed]
+
+    def open_new_applications(self):
+        stored = [] if self.replay else super().open_new_applications()
+        return self._still_open([*stored, *(i for i in self.planned_items if i["type"] == "new_application")])
+
+    def close_review_item(self, item_id, status):
+        if any(i == item_id for i, _ in self.would_close):
+            return False
+        self.would_close.append((item_id, status))
+        return True
+
+    def close_answer_items(self, thread_id, before_iso):
+        stored = [] if self.replay else emails_repo.open_answer_items(self.c, thread_id, before_iso)
+        threads = {e["gmail_message_id"]: e for e in self.would_email}
+        planned = [
+            i for i in self.planned_items
+            if i["type"] == "unmatched_email" and i["app_code"] and i["payload"].get("group") == "answer"
+            and (e := threads.get(emails_repo.item_message_id(i))) and e["gmail_thread_id"] == thread_id
+            and e["received_at"] < before_iso
+        ]
+        return sum(self.close_review_item(i["id"], "approved") for i in self._still_open([*stored, *planned]))
+
+    def unfinished_emails(self, limit):
+        return [] if self.replay else super().unfinished_emails(limit)
 
     def fetch_apps(self):
         apps = super().fetch_apps()

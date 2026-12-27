@@ -69,6 +69,11 @@ class Store(Protocol):
     def pending_emails(self, limit: int) -> list[dict[str, Any]]: ...
     def update_email(self, message_id: str, fields: dict[str, Any]) -> None: ...
     def count_pending(self) -> int: ...
+    def insert_app(self, data: dict[str, Any]) -> dict[str, Any]: ...
+    def open_new_applications(self) -> list[dict[str, Any]]: ...
+    def close_review_item(self, item_id: int, status: str) -> bool: ...
+    def close_answer_items(self, thread_id: str, before_iso: str) -> int: ...
+    def unfinished_emails(self, limit: int) -> list[dict[str, Any]]: ...
 
 
 class SupabaseStore:
@@ -117,6 +122,21 @@ class SupabaseStore:
 
     def count_pending(self):
         return emails_repo.count_pending(self.c)
+
+    def insert_app(self, data):
+        return applications_repo.insert_application(self.c, data, actor="app")
+
+    def open_new_applications(self):
+        return emails_repo.open_new_applications(self.c)
+
+    def close_review_item(self, item_id, status):
+        return emails_repo.close_review_item(self.c, item_id, status)
+
+    def close_answer_items(self, thread_id, before_iso):
+        return emails_repo.close_answer_items(self.c, thread_id, before_iso)
+
+    def unfinished_emails(self, limit):
+        return emails_repo.unfinished_emails(self.c, limit)
 
 
 # ---- helpers ---------------------------------------------------------------------------------------------------
