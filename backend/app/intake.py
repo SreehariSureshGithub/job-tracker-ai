@@ -36,6 +36,23 @@ _PROVE_YOURSELF = re.compile(
     r"\b(verification|one[- ]time|security) (code|passcode|pin)\b",
     re.I,
 )
+# an invitation from somebody unknown is only one when it says what it is about
+_YOUR_APPLICATION = re.compile(
+    r"\byour (job )?(application|candidacy)\b|\byou(['\u2019]ve| have)? applied\b|\b(position|role|vacancy) (of|at|with)\b|"
+    r"\b(?-i:[A-Z])[\w/+-]* (position|role|vacancy)\b",
+    re.I,
+)
+# the writer's own side asking for you: "we would like to schedule an interview with you"
+_WITH_YOU = re.compile(
+    r"\b(we|i)\b[^.!?]{0,60}?\b(?<!mock )(?<!practice )((interview|meet|speak|talk)( with| to)? you|invite you (to|for) (an? )?(interview|assessment))\b",
+    re.I,
+)
+# keeping your data, not a job: whatever it asks, it is no message about an application
+_HOUSEKEEPING = re.compile(
+    r"\b(consent|gdpr|data (protection|privacy|retention)|communication preferences|"
+    r"(keep|retain|store|hold) your (data|details|information|profile|cv))\b",
+    re.I,
+)
 # a meeting link comes with a passcode of its own
 _MEETING = re.compile(r"\b(meeting|zoom|microsoft teams|webex|google meet|dial[- ]?in|conference id)\b", re.I)
 _NOT_A_NAME = {"us", "our team", "the team", "you", "them", "this", "that", "me"}  # "submitted to us"
@@ -85,12 +102,18 @@ def _is_code_mail(subject: str, body: str) -> bool:
     return not (said.confident and said.classification in ("Rejection", "Interview", "Assessment"))
 
 
-def _stated_names(subject: str, text: str) -> tuple[str | None, str | None]:
+def _about_an_application(subject: str, body: str, sender: str) -> bool:
+    """The mail says which application, role or employer it is about, or its writer asks to see you."""
+    said = f"{subject}\n{body}"
+    return bool(_YOUR_APPLICATION.search(said) or _WITH_YOU.search(said)) or any(_stated_names(subject, body, sender))
+
+
+def _stated_names(subject: str, text: str, sender: str = "") -> tuple[str | None, str | None]:
     """(role, company) where a sentence or the subject states them. Two different employers mean neither."""
-    role, company = role_and_company(text)
-    subject_role, subject_company = from_subject(subject)
+    role, company = role_and_company(text, sender)
+    subject_role, subject_company = from_subject(subject, sender)
     if m := _SENT_TO.search(subject):
-        subject_company = subject_company or company_name(m.group(1))
+        subject_company = subject_company or company_name(m.group(1), sender)
     if m := _INDEED_SUBJECT.search(subject):
         subject_role = subject_role or tidy_name(m.group(1))
     role, subject_role = stated_name(role), stated_name(subject_role)
@@ -137,16 +160,23 @@ def read_mail(
     if _PROVE_YOURSELF.search(subject) and not (cls.confident and cls.classification in ("Rejection", "Interview", "Assessment")):
         cls = Classification("Irrelevant", 0.95, hits=["verification"])
         return Reading("rules", name, False, [], None, cls, "", ignore=True)
+    if on_tracked_thread and "advert" in cls.hits:  # never dropped in a conversation about an application
+        cls = Classification("Unknown", 0.5, hits=cls.hits)
+    if (cls.classification in ("Interview", "Assessment") and not known and not on_tracked_thread
+            and not _about_an_application(subject, body, from_header or "")):
+        cls = Classification("Unknown", 0.5, hits=cls.hits)  # an advert speaks of interviews too
     sure = cls.confident  # a question found below does not settle what the e-mail is: the AI may still say
     asks = (not is_no_reply(split_from(from_header)[1]) and cls.classification != "Irrelevant" and asks_something(body)
             and (on_tracked_thread or looks_job_related(subject, body)))
+    if asks and not cls.confident and _HOUSEKEEPING.search(body):
+        asks = False
     if asks and not (cls.confident and cls.classification in ("Rejection", "Interview", "Assessment")):
         cls = Classification("Recruiter Reply", 0.85, hits=[*cls.hits, "question"])
     jobs = [_checked(j) for j in found.jobs] if found else []
     if jobs and not cls.confident and cls.classification == "Unknown":
         cls = Classification(EVENT_CLASS[jobs[0].event], 0.6, hits=[name or "partial"])
     if not jobs and cls.classification in CLASS_EVENT:
-        role, company = _stated_names(subject, body)
+        role, company = _stated_names(subject, body, from_header or "")
         if role or company:
             jobs = [JobEvent(CLASS_EVENT[cls.classification], company=company, role=role)]
     return Reading(

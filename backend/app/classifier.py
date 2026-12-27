@@ -8,7 +8,8 @@ not sure and the email should go to the AI fallback (step 6) - or wait as 'pendi
 import re
 from dataclasses import dataclass, field
 
-from .mail_templates.wording import CLOSED, MUST_FILL, TAKEN, says
+from .mail_templates import is_known_sender
+from .mail_templates.wording import MUST_FILL, TAKEN, unread
 from .noise import is_advert, is_delivery_notice, is_noise_domain, is_noise_local, split_sender
 
 CONFIDENT = 0.8  # at/above this, rules alone decide
@@ -156,6 +157,21 @@ _LATER = re.compile(
     r"(another|a separate|a second|a follow[- ]?up) (e-?mail|message|mail|invitation))\b",
     re.I,
 )
+# An interview or a test is only news when somebody asks you to it: a mail that merely speaks of one decides nothing.
+_INVITES = re.compile(
+    r"\b(invit(e|es|ed|ing|ation)|you (are|have been)( \w+)? (short[- ]?listed|selected)|(would|'d) (like|love) (you )?to|calendly|"
+    r"(please|kindly) (complete|take|do|sit|attend|book|schedule|choose|select|join|confirm|record|start|attempt|finish|use|pick|share|let)|"
+    r"(can|could|would|are) you|your availability|let (us|me) know|(want|wish) to (meet|speak|interview|talk)|"
+    r"look(ing)? forward to (meeting|speaking|seeing)|(is|has been) (scheduled|confirmed|booked|arranged)|"
+    r"(complete|take) (the|this|your|our)|(complete|take|book|schedule|start|record|finish)\b[^.!?]{0,60}\b(by|before|within))\b",
+    re.I,
+)
+# a step somebody may take, or that is still to come in a mail of its own
+_MAYBE = re.compile(
+    r"\b(may|might) (be |also |then )?(call|contact|invite|ask|reach|get|schedule|arrange|send|receive|e-?mail|phone)|"
+    r"\bfollows? (in|by) (a |an )?(separate|another|follow[- ]?up|later)\b",
+    re.I,
+)
 _ASKED_NOW = re.compile(
     r"\b(invit(e|ing) you|you are invited|we would like|your availability|please (complete|book|schedule|choose|select|share|confirm))\b", re.I
 )
@@ -213,21 +229,34 @@ class Classification:
         return self.classification in HUMAN_REPLY_CLASSES
 
 
+def _announced(sentence: str) -> bool:
+    """Conditional, possible or still to come: nothing is asked of you by this sentence."""
+    return bool(_CONDITIONAL.search(sentence) or _MAYBE.search(sentence)
+                or (_LATER.search(sentence) and not _ASKED_NOW.search(sentence)))
+
+
+def _split(text: str) -> list[str]:
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
+    return [x for x in re.split(r"(?<=[.!?])\s+|\n\s*\n", text) if x.strip()]
+
+
+def invites(text: str | None) -> bool:
+    return any(_INVITES.search(s) and not _announced(s) for s in _split(text or ""))
+
+
 def _scan(text: str) -> dict[str, list[tuple[float, str]]]:
     """Rule hits per class. A hit inside a conditional sentence counts as a weak signal only; the same phrase
     stated plainly elsewhere keeps its full weight."""
     best: dict[tuple[str, str], float] = {}
-    text = text.replace("\u2019", "'").replace("\u2018", "'")
-    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text):
-        if not sentence.strip():
-            continue
-        conditional = bool(_CONDITIONAL.search(sentence) or (_LATER.search(sentence) and not _ASKED_NOW.search(sentence)))
+    invited = invites(text)
+    for sentence in _split(text):
+        conditional = _announced(sentence)
         for cls, rules in _COMPILED.items():
             for rx, w, p in rules:
                 if rx.search(sentence):
                     if conditional and rx is TAKEN:  # "if the position is filled ..." says nothing at all
                         continue
-                    if conditional and cls in _DOWNGRADED:
+                    if (conditional and cls in _DOWNGRADED) or (not invited and cls in ("Interview", "Assessment")):
                         w = min(w, _CONDITIONAL_WEIGHT)
                     key = (cls, p)
                     best[key] = max(best.get(key, 0.0), w)
@@ -262,7 +291,8 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
     if is_delivery_notice(from_address):  # whatever it quotes, the mail system is not answering the application
         return Classification("Irrelevant", 0.95, hits=["delivery-notice"])
     text = f"{subject or ''}\n\n{body or ''}"  # blank line: the subject is its own sentence
-    if is_advert(text):
+    # selling words drop a mail only when nobody is asked to anything and no hiring system sends it
+    if is_advert(text) and not invites(text) and not is_known_sender(from_address):
         return Classification("Irrelevant", 0.9, hits=["advert"])
     found = _scan(text)
     domain = sender_domain(from_address)
@@ -281,6 +311,8 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
     # Noise senders (job-alert mailers) are irrelevant unless the text carries a strong employer signal.
     employer_strong = {c: s for c, s in strong.items() if c != "Irrelevant"}
     if not employer_strong and (noise_sender or "Irrelevant" in strong):
+        if not noise_sender and invites(text):  # "you are invited ..., have a look at our newsletter": not to be dropped
+            return Classification("Unknown", 0.5, hits=hits)
         return Classification("Irrelevant", max(strong.get("Irrelevant", 0), 0.9 if noise_sender else 0), hits=hits)
 
     if employer_strong:
@@ -295,7 +327,7 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
                 return Classification(top_cls, 0.5, conflict=True, hits=hits)
             return Classification(top_cls, top_score, hits=hits)
         # Only boilerplate: LinkedIn/Indeed saying the application went out is a Confirmation, an ATS an Auto-ack.
-        if says(text, CLOSED):  # thanks for applying to a job that is gone is not just an acknowledgement
+        if unread(text):  # thanks, and something more that no rule here reads: not just an acknowledgement
             return Classification("Unknown", 0.5, hits=hits)
         top_cls, top_score = max(employer_strong.items(), key=lambda kv: kv[1])
         on_board = any(domain == d or domain.endswith("." + d) for d in _CONFIRMING_DOMAINS)

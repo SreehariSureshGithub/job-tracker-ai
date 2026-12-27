@@ -274,10 +274,37 @@ _NOT_A_CODE_BEFORE = re.compile(
 _NOT_A_CODE_AFTER = re.compile(r"\s*(?:AED|USD|INR|SAR)\b", re.I)
 
 
+# A short mail about getting in, with a code standing on its own: after "is" or a colon, or alone on a line.
+_GETTING_IN = re.compile(
+    r"\b(log(ging)?[- ]?in|sign(ing)?[- ]?in|password|passcode|device|verify|verification|identity|one[- ]time|otp|access|"
+    r"let (it|you) in|valid for|works once|expires in)\b", re.I
+)
+_SHORT_MAIL = 800
+_ALONE = r"(\d{4,8}|\d{2,4}(?:[ -]\d{2,4}){1,3}|[A-Z0-9]{2,6}(?:-[A-Z0-9]{2,6}){1,3}|(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,10})"
+_STANDING_ALONE = re.compile(
+    rf"(?:^|(?::|\b(?:is|code|key|number|pin|password|enter|use|(?:key|type|punch) in))[ \t]+){_ALONE}(?=[ \t]*[.!]?[ \t\r]*(?:$|[A-Z]))",
+    re.M,
+)
+_ABOUT_A_RECORD = re.compile(  # the number of something, not a code: "reference 55812", "candidate number: 88123"
+    r"\b(job|req|requisition|ref|reference|vacancy|ticket|order)\b[^.!?\n]{0,20}$|"
+    r"\b(application|employee|candidate|phone|mobile|tel)\b( (number|no\.?|id))?( is)?[\s:#.]*$", re.I
+)
+
+
+def _lone_codes(text: str) -> set[str]:
+    if len(text) > _SHORT_MAIL or not _GETTING_IN.search(text):
+        return set()
+    return {
+        m.group(1) for m in _STANDING_ALONE.finditer(text)
+        if 4 <= sum(c.isalnum() for c in m.group(1)) <= 10 and sum(c.isdigit() for c in m.group(1)) >= 2
+        and not re.fullmatch(r"(19|20)\d\d", m.group(1)) and not _ABOUT_A_RECORD.search(text[: m.start(1)])
+    }
+
+
 def find_codes(text: str | None) -> set[str]:
     """The one-time codes in a piece of text, exactly as written there."""
     t = re.sub(r"https?://\S+", " ", text or "")
-    found: set[str] = {m.group(1) for rx in (_USE_CODE, _SIGN_IN_WITH) for m in rx.finditer(t)}
+    found: set[str] = {m.group(1) for rx in (_USE_CODE, _SIGN_IN_WITH) for m in rx.finditer(t)} | _lone_codes(t)
     if prove := _PROVE_IT.search(t):
         found.update(c for c in _BARE_CODE_LINE.findall(t, prove.start()) if not re.fullmatch(r"(19|20)\d\d", c))
     for cue in _CODE_CUE.finditer(t):
@@ -302,7 +329,8 @@ def find_codes(text: str | None) -> set[str]:
 
 def delivers_a_code(text: str) -> bool:
     """A code to get in somewhere with. Whether the mail is about something else as well is the caller's question."""
-    return bool(_LETS_YOU_IN.search(text) or _SIGN_IN_WITH.search(text)) and bool(find_codes(text))
+    lets_you_in = _LETS_YOU_IN.search(text) or _SIGN_IN_WITH.search(text) or _GETTING_IN.search(text)
+    return bool(lets_you_in) and bool(find_codes(text))
 
 
 def redact_codes(text: str, codes: set[str]) -> str:

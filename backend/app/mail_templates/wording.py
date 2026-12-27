@@ -61,19 +61,45 @@ MUST_FILL = re.compile(
     r"until you)\b[^.!?]{0,60}?\b(?:fill (?:in|out)|complete|submit|sign|upload|return)\b[^.!?]{0,80}?\b(?:form|questionnaire|declaration)\b",
     re.I,
 )
-# the job itself is gone: bad news, though no decision about you
-CLOSED = re.compile(
-    r"\bno longer (hiring|recruiting|looking to fill)\b|"
-    r"\b(position|role|vacancy|job|opening) (has (now )?been|have been|was|is now) (closed|cancelled|canceled|withdrawn)\b|"
-    r"\b(we have|we['\u2019]ve|we) (now )?(closed|cancelled|canceled|withdrawn) (the|this) (position|role|vacancy|job|opening)\b",
+# Signs that a mail says more than "we have it". Words we have no sentence for are not read as good or bad news: a mail
+# that shows one is left undecided. Better the AI reads it than a rejection or a task passes as an acknowledgement.
+_DECISION = re.compile(
+    r"\b(decid(?:ed|ing)|decision|chose|chosen|choice|opted|settled|(?:been|has|have|now) appointed|appointed (?:a|an|another|to)|made an appointment|filled|selected|short[- ]?list(?:ed)?|"
+    r"successful|unsuccessful|offer(?:ed)? (?:to|the)|given to|went (?:with|ahead|for)|gone with|"
+    r"closed|cancell?ed|withdrawn|paused|on hold|no longer|someone|somebody|colleagues?|finalists?|"
+    r"(?:another|other|a different|an (?:internal|external)) (?:candidate|applicant|person)s?|"
+    r"not (?:a )?(?:match|fit)|not (?:to )?tak(?:e|ing) [^.!?]{0,30}?(?:further|forward))\b",
     re.I,
 )
-# bad news in words we do not know well enough to call it: never to be taken for a plain acknowledgement
-_DOUBT = re.compile(
-    r"\b(unfortunately|we regret)\b(?![^.!?]*\b(respond|reply|feedback)\b)|\bunsuccessful\b|\bdecided not\b|\b(other|another) (candidate|applicant)s?\b|"
-    r"\bsomeone else\b|\bnot (to )?tak(e|ing) your application (any )?(further|forward)\b|\bnot a (match|fit)\b",
+_SETBACK = re.compile(
+    r"\b(sorry|we regret|unfortunately|however|instead)\b|"
+    r"\byou(r)?\b[^.!?]{0,60}?\b(rejected|declined)\b|\b(rejected|declined)\b[^.!?]{0,60}?\byou(r)?\b|"
+    r"\b(you|your (?:application|candidacy|profile))\b[^.!?()]{0,60}?(?:\bnot\b|n['\u2019]t\b)|"
+    r"(?:\bnot\b|n['\u2019]t\b)[^.!?()]{0,60}?\b(you|your (?:application|candidacy|profile))\b",
     re.I,
 )
+# a paper of yours, and a need or a time for it
+_PAPER = re.compile(
+    r"(?=.*\b(forms?|questionnaires?|declarations?|documents?|paperwork|consent|certificates?|passport)\b)"
+    r"(?=.*\b(need(?:ed|s)?|must|ask(?:ed)?|requir\w+|missing|incomplete|outstanding|until|by|within|before|complet\w+|submi\w+|"
+    r"sign\w*|return\w*|send|provid\w+|attach\w*|upload\w*|fill\w*)\b)",
+    re.I,
+)
+# what such words say when they say nothing about you: whole groups of people, promises, and things you may skip
+_HARMLESS = re.compile(
+    r"\b(short[- ]?listed|selected|successful|suitable|qualified) (candidates|applicants|individuals)\b|"
+    r"\bonly [^.!?]{0,60}\b(contacted|notified)\b|\bwill be (filled|reviewed|considered|contacted)\b|"
+    r"\b(no need|optional|nothing (else|more|further)|not take (us )?long)\b|\brank (among|against)\b|\byou (may|have (already )?(completed|submitted))\b",
+    re.I,
+)
+# words that look like such a sign and are none; they are cut out, so the rest of the sentence still counts
+_ASIDE = re.compile(
+    r"\bcan(?:not|['\u2019]t) wait\b|\byou(?: have|['\u2019]ve)? (?:chose|chosen|decided|opted)\b|"
+    r"\bsome(?:one|body)(?: from [^.!?,]{0,40}?)? will (?:be in touch|be in contact|contact|reach out|get back|review)\b",
+    re.I,
+)
+# a setback that is only about how they answer mail
+_HOW_THEY_ANSWER = re.compile(r"\b(reply|respond|response|feedback|monitored|volume|number of applications|hesitate)\b", re.I)
 _CONDITION = re.compile(r"\b(if|should|unless|whether|in case|in the event|once)\b", re.I)
 
 
@@ -98,15 +124,26 @@ def says(prose: str, rx: re.Pattern) -> bool:
     return any((m := rx.search(s)) and not _CONDITION.search(s[: m.start()]) for s in sentences(prose))
 
 
+def unread(prose: str) -> bool:
+    """A sentence about the outcome, the job, other people for it or something of yours to hand in, that nothing here
+    explains. Conditional sentences ("if the position is closed ...") say nothing."""
+    for sentence in sentences(message_part(prose)):
+        sentence = _ASIDE.sub(" ", sentence)
+        for rx, excuse in ((_DECISION, _HARMLESS), (_SETBACK, _HOW_THEY_ANSWER), (_PAPER, None)):
+            m = rx.search(sentence)
+            if m and not _CONDITION.search(sentence[: m.start() or len(sentence)]) and not _HARMLESS.search(sentence):
+                if not (excuse and excuse.search(sentence)):
+                    return True
+    return False
+
+
 def what_happened(prose: str) -> str | None:
     if says(prose, _REJECTED) or says(prose, TAKEN):
         return "rejected"
-    if says(prose, _DOUBT) or says(prose, CLOSED):
-        return None
     for event, rx in (("reminder", _REMINDER), ("assessment", _ASSESSMENT), ("interview", _INTERVIEW), ("message", MUST_FILL)):
         if says(prose, rx):
             return event
-    if says(prose, _ASKS):
+    if unread(prose) or says(prose, _ASKS):
         return None
     return "acknowledged" if says(prose, _ACKNOWLEDGED) else None
 
@@ -157,19 +194,18 @@ _SUBJECT = [
     )
 ]
 _ABBREVIATION = re.compile(r"\b(Co|Inc|Ltd|Pvt|L\.L\.C)$")
+# A job title is told by its last word ("Senior Payroll Accountant"), not by any word in it ("Chef Works"). Titles
+# with other last words get through: the sender check below is what protects real employers.
 _TITLE = re.compile(
-    r"^(head of|director of|vp|vice president|chief|senior|junior|sr\.?|jr\.?|trainee|intern|lead|principal|assistant|associate|graduate)\b|"
-    r"\b(accountant|administrator|advis[eo]r|agent|analyst|architect|assistant|associate|auditor|buyer|cashier|chef|clerk|consultant|"
-    r"controller|coordinator|designer|developer|director|driver|editor|electrician|engineer|executive|foreman|intern|manager|mechanic|"
-    r"nurse|officer|operator|pharmacist|planner|programmer|receptionist|recruiter|representative|scientist|secretary|specialist|"
-    r"strategist|supervisor|surveyor|teacher|technician|trainee|writer)\b",
+    r"^(head|director|vp|vice president) of\b|"
+    r"\b(accountant|administrator|advis[eo]r|agent|analyst|architect|assistant|associate|auditor|buyer|cashier|chef|clerk|"
+    r"consultant|controller|coordinator|designer|developer|director|driver|editor|electrician|engineer|executive|foreman|"
+    r"graduate|intern|lead|manager|mechanic|nurse|officer|operator|pharmacist|planner|programmer|receptionist|recruiter|"
+    r"representative|scientist|secretary|specialist|strategist|supervisor|surveyor|teacher|technician|trainee|writer)$",
     re.I,
 )
-_FIRM = re.compile(
-    r"\b(ltd|llc|l\.l\.c|inc|limited|gmbh|fze|fzco|plc|corp|company|group|holdings?|consult(ing|ancy)|solutions|services|bank|"
-    r"university|studios?|labs?|technologies)\b",
-    re.I,
-)
+# what follows a title's last word: a note in brackets, a level, a reference, a place
+_AFTER_TITLE = re.compile(r"(\s*\([^()]*\)|\s*[,–—]\s.*|\s+-\s.*|\s+(in|at|for)\s.*|\s+(I{1,3}|IV|\w*\d\w*))+$")
 
 
 # A sentence that ran on into the name: "Acme - we appreciate the time taken to apply".
@@ -183,23 +219,26 @@ def tidy_name(name: str | None) -> str | None:
     return name if 0 < len(name) <= 120 else None
 
 
-def company_name(name: str | None) -> str | None:
-    """What stands where a company is expected, unless it is a job title: "thank you for applying to Senior Accountant".
-    No name is better than a wrong one."""
+def company_name(name: str | None, sender: str = "") -> str | None:
+    """What stands where a company is expected. A name the sender also carries is the company, whatever it says;
+    otherwise a job title is no company ("thank you for applying to Senior Accountant"). No name beats a wrong one."""
     name = tidy_name(name)
-    if name and (len(name.split()) > 12 or (_TITLE.search(name) and not _FIRM.search(name))):
+    if not name or len(name.split()) > 12:
         return None
-    return name
+    squashed = re.sub(r"\W", "", name.lower())
+    if len(squashed) > 2 and squashed in re.sub(r"\W", "", sender.lower()):
+        return name
+    return None if _TITLE.search(_AFTER_TITLE.sub("", name)) else name
 
 
-def _company(match: re.Match, sentence: str) -> str | None:
+def _company(match: re.Match, sentence: str, sender: str) -> str | None:
     name = match.group("company")
     if _ABBREVIATION.search(name) and sentence[match.end("company") :].startswith("."):
         name += "."
-    return company_name(name)
+    return company_name(name, sender)
 
 
-def role_and_company(prose: str) -> tuple[str | None, str | None]:
+def role_and_company(prose: str, sender: str = "") -> tuple[str | None, str | None]:
     """From the sentences: the role and the company named after it, else the company a sentence names on its own."""
     role = company = None
     for s in sentences(prose):
@@ -208,19 +247,19 @@ def role_and_company(prose: str) -> tuple[str | None, str | None]:
             if m and not _NOT_A_ROLE.search(m.group("role")):
                 role = tidy_name(m.group("role"))
                 after = _AT_AFTER_ROLE.search(s[m.end("role") :])
-                company = _company(after, s[m.end("role") :]) if after else None
+                company = _company(after, s[m.end("role") :], sender) if after else None
                 break
         if role:
             break
     if not company:
-        company = next((_company(m, s) for s in sentences(prose) for rx in _COMPANY if (m := rx.search(s))), None)
+        company = next((_company(m, s, sender) for s in sentences(prose) for rx in _COMPANY if (m := rx.search(s))), None)
     return role, company
 
 
-def from_subject(subject: str) -> tuple[str | None, str | None]:
+def from_subject(subject: str, sender: str = "") -> tuple[str | None, str | None]:
     for rx in _SUBJECT:
         if m := rx.search(subject.strip()):
-            return tidy_name(m.groupdict().get("role")), company_name(m.group("company"))
+            return tidy_name(m.groupdict().get("role")), company_name(m.group("company"), sender)
     return None, None
 
 
@@ -232,9 +271,9 @@ _SMALL_PRINT = re.compile(
 )
 
 
-def message_of(mail: Mail) -> str:
+def message_part(prose: str) -> str:
     out = []
-    for line in mail.prose.split("\n"):
+    for line in prose.split("\n"):
         if _SMALL_PRINT.search(line):
             break
         out.append(line)
@@ -244,12 +283,13 @@ def message_of(mail: Mail) -> str:
 def read(mail: Mail, template: str, *, role: str | None = None, company: str | None = None) -> Extraction:
     """A hiring system's mail about one application. `role` / `company` are what the sender's own layout states
     elsewhere (a header, a signature), used when no sentence or subject says it."""
-    prose = message_of(mail)
+    prose = message_part(mail.prose)
     event = what_happened(prose)
     if event is None:
         return unknown(template)
-    body_role, body_company = role_and_company(prose)
-    subject_role, subject_company = from_subject(mail.subject)
+    sender = f"{mail.name} {mail.address}"
+    body_role, body_company = role_and_company(prose, sender)
+    subject_role, subject_company = from_subject(mail.subject, sender)
     if body_company and subject_company and not same_name(body_company, subject_company):
         return unknown(template)  # two different employers: nothing may be written from this
     found = body_company or subject_company or company

@@ -46,6 +46,8 @@ def _card(mail: Mail, lines: list[str], event: str) -> tuple[JobEvent, list[str]
     if not company.strip() or not location:
         return None
     job = JobEvent(event, company=company.strip(), role=lines[at - 1], location=location, work_mode=mode)
+    if job.company is None:  # nothing but a bar stands where the company should
+        return None
     rest = lines[at + 1 :]
     if rest and rest[0].lower().startswith("applied on "):
         job.applied_on = stated_date(rest[0], mail.received_on)

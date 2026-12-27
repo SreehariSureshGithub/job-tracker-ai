@@ -47,7 +47,7 @@ UNREAD_REJECTIONS = [
 @two_senders
 @pytest.mark.parametrize("sentence", [
     *cases(["The role went to a different applicant."]),
-    *cases(UNREAD_REJECTIONS, owner("mail-dev", "read as a plain acknowledgement, and not sent to the AI")),
+    *cases(UNREAD_REJECTIONS),
 ])
 def test_bad_news_in_any_words_is_not_an_acknowledgement(sentence, sender):
     assert settled(read(sender, "Your application", f"{THANKS} {sentence}"), "rejected")
@@ -75,13 +75,12 @@ INVITATIONS = [
 ]
 
 
-@pytest.mark.parametrize("text", cases(INVITATIONS, owner("mail-dev", "two phrases of an advert drop an employer's invitation, unseen by the AI")))
+@pytest.mark.parametrize("text", cases(INVITATIONS))
 def test_an_employer_that_also_mentions_its_products_is_not_an_advert(text):
     r = read(EMPLOYER, "Interview with our tide team", f"Hi Alex,\n\n{text}")
     assert not r.ignore and r.classification.classification != "Irrelevant", r.classification
 
 
-@owner("mail-dev", "the advert rule does not look at the thread")
 def test_an_invitation_on_a_tracked_thread_is_never_dropped_as_an_advert():
     db = MemDB([tracked(1, "Umber Works", "Tidal Data Engineer", threads=["t1"])])
     run_sync(db, [msg("m1", EMPLOYER, "Interview with our tide team", f"Hi Alex,\n\n{INVITATIONS[0]}", thread="t1")])
@@ -93,7 +92,6 @@ def test_an_invitation_on_a_tracked_thread_is_never_dropped_as_an_advert():
     ("Book your interview training", "Book a time with one of our trainers. Places are limited."),
     ("Alex, schedule your interview", "Schedule an interview with our simulated recruiter and see how you compare with 10,000 other users."),
 ])
-@owner("mail-dev", "an advert in other words is an interview, decided without the AI")
 def test_an_advert_in_other_words_is_not_an_interview(subject, text):
     r = read("PrepPal <hello@preppal.example>", subject, text)
     assert settled(r, "ignore", "Irrelevant", "Unknown")
@@ -107,14 +105,13 @@ def company_of(name):
     return [j.company for j in r.jobs if j.company]
 
 
-@pytest.mark.parametrize("title", cases(["Data Science Lead", "Payroll Expert", "Product Owner", "Scrum Master", "Welder", "Front Desk Host"],
-                                        owner("mail-dev", "a title that is not in the word list is still taken as the company")))
+@pytest.mark.parametrize("title", [*cases(["Data Science Lead"]), *cases(["Payroll Expert", "Product Owner", "Scrum Master", "Welder", "Front Desk Host"],
+                                                                        owner("mail-dev", "a title that is not in the word list is still taken as the company"))])
 def test_a_title_outside_any_list_is_not_a_company_either(title):
     assert not company_of(title)
 
 
-@pytest.mark.parametrize("name", cases(["Chef Works", "Mechanic Hub", "Senior Living Partners", "Lead Harbour", "Designer Outlet Gulf"],
-                                       owner("mail-dev", "an employer is lost because its name holds a word from the list")))
+@pytest.mark.parametrize("name", cases(["Chef Works", "Mechanic Hub", "Senior Living Partners", "Lead Harbour", "Designer Outlet Gulf"]))
 def test_an_employer_whose_name_holds_a_title_word_is_kept(name):
     assert company_of(name) == [name]
 
@@ -131,7 +128,6 @@ def test_what_comes_later_is_nothing_to_do_now(sentence, sender):
     assert settled(read(sender, "Your application", f"{THANKS} We have received your application. {sentence}"), "acknowledged")
 
 
-@owner("mail-dev", "an interview that somebody may arrange later is read as an invitation")
 def test_a_call_that_may_come_is_not_an_invitation():
     r = read(EMPLOYER, "Your application", f"{THANKS} We have received your application. Our recruiter may call you to schedule an interview.")
     assert settled(r, "acknowledged")
@@ -148,7 +144,7 @@ FORMS = [
 
 
 @two_senders
-@pytest.mark.parametrize("sentence", cases(FORMS, owner("mail-dev", "read as a plain acknowledgement: nothing tells you to act")))
+@pytest.mark.parametrize("sentence", cases(FORMS))
 def test_a_form_you_are_asked_for_in_any_words_waits_for_you(sentence, sender):
     assert settled(read(sender, "Your application", f"{THANKS} We have received your application. {sentence}"), "message")
 
@@ -172,7 +168,7 @@ UNREAD_CODES = {
 }
 
 
-@pytest.mark.parametrize("name", [pytest.param(n, marks=owner("mail-dev", "goes to the AI with the code in it")) for n in UNREAD_CODES])
+@pytest.mark.parametrize("name", [pytest.param(n, marks=owner("mail-dev", "goes to the AI with the code in it")) if n == "German" else n for n in UNREAD_CODES])
 def test_a_code_in_other_words_is_ignored(name):
     r = read(EMPLOYER, *UNREAD_CODES[name])
     assert r.ignore and not r.needs_ai
@@ -195,14 +191,12 @@ def test_a_number_beside_the_news_does_not_hide_the_news(text, event):
 
 @pytest.mark.parametrize("written", [
     "Umber Works || Jobs", "| Umber Works",
-    *[pytest.param(w, marks=owner("mail-dev", "a bar that is not the ASCII one keeps the slogan")) for w in ("Umber Works \u00a6 Careers", "Umber Works \uff5c Talent",
-                                                                                                               "Umber Works \u2502 Talent")],
+    "Umber Works \u00a6 Careers", "Umber Works \uff5c Talent", "Umber Works \u2502 Talent",
 ])
 def test_a_slogan_goes_whatever_bar_is_used(written):
     assert [j.company for j in do_read(substitute(FIX["li_sent_1"], {"Palm Circuit": written})).jobs] == ["Umber Works"]
 
 
-@owner("mail-dev", "AttributeError in the LinkedIn template: the mail is never filed and warns on every sync")
 def test_a_name_that_is_only_a_bar_does_not_stop_the_mail():
     db = MemDB()
     run_sync(db, [confirmed(" | ", ROLE, "m1", day="2026-12-08")])

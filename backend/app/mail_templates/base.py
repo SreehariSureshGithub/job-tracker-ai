@@ -30,9 +30,12 @@ class JobEvent:
         self.company = without_slogan(self.company)
 
 
+_BAR = re.compile("[|\u00a6\u01c0\u2016\u2223\u2502\u2503\u2758\uff5c]")  # ASCII, broken, full-width and box-drawing bars
+
+
 def without_slogan(company: str | None) -> str | None:
     """"Acme | Talent & Recruitment" is Acme. A role keeps what follows a bar; a company does not."""
-    return next((part for part in (x.strip() for x in (company or "").split("|")) if part), None)
+    return next((part for part in (x.strip() for x in _BAR.split(company or "")) if part), None)
 
 
 @dataclass
