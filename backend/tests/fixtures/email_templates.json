@@ -1,0 +1,690 @@
+{
+ "note": "Anonymised. Layouts follow real e-mails; every company, person and link is invented.",
+ "emails": [
+  {
+   "name": "li_sent_1",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, your application was sent to Palm Circuit",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application was sent to Palm Circuit\n\nAI Engineer\nPalm Circuit\nDubai, United Arab Emirates\nView job: https://example.com/j\n\n---------\n\nApplied on December 9, 2026\n\nView similar jobs you may be interested in\n\nAI Engineer\nMarlin Peak\nDubai, United Arab Emirates",
+   "html": "<html>  <body> <div>Your application was sent to Palm Circuit</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your application was sent to Palm Circuit</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>AI Engineer</a> </td> </tr> <tr> <td> <p>Palm Circuit · Dubai, United Arab Emirates (On-site)</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> <p>Applied on December 9, 2026</p> </td> </tr> <tr> <td> <h2>Now, take these next steps for more success</h2> </td> </tr> <tr> <td> <h3>View similar jobs you may be interested in</h3> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>   <table> <tr> <td> <table> <tbody> <tr>  <td> <p>Junior Data Analyst</p> </td> </tr> </tbody> </table> </td> </tr> </table>   </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Northwind Souk · Dubai, United Arab Emirates</a> </td> </tr> <tr> <td> <p>Data Engineer</p> </td> </tr>  </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Marlin Peak · Sharjah</a> </td> </tr> <tr> <td> <p>NLP Engineer | Speech Startup | Remote</p> </td> </tr>  </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Palm Circuit",
+      "role": "AI Engineer",
+      "location": "Dubai, United Arab Emirates",
+      "work_mode": "On-site"
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_sent_2",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, your application was sent to Dune Metrics",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application was sent to Dune Metrics\n\nMachine Learning Engineer – Vision & Edge\nDune Metrics\nAbu Dhabi Emirate, United Arab Emirates\nView job: https://example.com/j\n\n---------\n\nApplied on December 9, 2026\n\nView similar jobs you may be interested in\n\nAI Engineer\nMarlin Peak\nDubai, United Arab Emirates",
+   "html": "<html>  <body> <div>Your application was sent to Dune Metrics</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your application was sent to Dune Metrics</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Dune Metrics · Abu Dhabi Emirate, United Arab Emirates (On-site)</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> <p>Applied on December 8, 2026</p> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Dune Metrics",
+      "role": "Machine Learning Engineer – Vision & Edge",
+      "location": "Abu Dhabi Emirate, United Arab Emirates",
+      "work_mode": "On-site"
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_sent_3",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, your application was sent to Harbour Nine Tech",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application was sent to Harbour Nine Tech\n\nAutomation Specialist (n8n / Agents)\nHarbour Nine Tech\nSharjah\nView job: https://example.com/j\n\n---------\n\nApplied on December 9, 2026\n\nView similar jobs you may be interested in\n\nAI Engineer\nMarlin Peak\nDubai, United Arab Emirates",
+   "html": "<html>  <body> <div>Your application was sent to Harbour Nine Tech</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your application was sent to Harbour Nine Tech</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Automation Specialist (n8n / Agents)</a> </td> </tr> <tr> <td> <p>Harbour Nine Tech · Sharjah (Remote)</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> <p>Applied on December 7, 2026</p> </td> </tr> <tr> <td> <h2>Now, take these next steps for more success</h2> </td> </tr> <tr> <td> <h3>View similar jobs you may be interested in</h3> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>   <table> <tr> <td> <table> <tbody> <tr>  <td> <p>Junior Data Analyst</p> </td> </tr> </tbody> </table> </td> </tr> </table>   </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Northwind Souk · Dubai, Sharjah</a> </td> </tr> <tr> <td> <p>Data Engineer</p> </td> </tr>  </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Marlin Peak · Sharjah</a> </td> </tr> <tr> <td> <p>NLP Engineer | Speech Startup | Remote</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>   <table> <tr> <td> <table> <tbody> <tr>  <td> <p>Saffron Grid · Dubai, Sharjah</p> </td> </tr> </tbody> </table> </td> </tr> </table>   </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Harbour Nine Tech",
+      "role": "Automation Specialist (n8n / Agents)",
+      "location": "Sharjah",
+      "work_mode": "Remote"
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_sent_4",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Alex, your application was sent to Oryx Loop, SARL",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application was sent to Oryx Loop | Managed Services, Recruitment & Contract Staffing\n\nJunior Data Analyst\nOryx Loop | Managed Services, Recruitment & Contract Staffing\nUnited Arab Emirates\nView job: https://example.com/j\n\n---------\n\nApplied on December 9, 2026\n\nView similar jobs you may be interested in\n\nAI Engineer\nMarlin Peak\nDubai, United Arab Emirates",
+   "html": "<html>  <body> <div>Your application was sent to Oryx Loop, SARL</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your application was sent to Oryx Loop, SARL</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Junior Data Analyst</a> </td> </tr> <tr> <td> <p>Oryx Loop | Managed Services, Recruitment &amp; Contract Staffing · United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> <p>Applied on December 8, 2026</p> </td> </tr> <tr> <td> <h2>Now, take these next steps for more success</h2> </td> </tr> <tr> <td> <h3>View similar jobs you may be interested in</h3> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>   <table> <tr> <td> <table> <tbody> <tr>  <td> <p>Junior Data Analyst</p> </td> </tr> </tbody> </table> </td> </tr> </table>   </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Northwind Souk · Dubai, United Arab Emirates</a> </td> </tr> <tr> <td> <p>Data Engineer</p> </td> </tr>  </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Marlin Peak · Sharjah</a> </td> </tr> <tr> <td> <p>NLP Engineer | Speech Startup | Remote</p> </td> </tr>  </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Oryx Loop | Managed Services, Recruitment & Contract Staffing",
+      "role": "Junior Data Analyst",
+      "location": "United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_viewed_5",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application was viewed by Saffron Grid",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application was viewed by Saffron Grid\n\nForward Deployed Engineer, Platform\nSaffron Grid\nDubai, United Arab Emirates\nView job: https://example.com/j\n\n---------\n\nApplied on December 9, 2026\n\nView similar jobs you may be interested in\n\nAI Engineer\nMarlin Peak\nDubai, United Arab Emirates",
+   "html": "<html>  <body> <div>Your application was viewed by Saffron Grid</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your application was viewed</h2> <p>Great job getting noticed by the hiring team at Saffron Grid</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Forward Deployed Engineer, Platform</a> </td> </tr> <tr> <td> <p>Saffron Grid · Dubai, United Arab Emirates</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <p>Applied on Nov 11</p> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <h2>Explore similar jobs recommended for you</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Junior Data Analyst</a> </td> </tr> <tr> <td> <p>Northwind Souk · Dubai, Dubai, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Data Engineer</a> </td> </tr> <tr> <td> <p>Marlin Peak · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <a> <table> <tbody> <tr> <td> <a> <span>Show all similar jobs</span> </a> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <h2>Next, strengthen your profile</h2> </td> </tr> <tr> <td> <p>The hiring team may want to learn more about you. Your experiences, skills and summary are what recruiters look for most.</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <a> <table> <tbody> <tr> <td> <a> <span>Update your profile</span> </a> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <h2>Get the new LinkedIn desktop app</h2> </td> </tr>  <tr> <td> <h2>Also available on mobile</h2> </td> </tr>   </tbody> </table> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_viewed",
+    "jobs": [
+     {
+      "event": "viewed",
+      "company": "Saffron Grid",
+      "role": "Forward Deployed Engineer, Platform",
+      "location": "Dubai, United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_update_6",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to Data Engineer at Blue Falaj Labs",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your update from Blue Falaj Labs\n\n----------------------------------------\n\nThis email was intended for Alex Morgan (Engineer)\nLearn why we included this: https://example.com/x\nYou are receiving LinkedIn notification emails.\nUnsubscribe: https://example.com/u",
+   "html": "<html>  <body> <div>Your application to Data Engineer at Blue Falaj Labs</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your update from Blue Falaj Labs</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Data Engineer</a> </td> </tr> <tr> <td> <p>Blue Falaj Labs · Abu Dhabi Emirate, United Arab Emirates</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <p>Applied on Dec 9</p> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <p>Thank you for your interest in the Data Engineer position at Blue Falaj Labs in Abu Dhabi Emirate, United Arab Emirates. Unfortunately, we will not be moving forward with your application, but we appreciate your time and interest in Blue Falaj Labs.<br/><br/>Regards,<br/>Blue Falaj Labs</p> </td> </tr> <tr> <td> <h2>Top jobs looking for your skills</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Junior Data Analyst</a> </td> </tr> <tr> <td> <p>Northwind Souk · Abu Dhabi Emirate, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Data Engineer</a> </td> </tr> <tr> <td> <p>Marlin Peak · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>NLP Engineer | Speech Startup | Remote</a> </td> </tr> <tr> <td> <p>Saffron Grid · Abu Dhabi Emirate, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>MLOps Engineer</a> </td> </tr> <tr> <td> <p>Harbour Nine Tech · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <a> <table> <tbody> <tr> <td> <a> <span>See more jobs</span> </a> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_update",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Blue Falaj Labs",
+      "role": "Data Engineer",
+      "location": "Abu Dhabi Emirate, United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_update_7",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to Applied AI Engineer at Marlin Peak",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your update from Marlin Peak\n\n----------------------------------------\n\nThis email was intended for Alex Morgan (Engineer)\nLearn why we included this: https://example.com/x\nYou are receiving LinkedIn notification emails.\nUnsubscribe: https://example.com/u",
+   "html": "<html>  <body> <div>Your application to Applied AI Engineer at Marlin Peak</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your update from Marlin Peak</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Applied AI Engineer</a> </td> </tr> <tr> <td> <p>Marlin Peak · Sharjah</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <p>Applied on Nov 26</p> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <p>Thank you for your interest in the Applied AI Engineer position at Marlin Peak in Sharjah. Unfortunately, we will not be moving forward with your application, but we appreciate your time and interest in Marlin Peak.<br/><br/>Regards,<br/>Marlin Peak</p> </td> </tr> <tr> <td> <h2>Top jobs looking for your skills</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Junior Data Analyst</a> </td> </tr> <tr> <td> <p>Northwind Souk · Dubai, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Data Engineer</a> </td> </tr> <tr> <td> <p>Marlin Peak · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>NLP Engineer | Speech Startup | Remote</a> </td> </tr> <tr> <td> <p>Saffron Grid · Dubai, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>MLOps Engineer</a> </td> </tr> <tr> <td> <p>Harbour Nine Tech · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <a> <table> <tbody> <tr> <td> <a> <span>See more jobs</span> </a> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_update",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Marlin Peak",
+      "role": "Applied AI Engineer",
+      "location": "Sharjah",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "li_update_8",
+   "sender": "LinkedIn <jobs-noreply@linkedin.com>",
+   "subject": "Your application to NLP Engineer | Speech Startup | Remote at Cedar & Tide Trading LLC",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your update from Cedar & Tide Trading LLC\n\n----------------------------------------\n\nThis email was intended for Alex Morgan (Engineer)\nLearn why we included this: https://example.com/x\nYou are receiving LinkedIn notification emails.\nUnsubscribe: https://example.com/u",
+   "html": "<html>  <body> <div>Your application to NLP Engineer | Speech Startup | Remote at Cedar &amp; Tide Trading LLC</div>  <table> <tbody> <tr> <td> <table> <tbody>  <tr> <td> <div> <table> <tbody> <tr> <td> <h2>Your update from Cedar &amp; Tide Trading LLC</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>NLP Engineer | Speech Startup | Remote</a> </td> </tr> <tr> <td> <p>Cedar &amp; Tide Trading LLC · United Arab Emirates</p> </td> </tr> <tr> <td> <table> <tbody> <tr> <p>Applied on Dec 8</p> </tr> </tbody> </table> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <p>Thank you for your interest in the NLP Engineer | Speech Startup | Remote position at Cedar &amp; Tide Trading LLC in United Arab Emirates. Unfortunately, we will not be moving forward with your application, but we appreciate your time and interest in Cedar &amp; Tide Trading LLC.<br/><br/>Regards,<br/>Cedar &amp; Tide Trading LLC</p> </td> </tr> <tr> <td> <h2>Top jobs looking for your skills</h2> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Machine Learning Engineer – Vision &amp; Edge</a> </td> </tr> <tr> <td> <p>Lantern Bay · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Junior Data Analyst</a> </td> </tr> <tr> <td> <p>Northwind Souk · Dubai, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>Data Engineer</a> </td> </tr> <tr> <td> <p>Marlin Peak · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>NLP Engineer | Speech Startup | Remote</a> </td> </tr> <tr> <td> <p>Saffron Grid · Dubai, United Arab Emirates</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr> <td> <table> <tbody> <tr>  <td> <a> <table> <tbody> <tr> <td> <a>MLOps Engineer</a> </td> </tr> <tr> <td> <p>Harbour Nine Tech · Sharjah</p> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> <tr> <td> <table> <tbody> <tr> <td> <a> <table> <tbody> <tr> <td> <a> <span>See more jobs</span> </a> </td> </tr> </tbody> </table> </a> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </div> </td> </tr> <tr> <td> <table> <tbody> <tr> <td>This email was intended for  Alex Morgan (Engineer)</td> </tr> <tr> <td> <a>Learn why we included this.</a> </td> </tr> <tr> <td>You are receiving LinkedIn notification emails.</td> </tr> <tr> <td> <a>Unsubscribe</a>·<a>Help</a> </td> </tr>  <tr> <td>© 2026 LinkedIn Corporation, 1000 West Maude Avenue, Sunnyvale, CA 94085.<span>LinkedIn and the LinkedIn logo are registered trademarks of LinkedIn.</span> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </td> </tr> </tbody> </table> </body> </html>",
+   "expected": {
+    "template": "li_update",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Cedar & Tide Trading LLC",
+      "role": "NLP Engineer | Speech Startup | Remote",
+      "location": "United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "indeed_sent_9",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Indeed Application: Solutions Developer - AI & Data",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application has been submitted. Good luck!\nIf you notice an error in your application, please Contact Indeed <https://example.com/x>\n\n------\nIndeed - one search. all jobs.",
+   "html": "<body>\n<div>\nWe'll help you get started\n</div>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nApplication submitted\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<h1>\n<a>\nSolutions Developer - AI &amp; Data\n</a>\n</h1>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n<strong>\n<a>Northwind Souk</a>\n</strong>\n- Dubai, United Arab Emirates\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nThe following items were sent to Northwind Souk. Good luck!\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nApplication\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nCV\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nNext steps\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nThe employer or job advertiser may reach out to you about your application.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nNever share financial info or take job offers without an interview.<a>Learn how to avoid scams</a>.<br/><br/>\nPlease do not reply directly to this autogenerated email message. If you have any questions or concerns about your application, please<a>contact Indeed</a>.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n©2026 Indeed\n</p>\n<p>\n<a>Indeed Ireland Operations Limited, Block B, Capital Dock, 80 Sir John Rogerson's Quay, Grand Canal Dock, Dublin 2, D02 HE36, Ireland</a>\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nIndeed processes and analyzes your activity in this email.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<th>\n<p><a>Privacy Policy</a><span>|</span></p>\n</th>\n<th>\n<p><a>Terms</a><span>|</span></p>\n</th>\n<th>\n<p><a>Help</a><span>|</span></p>\n</th>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</body>\n</html>",
+   "expected": {
+    "template": "indeed_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Northwind Souk",
+      "role": "Solutions Developer - AI & Data",
+      "location": "Dubai, United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "indeed_sent_10",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Indeed Application: MLOps Engineer",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application has been submitted. Good luck!\nIf you notice an error in your application, please Contact Indeed <https://example.com/x>\n\n------\nIndeed - one search. all jobs.",
+   "html": "<body>\n<div>\nWe'll help you get started\n</div>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nApplication submitted\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<h1>\n<a>\nMLOps Engineer\n</a>\n</h1>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n<strong>\n<a>Quill Harbor</a>\n</strong>\n- Abu Dhabi Emirate, United Arab Emirates\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nThe following items were sent to Quill Harbor. Good luck!\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nApplication\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nCV\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nNext steps\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nThe employer or job advertiser may reach out to you about your application.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nNever share financial info or take job offers without an interview.<a>Learn how to avoid scams</a>.<br/><br/>\nPlease do not reply directly to this autogenerated email message. If you have any questions or concerns about your application, please<a>contact Indeed</a>.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n©2026 Indeed\n</p>\n<p>\n<a>Indeed Ireland Operations Limited, Block B, Capital Dock, 80 Sir John Rogerson's Quay, Grand Canal Dock, Dublin 2, D02 HE36, Ireland</a>\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nIndeed processes and analyzes your activity in this email.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<th>\n<p><a>Privacy Policy</a><span>|</span></p>\n</th>\n<th>\n<p><a>Terms</a><span>|</span></p>\n</th>\n<th>\n<p><a>Help</a><span>|</span></p>\n</th>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</body>\n</html>",
+   "expected": {
+    "template": "indeed_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Quill Harbor",
+      "role": "MLOps Engineer",
+      "location": "Abu Dhabi Emirate, United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "indeed_sent_11",
+   "sender": "Indeed Apply <indeedapply@indeed.com>",
+   "subject": "Indeed Application: Research Assistant",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Your application has been submitted. Good luck!\nIf you notice an error in your application, please Contact Indeed <https://example.com/x>\n\n------\nIndeed - one search. all jobs.",
+   "html": "<body>\n<div>\nWe'll help you get started\n</div>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nApplication submitted\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<h1>\n<a>\nResearch Assistant\n</a>\n</h1>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n<strong>\n<a>Confidential</a>\n</strong>\n- Sharjah\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nThe following items were sent to Confidential. Good luck!\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nApplication\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nResume\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nNext steps\n</p>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n•\n</p>\n</td>\n<td>\n<p>\nThe employer or job advertiser may reach out to you about your application.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nNever share financial info or take job offers without an interview.<a>Learn how to avoid scams</a>.<br/><br/>\nPlease do not reply directly to this autogenerated email message. If you have any questions or concerns about your application, please<a>contact Indeed</a>.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\n©2026 Indeed\n</p>\n<p>\n<a>Indeed Ireland Operations Limited, Block B, Capital Dock, 80 Sir John Rogerson's Quay, Grand Canal Dock, Dublin 2, D02 HE36, Ireland</a>\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<p>\nIndeed processes and analyzes your activity in this email.\n</p>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<th>\n<p><a>Privacy Policy</a><span>|</span></p>\n</th>\n<th>\n<p><a>Terms</a><span>|</span></p>\n</th>\n<th>\n<p><a>Help</a><span>|</span></p>\n</th>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</body>\n</html>",
+   "expected": {
+    "template": "indeed_sent",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Confidential",
+      "role": "Research Assistant",
+      "location": "Sharjah",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "indeed_update_12",
+   "sender": "Mirage Stack <noreply@indeed.com>",
+   "subject": "An update on your application from Mirage Stack",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": null,
+   "html": "HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\"<html><body><div>Thank you for applying to the GenAI Developer (Fresh Graduates) position at Mirage Stack. Unfortunately, Mirage Stack has moved to the next step in their hiring process, and your application was not selected at this time.</div><table><tr><td><table><tr><td><table><tr><td><table><tr><td><table><tr><td><h1>An update on your application from Mirage Stack</h1></td></tr><tr><td><p>Thank you for applying to the GenAI Developer (Fresh Graduates) position at Mirage Stack. Unfortunately, Mirage Stack has moved to the next step in their hiring process, and your application was not selected at this time.</p></td></tr><tr><td><p>Replying to this email will not result in sending a message to the employer.</p></td></tr></table></td></tr></table></td></tr></table><table><tr><table><tbody><tr><td><table><tbody><tr><td><table><tbody><tr><td><table><tbody><tr><td><p>© 2026 Indeed Ireland Operations, Ltd.<br/>Indeed Ireland Operations Limited, Block B, Capital Dock, 80 Sir John Rogerson's Quay, Grand Canal Dock, Dublin 2, D02 HE36, Ireland</p></td></tr></tbody></table></td></tr></tbody></table></td></tr><tr><td><table><tbody><tr><th><p><a>Indeed.com</a></p></th><th><p><a>Privacy Policy</a></p></th><th><p><a>Terms</a></p></th><th><p><a>Help</a></p></th></tr></tbody></table></td></tr></tbody></table></td></tr></tbody></table></tr></table></td></tr></table></td></tr></table></body></html>\n",
+   "expected": {
+    "template": "indeed_update",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Mirage Stack",
+      "role": "GenAI Developer (Fresh Graduates)",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "indeed_update_13",
+   "sender": "Palm Circuit <noreply@indeed.com>",
+   "subject": "An update on your application from Palm Circuit",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": null,
+   "html": "HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\"<html><body><div>Thank you for applying to the AI Engineer position at Palm Circuit.Unfortunately, Palm Circuit has moved to the next step in their hiring process, and your application was not selected at this time.</div><table><tr><td><table><tr><td><table><tr><td><table><tr><td><table><tr><td><h1>An update on your application from Palm Circuit</h1></td></tr><tr><td><p>Thank you for applying to the AI Engineer position at Palm Circuit.</p><p>Unfortunately, Palm Circuit has moved to the next step in their hiring process, and your application was not selected at this time.</p></td></tr><tr><td><p>Replying to this email will not result in sending a message to the employer.</p></td></tr></table></td></tr></table></td></tr></table><table><tr><table><tbody><tr><td><table><tbody><tr><td><table><tbody><tr><td><table><tbody><tr><td><p>© 2026 Indeed Ireland Operations, Ltd.<br/>Indeed Ireland Operations Limited, Block B, Capital Dock, 80 Sir John Rogerson's Quay, Grand Canal Dock, Dublin 2, D02 HE36, Ireland</p></td></tr></tbody></table></td></tr></tbody></table></td></tr><tr><td><table><tbody><tr><th><p><a>Indeed.com</a></p></th><th><p><a>Privacy Policy</a></p></th><th><p><a>Terms</a></p></th><th><p><a>Help</a></p></th></tr></tbody></table></td></tr></tbody></table></td></tr></tbody></table></tr></table></td></tr></table></td></tr></table></body></html>\n",
+   "expected": {
+    "template": "indeed_update",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Palm Circuit",
+      "role": "AI Engineer",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "indeed_message_14",
+   "sender": "Dune Metrics <no-reply@indeed.com>",
+   "subject": "New Message from Dune Metrics - Machine Learning Engineer – Vision & Edge",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": null,
+   "html": "<body>\n<div>Log in to view and respond to the message</div>\n<table><tr><td>\n<table><tr><td><table><tr><td><table>\n<tr><td>\n<h3>You've received a new message from Dune Metrics</h3>\n</td></tr>\n</table></td></tr></table></td></tr></table>\n</td></tr></table><table><tr><td>\n<table><tr><td><table><tr><td><table> <tr><td><table>\n<tr>\n<td>\n<tr><td>\n<p><a>Machine Learning Engineer – Vision &amp; Edge</a></p>\n</td></tr>\n</td>\n</tr>\n<tr>\n<td>\n<tr><td>\n<p>Dune Metrics</p>\n</td></tr>\n</td>\n</tr>\n<tr>\n<td>\n<tr><td>\n<p>Abu Dhabi Emirate, United Arab Emirates</p>\n</td></tr>\n</td>\n</tr>\n</table></td></tr>\n<tr>\n<td>\n<table><tr><td><table><tr><td><a>\n<span>View Message\n</span></a></td></tr></table></td></tr></table>\n</td>\n</tr>\n<tr><td>\n<p>This message is nonrepliable. View this message and reply from your account to send a response.</p>\n</td></tr>\n</table></td></tr></table></td></tr></table>\n</td></tr></table><table><tr><td>\n<table><tr><td><table><tr><td><h2>Access Indeed Anywhere</h2></td></tr><tr><td><p>Download the free app.</p></td></tr></table></td></tr></table>\n</td></tr></table>\nhtml PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\"\n<html>\n<body>\n<div>Log in to view and respond to the message</div>\n<table><tr><td>\n<table><tr><td><table><tr><td><table>\n<tr><td>\n<p><strong>Suspect spam or fraud?</strong> <a>Report this message on Indeed.</a></p>\n</td></tr>\n<tr><td>\n<p>Indeed processes and analyzes your activity with this email in accordance with Indeed's<a>Cookie Policy</a>,<a>Privacy Policy</a>, and<a>Terms of Service</a>, including to improve Indeed services.</p>\n</td></tr>\n<tr><td>\n<p>© 2026 Indeed Ireland Operations Limited<br/>Block B, Capital Dock, 80 Sir John Rogerson's Quay, Grand Canal Dock, Dublin 2, D02 HE36, Ireland</p>\n</td></tr>\n</table></td></tr></table></td></tr></table>\n</td></tr></table>\n</body>\n</html>\n</body>\n</html>\n",
+   "expected": {
+    "template": "indeed_message",
+    "jobs": [
+     {
+      "event": "message",
+      "company": "Dune Metrics",
+      "role": "Machine Learning Engineer – Vision & Edge",
+      "location": "Abu Dhabi Emirate, United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "naukri_summary_15",
+   "sender": "NaukriGulf <updates@naukrigulf.com>",
+   "subject": "Review your application summary in Naukrigulf",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": null,
+   "html": "<html>\n<body>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<div><strong>Check the status of all the 5 jobs you’ve applied to</strong></div>\n</td>\n</tr>\n<tr>\n<td> <div>On 20 Nov 2026</div></td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td><a>View Apply History</a> </td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n<tr>\n<td><table>\n<tbody><tr>\n<td>When your profile fits the job description, your chances of hearing back increase</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<a>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<div>\n<strong>\n<a>Automation Specialist (n8n / Agents)</a>\n</strong>\n<span>Blue Falaj Labs</span>\n</div>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>Sharjah</td>\n</tr>\n<tr>\n<td>Application Submitted</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\n<a>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<div>\n<strong>\n<a>Junior Data Analyst</a>\n</strong>\n<span>Oryx Loop</span>\n</div>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>United Arab Emirates</td>\n</tr>\n<tr>\n<td>Application Submitted</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\n<a>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<div>\n<strong>\n<a>Forward Deployed Engineer, Platform</a>\n</strong>\n<span>Saffron Grid</span>\n</div>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>Sharjah</td>\n</tr>\n<tr>\n<td>Application Submitted</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\n<a>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<div>\n<strong>\n<a>Data Engineer</a>\n</strong>\n<span>Blue Falaj Labs</span>\n</div>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>Sharjah</td>\n</tr>\n<tr>\n<td>Application Submitted</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\n<a>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<div>\n<strong>\n<a>Applied AI Engineer</a>\n</strong>\n<span>Marlin Peak</span>\n</div>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>Sharjah</td>\n</tr>\n<tr>\n<td>Application Submitted</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td><a>View all 5 jobs</a> </td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<strong>\nCheckout how you rank among other applicants who applied for these jobs\n</strong>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<a>View Apply status</a>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n<tr>\n<td><table>\n<tbody><tr>\n<td>\n<strong>You have 8 external applies</strong>\n</td>\n</tr>\n<tr>\n<td>NOTE: Status updates for external applies are not available\n</td>\n</tr>\n</tbody></table> </td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>Get instant updates on your mobile!\n</td>\n</tr>\n<tr>\n<td>This mail is intended for<strong>Alex Morgan</strong>and allows auto login to the account. Please do not reply or forward this mail to anyone. Please add updates@naukrigulf.com to your contact list to prevent future emails from going into Junk/Spam folder.</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<a>Unsubscribe</a>\n</td>\n<td>|</td>\n<td>\n<a>Terms &amp; Conditions</a>\n</td>\n<td>|</td>\n<td>\n<a>Security Advice</a>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n</tbody>\n</table>\n</body></html>",
+   "expected": {
+    "template": "naukri_summary",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Blue Falaj Labs",
+      "role": "Automation Specialist (n8n / Agents)",
+      "location": "Sharjah",
+      "work_mode": null
+     },
+     {
+      "event": "applied",
+      "company": "Oryx Loop",
+      "role": "Junior Data Analyst",
+      "location": "United Arab Emirates",
+      "work_mode": null
+     },
+     {
+      "event": "applied",
+      "company": "Saffron Grid",
+      "role": "Forward Deployed Engineer, Platform",
+      "location": "Sharjah",
+      "work_mode": null
+     },
+     {
+      "event": "applied",
+      "company": "Blue Falaj Labs",
+      "role": "Data Engineer",
+      "location": "Sharjah",
+      "work_mode": null
+     },
+     {
+      "event": "applied",
+      "company": "Marlin Peak",
+      "role": "Applied AI Engineer",
+      "location": "Sharjah",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "naukri_summary_16",
+   "sender": "NaukriGulf <updates@naukrigulf.com>",
+   "subject": "Review your application summary in Naukrigulf",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": null,
+   "html": "<html>\n<body>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<div><strong>Check the status of the job you’ve applied to</strong></div>\n</td>\n</tr>\n<tr>\n<td> <div>On 10 Dec 2026</div></td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td><a>View Apply History</a> </td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n<tr>\n<td><table>\n<tbody><tr>\n<td>When your profile fits the job description, your chances of hearing back increase</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<a>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<div>\n<strong>\n<a>NLP Engineer | Speech Startup | Remote</a>\n</strong>\n<span>Cedar &amp; Tide Trading LLC</span>\n</div>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>United Arab Emirates</td>\n</tr>\n<tr>\n<td>Application Submitted</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td><a>View job</a> </td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<strong>\nCheckout how you rank among other applicants who applied for this job\n</strong>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<a>View Apply status</a>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody><tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>Get instant updates on your mobile!\n</td>\n</tr>\n<tr>\n<td>This mail is intended for<strong>Alex Morgan</strong>and allows auto login to the account. Please do not reply or forward this mail to anyone. Please add updates@naukrigulf.com to your contact list to prevent future emails from going into Junk/Spam folder.</td>\n</tr>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<a>Unsubscribe</a>\n</td>\n<td>|</td>\n<td>\n<a>Terms &amp; Conditions</a>\n</td>\n<td>|</td>\n<td>\n<a>Security Advice</a>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</tbody></table>\n</td>\n</tr>\n</tbody>\n</table>\n</body></html>",
+   "expected": {
+    "template": "naukri_summary",
+    "jobs": [
+     {
+      "event": "applied",
+      "company": "Cedar & Tide Trading LLC",
+      "role": "NLP Engineer | Speech Startup | Remote",
+      "location": "United Arab Emirates",
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "bayt_digest_17",
+   "sender": "notify@bayt.com",
+   "subject": "Current Status of Your Job Applications",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": null,
+   "html": "<body>\n<div>\n💪 Track your progress\n</div>\n<table>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\nStay in the loop, Alex!\n</td>\n</tr>\n<tr>\n<td>\nHere’s the latest status of your job applications on Bayt.com:\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<a>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<a>Data Engineer</a>\n</td>\n</tr>\n<tr>\n<td>\nQuill Harbor</td>\n</tr>\n<tr>\n<td>\nUnited Arab Emirates · Dubai</td>\n</tr>\n<tr>\n<td>\n<span>30+ days ago</span>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</a>\n</td>\n</tr>\n<tr>\n<td>\nMove your CV to the top of the applicant list so employers can spot it more easily.\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<a>\n<table>\n<tr>\n<td>\n<span>\nPromote now\n</span>\n</td>\n</tr>\n</table>\n</a>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<b>Curious about your progress?\n</b>\n</td>\n</tr>\n<tr>\n<td>\nView all your applications in one place.\n</td>\n</tr>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<a>\n<table>\n<tr>\n<td>\n<a>\nView all applications\n</a>\n</td>\n</tr>\n</table>\n</a>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</table>\nhtml PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\"\n<html>\n<body>\n<table>\n<tr>\n<td>\n<table>\n<tbody>\n<tr>\n<td>\n<table>\n<tr>\n<td>\n<table>\n<tr>\n<td>\nGet the Bayt.com app\n</td>\n</tr>\n</table>\n</td>\n</tr>\n<tr>\n<td>\n<b>Important:</b>This email contains secure links personalized for you. Please do not share this email or links with others.\n</td>\n</tr>\n<tr>\n<td>\nYou received this email because you’re subscribed to \"Your Personalized Career Digest\".\n</td>\n</tr>\n<tr>\n<td>\nManage your\n<a>email preferences</a>\nor\n<a>unsubscribe.</a>\n</td>\n</tr>\n<tr>\n<td>\n© 2026 Bayt.com, Inc. All rights reserved |\n<a>\nTerms of use\n</a>\n|\n<a>\nPrivacy policy\n</a>\n|\n<a>\nBlog\n</a>\n</td>\n</tr>\n</table>\n</td>\n</tr>\n</tbody>\n</table>\n</td>\n</tr>\n</table>\n</body>\n</html></body>\n</html>\n",
+   "expected": {
+    "template": "bayt_digest",
+    "jobs": []
+   }
+  },
+  {
+   "name": "workable_ack",
+   "sender": "Workable <noreply@candidates.workablemail.com>",
+   "subject": "Thanks for applying to Dune Metrics",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Dune Metrics\n\nYour application for the Data Engineer job was submitted successfully.\nHere's a copy of your application data for safekeeping.\n\nPersonal information\nName\nAlex Morgan\n\nPlease confirm your salary expectation\n0000",
+   "html": null,
+   "expected": {
+    "template": "workable_ack",
+    "jobs": [
+     {
+      "event": "acknowledged",
+      "company": "Dune Metrics",
+      "role": "Data Engineer",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "workable_reject",
+   "sender": "Dune Metrics <noreply@candidates.workablemail.com>",
+   "subject": "Forward Deployed Engineer - Dune Metrics",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThank you so much for your interest in the Forward Deployed Engineer role at Dune Metrics. After careful review, we’ve decided to move forward with other candidates at this stage.",
+   "html": null,
+   "expected": {
+    "template": "workable_reply",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Dune Metrics",
+      "role": "Forward Deployed Engineer",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "ashby_ack",
+   "sender": "Lantern Bay Hiring Team <no-reply@ashbyhq.com>",
+   "subject": "Thank You for Applying to Lantern Bay",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThank you for applying for the Applied AI/ML Scientist position at Lantern Bay! We've received your application and appreciate your interest.\n\nOur recruiting team will review your application and reach out if your background aligns with the next steps in our hiring process.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "acknowledged",
+      "company": "Lantern Bay",
+      "role": "Applied AI/ML Scientist",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "ashby_reject",
+   "sender": "Quill Harbor Talent Team <no-reply@ashbyhq.com>",
+   "subject": "Thank You for Your Interest in Quill Harbor!",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThank you for applying for the Product Analyst role at Quill Harbor. We truly appreciate the time and effort you took.\n\nAfter careful review, we’ve decided not to move forward with your application at this time.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Quill Harbor",
+      "role": "Product Analyst",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "greenhouse_ack",
+   "sender": "no-reply@us.greenhouse-mail.io",
+   "subject": "Thank you for applying to Mirage Stack",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThank you for applying for opportunities at Mirage Stack. Your application has been received and we will review it right away.\n\nIf there is interest in your application we will reach out.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "acknowledged",
+      "company": "Mirage Stack",
+      "role": null,
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "teamtailor_ack",
+   "sender": "Jordan Lee - Saffron Grid <jordan.lee@saffrongrid.teamtailor-mail.com>",
+   "subject": "Your application – Business Process & AI Specialist, Saffron Grid",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThank you for applying for the Business Process & AI Specialist position with Saffron Grid. We've received your application.\n\nIf your experience is a match, we'll be in touch within the next 5 working days to arrange an initial conversation.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "acknowledged",
+      "company": "Saffron Grid",
+      "role": "Business Process & AI Specialist",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "teamtailor_reject",
+   "sender": "Robin Vale - Marlin Peak <robin.vale@marlinpeak.teamtailor-mail.com>",
+   "subject": "Your Application Status at Marlin Peak",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Thank you for your interest in Marlin Peak and for taking the time to apply for the position of AI Engineer (Internal Tools).\n\nAfter a thorough evaluation of your profile, we regret to inform you that we are unable to offer you a position at this time.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Marlin Peak",
+      "role": "AI Engineer (Internal Tools)",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "applytojob_ack",
+   "sender": "Northwind Souk <noreply@applytojob.com>",
+   "subject": "Alex, we've received your resume",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hello Alex,\n\nThank you for your interest in employment at Northwind Souk. If your qualifications match our needs, we will contact you to learn more about your fit in this position.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "acknowledged",
+      "company": "Northwind Souk",
+      "role": null,
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "oracle_ack",
+   "sender": "abcd.fa.sender@workflow.mail.em2.cloud.oracle.com",
+   "subject": "Your recent job application for Junior Data Scientist - 7316",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Dear Alex,\n\nThank you for your time to apply for the role of Junior Data Scientist - 7316 at Cedar Coast Bank. As part of our recruitment process, you will receive a separate email containing a link to a video interview.",
+   "html": null,
+   "expected": {
+    "template": "ats_generic",
+    "jobs": [
+     {
+      "event": "acknowledged",
+      "company": "Cedar Coast Bank",
+      "role": "Junior Data Scientist",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "oracle_otp",
+   "sender": "abcd.fa.sender@workflow.mail.em2.cloud.oracle.com",
+   "subject": "Confirm your identity for job Junior Data Scientist - 7316",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Dear Alex,\n\nWe need you to confirm your identity so that your job application can proceed. Your code is 000000.",
+   "html": null,
+   "expected": {
+    "template": "ignored",
+    "jobs": [],
+    "note": "a one-time code: ignore, never store the code, never send to the AI"
+   }
+  },
+  {
+   "name": "hirevue_invite",
+   "sender": "Cedar Coast Bank <noreply@mail.hirevue-app.eu>",
+   "subject": "You are invited to interview with Cedar Coast Bank",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hello Alex Morgan, Thank you for your interest in the Junior Data Scientist position at Cedar Coast Bank.\nYou are invited to complete a video interview.\n\nKindly complete the video interview within 3 days.",
+   "html": null,
+   "expected": {
+    "template": "one_way_interview",
+    "jobs": [
+     {
+      "event": "assessment",
+      "company": "Cedar Coast Bank",
+      "role": "Junior Data Scientist",
+      "location": null,
+      "work_mode": null
+     }
+    ],
+    "deadline": "2026-12-12"
+   }
+  },
+  {
+   "name": "hirevue_reminder",
+   "sender": "Cedar Coast Bank <noreply@mail.hirevue-app.eu>",
+   "subject": "Reminder: Cedar Coast Bank Junior Data Scientist opportunity",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hello Alex, This is a reminder that your On-Demand Interview for the Junior Data Scientist role is still pending. The link will be expired on .",
+   "html": null,
+   "expected": {
+    "template": "one_way_interview",
+    "jobs": [
+     {
+      "event": "reminder",
+      "company": "Cedar Coast Bank",
+      "role": "Junior Data Scientist",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "human_reject_unknown_sender",
+   "sender": "Jamie Fox <Jamie.Fox@dunemetrics.example>",
+   "subject": "Data Engineer - Dune Metrics",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThanks for your interest in joining Dune Metrics - we appreciate the time taken to apply.\n\nWe have reviewed your application and unfortunately, on this occasion, we wont be progressing with your application.\n\nShould any of your responses fail to meet the requirements of the role, your application will have unfortunately been rejected.",
+   "html": null,
+   "expected": {
+    "template": "untemplated",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Dune Metrics",
+      "role": "Data Engineer",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "human_reject_wont",
+   "sender": "Harbour Nine Recruiting <m.reed@harbournine.example>",
+   "subject": "Application Update Network Support Trainee, 281604",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Hi Alex,\n\nThank you for your interest in joining Harbour Nine Tech. We have taken the time to carefully review your application for the Network Support Trainee position. We won’t be moving forward with your application, as your skills don’t quite meet our requirements for this role.",
+   "html": null,
+   "expected": {
+    "template": "untemplated",
+    "jobs": [
+     {
+      "event": "rejected",
+      "company": "Harbour Nine Tech",
+      "role": "Network Support Trainee",
+      "location": null,
+      "work_mode": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "human_questions",
+   "sender": "Careers <careers@oryxloop.example>",
+   "subject": "Re: Application – AI Automation Engineer – Alex Morgan",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Dear Alex,\n\nThank you for applying for the AI Automation Engineer role.\n\nTo proceed with your application, kindly provide the following information:\n1. Total years of work experience in the UAE.\n2. Current monthly salary (AED).\n3. Notice period.\n4. Availability for an in-person interview.\n\nKindly reply to this email so we can arrange the interview.",
+   "html": null,
+   "expected": {
+    "template": "untemplated",
+    "jobs": [
+     {
+      "event": "message",
+      "company": "Oryx Loop",
+      "role": "AI Automation Engineer",
+      "location": null,
+      "work_mode": null
+     }
+    ],
+    "note": "a person asking questions on a tracked thread: today the rules call this an Auto-ack at 0.90 because of \"thank you for applying\"",
+    "on_tracked_thread": true,
+    "action_needed": true
+   }
+  },
+  {
+   "name": "bounce",
+   "sender": "Mail Delivery Subsystem <mailer-daemon@googlemail.com>",
+   "subject": "Delivery Status Notification (Failure)",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Address not found\n\nYour message wasn't delivered to hr@typo-domain.example because the domain typo-domain.example couldn't be found.",
+   "html": null,
+   "expected": {
+    "template": "bounce",
+    "jobs": [],
+    "on_tracked_thread": true,
+    "note": "the application never arrived: flag it, never count it as ghosted or as a reply that closes the follow-up window"
+   }
+  },
+  {
+   "name": "unverified_interview",
+   "sender": "Hyre Bot <no-reply@fasthyre.example>",
+   "subject": "Action Required: Client Interview – Graduate ML Engineer | Complete by 6:30 PM IST",
+   "received_at": "2026-12-09T09:00:00Z",
+   "text": "Dear Alex Morgan,\n\nYour profile has been shortlisted for the Graduate ML Engineer position for a client requirement. You are required to complete the client interview by 6:30 PM IST today.\n\nInterview Link: https://example.com/x",
+   "html": null,
+   "expected": {
+    "template": "untemplated",
+    "jobs": [],
+    "note": "unknown sender, names no employer, no matching application: show under \"Unconfirmed\", never create or update an application",
+    "must_not_auto_apply": true
+   }
+  }
+ ]
+}
