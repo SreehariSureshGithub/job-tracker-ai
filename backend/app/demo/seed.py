@@ -523,6 +523,53 @@ class _Builder:
             self.mail(None, k, self.when(rng.randint(0, 40), 6, 8), "LinkedIn Job Alerts <jobalerts-noreply@linkedin.example>",
                       rng.choice(["New jobs similar to AI Engineer", "15 new LLM Engineer jobs in Dubai", "Companies are hiring for MLOps"]),
                       "Irrelevant", None, code=f"ALERT-{k}", thread=f"demotalert{k}")
+        self.waiting_in_review()
+
+    def waiting_in_review(self) -> None:
+        """One item for each group the page shows that the three above leave empty."""
+        open_apps = [a for a in self.apps if not a["status_locked"]]
+
+        # an answer is wanted, by a day: a person asks on an application that is under review
+        under = [a for a in open_apps if a["status"] == "Under Review"]
+        app = max([a for a in under if self.person(a["company"])] or under, key=lambda a: a["date_applied"])
+        who = self.person(app["company"]) or self.team(app["company"])
+        due = self.today + timedelta(days=2)
+        ask = f"Asks for two time slots for a short call and an up-to-date CV by {due.strftime('%A %d %B')}."
+        at = self.when(0, 9, 11)
+        mail = self.mail(app, 8, at, f"{who[0]} <{who[1]}>", f"Re: {app['role']} - a few details needed", "Recruiter Reply",
+                         ask, source="ai", needs_review=True)
+        changes = {"latest_reply_summary": {"from": app["latest_reply_summary"], "to": ask},
+                   "last_update_date": {"from": app["last_update_date"], "to": self.today.isoformat()}}
+        self.event(app, at + timedelta(minutes=8), "app", changes)
+        app["latest_reply_summary"], app["last_update_date"] = ask, self.today.isoformat()
+        self.reviews.append(self.review("unmatched_email", app["app_code"], mail, 0, {
+            "group": "answer", "event": "message", "deadline": due.isoformat(),
+            "action_needed": "Send two time slots and your CV."}, "Waits for your answer."))
+
+        # perhaps a second application for a job already on the list
+        first = next(a for a in open_apps if a["platform"] == "Indeed" and a["status"] == "Waiting for Reply"
+                     and a["_slot"]["age"] > 10)
+        company = first["company"].split(" (")[0]
+        again = self.mail(None, 1, self.when(1, 10, 13), "Indeed Apply <indeedapply@indeed.example>",
+                          f"Indeed Application: {first['role']}", "Application Confirmation",
+                          f"Confirms an application for {first['role']} at {company}.", code="DUP-1", needs_review=True,
+                          thread="demotdup1")
+        self.reviews.append(self.review("new_application", None, again, 1, {
+            "group": "duplicate", "event": "applied", "similar_app_code": first["app_code"],
+            "draft": {"company": first["company"], "role": first["role"], "location": first["location"], "platform": "Indeed",
+                      "date_applied": self.day(1).isoformat(), "contact": None, "job_ref": None}},
+            f"You may have applied to this again: it looks like {first['app_code']}."))
+
+        # a receipt whose sender could not be verified, and which names no role
+        unsure = self.mail(None, 1, self.when(2, 11, 16), "Barjeel Quant Labs <careers@barjeelquant.example>",
+                           "Thank you for applying to Barjeel Quant Labs", "Auto-ack",
+                           "Automatic receipt from Barjeel Quant Labs. It does not name the role.", code="UNC-1",
+                           needs_review=True, thread="demotunc1")
+        self.reviews.append(self.review("new_application", None, unsure, 2, {
+            "group": "unconfirmed", "event": "acknowledged",
+            "draft": {"company": "Barjeel Quant Labs", "role": None, "platform": "Company Website",
+                      "date_applied": self.day(2).isoformat(), "contact": None, "job_ref": None}},
+            "The sender could not be verified, so nothing was added. The e-mail names no role."))
 
     def review(self, typ: str, app_code: str | None, email: dict, ago: int, extra: dict, reason: str) -> dict:
         return {"type": typ, "app_code": app_code, "gmail_message_id": email["gmail_message_id"],
