@@ -392,9 +392,9 @@ def counting_ai(classification="Interview", confidence=0.99, summary="They invit
 
 def requisitions(app):
     """The requisition numbers an application row states, in its reference ("H10475", "Oracle Recruiting req. 12345") or its role. Never in
-    the notes: a phone number or a salary there is not one."""
+    the notes: a phone number or a salary there is not one. Digits behind letters in a role ("AS9100") are a standard (ruling 41)."""
     said = re.findall(r"\b[a-z]{0,4}-?\d{3,}", str(app.get("job_ref") or "").lower())
-    said += [n for n in re.findall(r"\d{4,}", app.get("role") or "") if not re.fullmatch(r"(19|20)\d\d", n)]
+    said += [n for n in re.findall(r"(?<![A-Za-z])\d{4,}", app.get("role") or "") if not re.fullmatch(r"(19|20)\d\d", n)]
     return {re.sub(r"\W", "", n) for n in said}
 
 
