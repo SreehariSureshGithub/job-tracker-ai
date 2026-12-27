@@ -5,10 +5,11 @@ reads the layouts instead of remembering the 34 examples.
 """
 import copy
 import re
+from datetime import date
 
 import pytest
 from phase1_support import (
-    FIX, FIXED, FIELDS, KEY, TEMPLATED, do_extract, job_errors, rows_of, score, substitute, without_row,
+    APPLIED_ON, FIX, FIXED, FIELDS, KEY, TEMPLATED, do_extract, job_errors, rows_of, score, stated, substitute, without_row,
 )
 
 EVERY = (*FIELDS, "work_mode")
@@ -45,6 +46,55 @@ def test_every_hiring_system_in_the_answer_key():
     """Workable, Ashby, Greenhouse, Teamtailor, ApplyToJob, Oracle, HireVue as well: company and role never guessed."""
     right, report = score(TEMPLATED, lambda f: exact(f, EVERY))
     assert right == len(TEMPLATED), report
+
+
+# ---- the day you applied and the reference (rulings 15 and 16) --------------------------------------------------------
+
+# LinkedIn's cards in "viewed" and "update" mails give the day without a year.
+NO_YEAR = {"li_viewed_5": "2026-11-11", "li_update_6": "2026-12-09", "li_update_7": "2026-11-26", "li_update_8": "2026-12-08"}
+
+
+@pytest.mark.parametrize("f", TEMPLATED, ids=lambda f: f["name"])
+def test_the_day_applied_is_what_the_mail_states_or_none(f):
+    days = {j.applied_on for j in do_extract(f).jobs}
+    if f["name"] in APPLIED_ON:
+        assert days == {date.fromisoformat(APPLIED_ON[f["name"]])}
+    elif f["name"] in NO_YEAR:
+        assert days <= {None, date.fromisoformat(NO_YEAR[f["name"]])}
+    else:
+        assert days <= {None}
+
+
+@pytest.mark.parametrize("name", ["li_sent_1", "naukri_summary_16"])
+@pytest.mark.parametrize("day", ["2026-11-30", "2026-12-01", "2025-12-31"])
+def test_another_stated_day(name, day):
+    assert [j.applied_on for j in do_extract(stated(FIX[name], day)).jobs] == [date.fromisoformat(day)]
+
+
+@pytest.mark.parametrize("name", ["li_sent_1", "naukri_summary_15", "naukri_summary_16"])
+def test_a_confirmation_that_does_not_say_when_is_still_complete(name):
+    ex = do_extract(stated(FIX[name], None))
+    assert ex.complete and {j.applied_on for j in ex.jobs} == {None}
+
+
+def test_a_day_without_a_year_is_never_put_in_the_future():
+    f = FIX["li_viewed_5"]
+    ex = do_extract({**f, "received_at": "2027-01-05T09:00:00Z"}, html=f["html"].replace("Applied on Nov 11", "Applied on Dec 30"))
+    assert ex.complete and ex.jobs[0].applied_on in (None, date(2026, 12, 30))
+
+
+@pytest.mark.parametrize("f", TEMPLATED, ids=lambda f: f["name"])
+def test_the_job_reference_is_apart_from_the_role(f):
+    assert [j.job_ref for j in do_extract(f).jobs] == ["7316" if f["name"] == "oracle_ack" else None] * len(f["expected"]["jobs"])
+
+
+@pytest.mark.parametrize("name,part", [("li_sent_1", " · Dubai, United Arab Emirates (On-site)"), ("li_sent_4", " · United Arab Emirates"),
+                                       ("indeed_sent_9", "- Dubai, United Arab Emirates"), ("naukri_summary_16", "United Arab Emirates")])
+def test_a_confirmation_without_the_location_it_always_has_is_incomplete(name, part):
+    f = FIX[name]
+    assert part in f["html"]
+    ex = do_extract(f, html=f["html"].replace(part, "", 1))
+    assert ex is not None and ex.complete is False
 
 
 # ---- the contract ----------------------------------------------------------------------------------------------------
@@ -320,15 +370,17 @@ def test_check_9_a_missing_row_is_incomplete(name, needle):
 @pytest.mark.parametrize("f", [f for f in FIXED if f["html"]], ids=lambda f: f["name"])
 def test_whichever_row_goes_missing_a_complete_answer_is_still_right(f):
     """Each row in turn: no crash, and `complete` is never claimed for a wrong job, a missing one or a shifted field.
-    A location or work mode that went with its row may be None."""
+    A location or work mode that went with its row may be None, except where the layout always states a location (ruling 16)."""
     want, wrong = f["expected"]["jobs"], []
+    always = f["expected"]["template"] in ("li_sent", "indeed_sent", "naukri_summary")
     for a, b in rows_of(f["html"]):
         ex = do_extract(f, html=f["html"][:a] + f["html"][b:])
         assert ex is not None
         if not ex.complete:
             continue
         fine = len(ex.jobs) == len(want) and all(
-            (g.event, g.company, g.role) == (w["event"], w["company"], w["role"]) and g.location in (None, w["location"])
+            (g.event, g.company, g.role) == (w["event"], w["company"], w["role"])
+            and (g.location == w["location"] or (g.location is None and not always))
             and g.work_mode in (None, w["work_mode"]) for g, w in zip(ex.jobs, want))
         if not fine:
             wrong.append((f["html"][a:b][:120], ex.jobs))

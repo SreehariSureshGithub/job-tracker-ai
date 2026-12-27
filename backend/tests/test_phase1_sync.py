@@ -8,8 +8,8 @@ from datetime import timedelta
 
 import pytest
 from phase1_support import (
-    FIX, FIXED, KEY, NOW, TEMPLATED, Mailbox, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, new_apps, run_sync, sent_msg, substitute,
-    tracked, unchanged, without_row,
+    APPLIED_ON, FIX, FIXED, KEY, NOW, TEMPLATED, Mailbox, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, new_apps, run_sync, sent_msg,
+    stated, substitute, tracked, unchanged, without_row,
 )
 from test_phase1_templates import CUTS
 
@@ -149,7 +149,8 @@ def test_a_complete_confirmation_creates_the_application(name, platform):
     j = job(name)
     assert (a["company"], a["role"], a["location"]) == (j["company"], j["role"], j["location"])
     assert a["status"] == "Waiting for Reply" and a["updated_by"] == "app" and a["status_locked"] is False and a["follow_up_count"] == 0
-    assert a["date_applied"] == a["last_update_date"] == "2026-12-09"  # the day of the mail, not the day of the sync
+    assert a["date_applied"] == APPLIED_ON.get(name, "2026-12-09")  # the day it states, else the day of the mail; never that of the sync
+    assert a["last_update_date"] in (a["date_applied"], "2026-12-09") and a["job_ref"] == ("7316" if name == "oracle_ack" else None)
     assert platform is None or a["platform"] == platform
     assert db.emails["m1"]["app_code"] == a["app_code"] and a["gmail_thread_ids"] == ["t-m1"]
     assert db.open_reviews == [] and db.emails["m1"]["needs_review"] is False
@@ -158,10 +159,31 @@ def test_a_complete_confirmation_creates_the_application(name, platform):
     assert a["app_code"] in [i.get("app_code") for i in done["away"]]  # "While you were away"
 
 
-def test_the_day_applied_is_the_dubai_day():
-    db, _ = go([], [fixture_msg(FIX["li_sent_1"], "m1", at="2026-12-08T21:30:00+00:00")])
+@pytest.mark.parametrize("f", [FIX["indeed_sent_9"], stated(FIX["li_sent_1"], None)], ids=lambda f: f["name"])
+def test_the_day_applied_is_the_dubai_day_when_the_mail_states_none(f):
+    db, _ = go([], [fixture_msg(f, "m1", at="2026-12-08T21:30:00+00:00")])
     (a,) = db.apps.values()
     assert a["date_applied"] == "2026-12-09"
+
+
+def test_a_late_summary_is_dated_by_the_day_it_states():
+    """Naukrigulf's summary can come weeks later. Every job in it was applied for on the stated day."""
+    db, _ = go([], [fixture_msg(FIX["naukri_summary_15"], "m1")])
+    assert [a["date_applied"] for a in db.apps.values()] == ["2026-11-20"] * 5
+
+
+def test_a_late_summary_of_an_application_from_that_day_is_its_confirmation():
+    """The three days of B3 count from the day the mail states, not from the day it came."""
+    f = stated(FIX["naukri_summary_16"], "2026-11-20")
+    apps = [for_job(1, "naukri_summary_16", platform="Naukrigulf", applied="2026-11-19")]
+    db, _ = go(apps, [fixture_msg(f, "m1")])
+    assert db.emails["m1"]["app_code"] == "APP-001" and new_apps(db, apps) == [] and db.open_reviews == []
+
+
+def test_a_draft_carries_the_stated_day():
+    db, _ = go([], [fixture_msg(FIX["li_sent_3"], "m1", auth="fail")])
+    (item,) = items_for(db, "m1")
+    assert draft_of(item)["date_applied"] == "2026-12-07"
 
 
 @pytest.mark.parametrize("name", ["greenhouse_ack", "applytojob_ack"])
@@ -311,7 +333,8 @@ def test_a_rejection_for_a_job_nobody_tracks_is_offered_as_a_rejected_applicatio
 
 
 def waiting_and_rejected():
-    waiting = fixture_msg(substitute(FIX["li_sent_1"], {"AI Engineer": "Data Engineer", "Palm Circuit": "Blue Falaj Labs"}), "m1", auth="fail",
+    f = stated(FIX["li_sent_1"], "2026-12-08")
+    waiting = fixture_msg(substitute(f, {"AI Engineer": "Data Engineer", "Palm Circuit": "Blue Falaj Labs"}), "m1", auth="fail",
                           at="2026-12-08T09:00:00+00:00")
     return waiting, fixture_msg(FIX["li_update_6"], "m2", at="2026-12-10T06:00:00+00:00")
 
@@ -362,13 +385,15 @@ def test_five_jobs_in_one_unverified_mail_are_five_questions():
     items = items_for(db, "m1")
     assert db.apps == {} and sorted((draft_of(i)["company"], draft_of(i)["role"], draft_of(i)["location"]) for i in items) == sorted(FIVE)
     assert {i["type"] for i in items} == {"new_application"} and db.emails["m1"]["needs_review"] is True
+    assert [i["gmail_message_id"] for i in items].count("m1") == 1  # the other four can only name it in the payload
+    assert {(i["payload"]["source_message_id"], i["payload"]["source_thread_id"]) for i in items if not i["gmail_message_id"]} == {("m1", "t-m1")}
 
 
 def test_each_job_of_a_mail_gets_its_own_answer():
     apps = [tracked(1, "Blue Falaj Labs", "Data Engineer", platform="Naukrigulf", applied="2026-12-08"),  # just applied: this is its confirmation
             tracked(2, "Oryx Loop", "Junior Data Analyst", platform="Naukrigulf", applied="2026-11-12"),  # applied before: duplicate?
             tracked(3, "Marlin Peak", "Payroll Accountant", platform="Naukrigulf", applied="2026-12-08")]  # another role: new
-    db, _ = go(apps, [fixture_msg(FIX["naukri_summary_15"], "m1")])
+    db, _ = go(apps, [fixture_msg(stated(FIX["naukri_summary_15"], "2026-12-08"), "m1")])
     assert sorted((a["company"], a["role"]) for a in new_apps(db, apps)) == sorted([
         ("Blue Falaj Labs", "Automation Specialist (n8n / Agents)"), ("Saffron Grid", "Forward Deployed Engineer, Platform"), ("Marlin Peak", "Applied AI Engineer")])
     (item,) = items_for(db, "m1")

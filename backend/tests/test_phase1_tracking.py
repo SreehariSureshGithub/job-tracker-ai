@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from phase1_support import FIX, MemDB, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, substitute, tracked, unchanged
+from phase1_support import FIX, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, substitute, tracked, unchanged
 
 from app import actions, config, db as dbmod, feed, gmail, logic
 from app.logic import is_ghosted
@@ -213,6 +213,43 @@ def test_a_bounce_does_not_close_the_follow_up_window(site):
     assert site.open(db, "2026-12-09").row()["undelivered"] is True  # the follow-up bounced as well
 
 
+@pytest.mark.parametrize("to", ["hr@globex.example", "jobs@globex.example"], ids=["same-address", "corrected-address"])
+def test_mail_sent_again_that_does_not_bounce_was_delivered(site, to):
+    db = MemDB([direct(applied="2026-11-20")])
+    run_sync(db, [application_mail("2026-11-20"), bounce("2026-11-20T06:01:00+00:00"),
+                  sent_msg("s1", to, "Re: Application for AI Engineer", "Sending this again.", thread="t0", at="2026-11-23T06:00:00+00:00")])
+    row = site.open(db, "2026-12-28").row()
+    assert row["undelivered"] is False and row["is_ghosted"] is True  # it arrived, and nobody answered
+
+
+def delay(at, mid="d1"):
+    return msg(mid, BOUNCE["sender"], "Delivery Status Notification (Delay)",
+               "Delivery incomplete\n\nThere was a temporary problem delivering your message to hr@globex.example. Gmail will retry for 46 more hours. "
+               "You'll be notified if the delivery fails permanently.", thread="t0", at=at)
+
+
+def test_a_delay_notice_is_neither_a_failure_nor_an_answer(site):
+    apps = [direct(applied="2026-12-01")]
+    db = MemDB(apps)
+    done = run_sync(db, [application_mail("2026-12-01"), delay("2026-12-01T10:00:00+00:00")], ai=counting_ai("Rejection"))
+    assert unchanged(db, apps) and done["away"] == [] and db.open_reviews == []
+    s = site.open(db, "2026-12-09")
+    assert s.row()["undelivered"] is False and s.due() == {"APP-001"}
+
+
+def test_a_delay_that_ends_in_a_failure_is_undelivered(site):
+    db = MemDB([direct(applied="2026-12-01")])
+    run_sync(db, [application_mail("2026-12-01"), delay("2026-12-01T10:00:00+00:00"), bounce("2026-12-03T08:00:00+00:00")])
+    assert site.open(db, "2026-12-09").row()["undelivered"] is True
+
+
+def test_a_delay_notice_does_not_close_the_follow_up_window():
+    db = MemDB([direct(applied="2026-12-01")])
+    run_sync(db, [application_mail("2026-12-01"), delay("2026-12-01T10:00:00+00:00"),
+                  sent_msg("s1", "hr@globex.example", "Re: Application for AI Engineer", "Following up.", files=(), thread="t0", at="2026-12-03T06:00:00+00:00")])
+    assert (db.apps["APP-001"]["follow_up_count"], db.apps["APP-001"]["last_follow_up_date"]) == (1, "2026-12-03")
+
+
 def test_a_bounce_on_a_locked_row_writes_nothing():
     apps = [direct(applied="2026-12-01", locked=True, by="user")]
     db = MemDB(apps)
@@ -235,7 +272,7 @@ def test_a_question_on_a_tracked_thread_is_shown_until_you_answer(site):
     s = site.open(db, "2026-12-10")
     (item,) = s.get("/review")["items"]
     assert (item["type"], item["group"], item["app_code"]) == ("unmatched_email", "answer", "APP-001") and item["payload"]["action_needed"]
-    assert db.apps["APP-001"]["status"] in ("Waiting for Reply", "Under Review")
+    assert db.apps["APP-001"]["status"] == "Under Review" and db.apps["APP-001"]["last_update_date"] == "2026-12-09"
 
     elsewhere = sent_msg("s8", "careers@oryxloop.example", "Something else", "Hello", files=(), thread="t8", at="2026-12-10T07:00:00+00:00")
     run_sync(db, [question(), elsewhere], now=datetime(2026, 12, 10, 10, tzinfo=timezone.utc))
@@ -244,6 +281,39 @@ def test_a_question_on_a_tracked_thread_is_shown_until_you_answer(site):
     run_sync(db, [question(), elsewhere, answer], now=datetime(2026, 12, 10, 12, tzinfo=timezone.utc))
     assert db.open_reviews == [] and db.emails["q1"]["needs_review"] is False
     assert db.reviews[0]["status"] != "open" and db.reviews[0]["resolved_at"]
+
+
+def oryx(**kw):
+    return tracked(1, "Oryx Loop", "AI Automation Engineer", platform="Direct Email", applied="2026-12-01", threads=["t0"], **kw)
+
+
+@pytest.mark.parametrize("sender,person", [
+    ("Careers <careers@oryxloop.example>", True), ("hr@oryxloop.example", True), ("Oryx Loop Jobs <jobs@oryxloop.example>", True),
+    ("Priya Nair <priya.nair@oryxloop.example>", True),
+    ("Oryx Loop <no-reply@oryxloop.example>", False), ("Careers <noreply@oryxloop.example>", False), ("Careers <donotreply@oryxloop.example>", False),
+])
+def test_a_question_from_a_role_mailbox_counts_as_a_person_unless_nobody_reads_it(sender, person):
+    db = MemDB([oryx()])
+    f = {**FIX["human_questions"], "sender": sender}
+    run_sync(db, [fixture_msg(f, "q1", thread="t0")])
+    assert db.emails["q1"]["app_code"] == "APP-001"
+    assert db.apps["APP-001"]["status"] == ("Under Review" if person else "Waiting for Reply")
+    if person:
+        assert [i["payload"]["group"] for i in items_for(db, "q1")] == ["answer"]
+
+
+def test_a_role_mailbox_that_asks_nothing_is_still_an_acknowledgement():
+    db = MemDB([oryx()])
+    run_sync(db, [msg("q1", "Careers <careers@oryxloop.example>", "Re: Application", "Dear Alex,\n\nThank you for applying. We have received your application.",
+                      thread="t0")])
+    assert db.emails["q1"]["classification"] == "Auto-ack" and db.apps["APP-001"]["status"] == "Waiting for Reply" and db.open_reviews == []
+
+
+@pytest.mark.parametrize("kw", [{"locked": True, "by": "user"}, {"status": "Interview Scheduled", "by": "user"}, {"status": "Rejected"}])
+def test_a_question_never_lowers_a_status_or_touches_a_locked_row(kw):
+    db = MemDB([oryx(**kw)])
+    run_sync(db, [question()])
+    assert db.apps["APP-001"]["status"] == kw.get("status", "Waiting for Reply") and items_for(db, "q1")
 
 
 def test_an_answer_sent_before_the_question_does_not_close_it():
@@ -321,7 +391,7 @@ def test_bulk_create_makes_the_complete_drafts_and_leaves_the_rest_open(site):
     new = [a for c, a in db.apps.items() if c > "APP-004"]
     j = FIX["li_sent_3"]["expected"]["jobs"][0]
     assert [(a["company"], a["role"], a["location"], a["platform"], a["updated_by"], a["date_applied"]) for a in new] == [
-        (j["company"], j["role"], j["location"], "LinkedIn", "user", "2026-12-09")]
+        (j["company"], j["role"], j["location"], "LinkedIn", "user", "2026-12-07")]  # the day the mail states
     assert {i["gmail_message_id"] for i in db.open_reviews} == set(ids) - {"draft"}
     assert db.emails["draft"]["app_code"] == new[0]["app_code"] and db.emails["draft"]["needs_review"] is False
 

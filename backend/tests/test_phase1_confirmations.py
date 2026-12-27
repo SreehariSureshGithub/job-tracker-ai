@@ -3,14 +3,18 @@ an application was created, it is attached to one, or it waits in review. None i
 
 Written as a property over (kind of confirmation) x (what the tracker holds); the exact ending of each clear case is below it."""
 import pytest
-from phase1_support import FIX, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, new_apps, run_sync, substitute, tracked, unchanged
+from phase1_support import (
+    APPLIED_ON, FIX, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, new_apps, run_sync, stated, substitute, tracked, unchanged,
+)
 
 COMPANY, ROLE = "Palm Circuit", "AI Engineer"
 
 
 def _about(name, company=COMPANY, role=ROLE):
-    j = FIX[name]["expected"]["jobs"][0]
-    return substitute(FIX[name], {j["company"]: company, j["role"]: role})
+    """The fixture about this job. A mail that states the day you applied states 9 December, the day it arrives."""
+    f = stated(FIX[name], "2026-12-09") if name in APPLIED_ON else FIX[name]
+    j = f["expected"]["jobs"][0]
+    return substitute(f, {j["company"]: company, j["role"]: role})
 
 
 def _plain(sender, subject, text):

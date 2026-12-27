@@ -4,7 +4,7 @@ import copy
 
 import pytest
 from phase1_support import (
-    FIX, KEY, NOW, Killed, Mailbox, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, substitute, tracked,
+    FIX, KEY, NOW, Killed, Mailbox, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, stated, substitute, tracked,
 )
 
 from app import review, sync
@@ -29,7 +29,7 @@ def mails():
         sent_msg("a2", "hr@globex.example", "Re: Application for Data Engineer", "Just following up.", files=(), thread="g", at="2026-12-03T06:00:00+00:00"),
         sent_msg("a3", "jobs@coralworks.example", "Application for Payroll Accountant", at="2026-12-04T06:00:00+00:00"),
         msg("a4", FIX["bounce"]["sender"], FIX["bounce"]["subject"], FIX["bounce"]["text"], thread="t-a3", at="2026-12-04T06:01:00+00:00"),
-        fixture_msg(FIX["li_sent_1"], "b1", at="2026-12-07T09:00:00+00:00"),  # created...
+        fixture_msg(stated(FIX["li_sent_1"], "2026-12-07"), "b1", at="2026-12-07T09:00:00+00:00"),  # created...
         fixture_msg(substitute(FIX["li_update_6"], BLUE), "b2", at="2026-12-08T09:00:00+00:00"),  # ...and rejected
         fixture_msg(FIX["naukri_summary_15"], "b3", at="2026-12-08T10:00:00+00:00"),
         fixture_msg(FIX["naukri_summary_15"], "b4", at="2026-12-08T11:00:00+00:00", auth="fail"),
@@ -97,6 +97,64 @@ def test_a_dismissed_question_does_not_come_back():
     db.tables["sync_state"] = []
     run_sync(db, box)
     assert db.open_reviews == [] and db.apps == {}
+
+
+def test_a_dismissed_question_does_not_come_back_even_if_the_flag_on_its_mail_stayed():
+    """Killed between closing the item and clearing `needs_review`: the item exists, so the mail is finished."""
+    db = MemDB([tracked(1, "Oryx Loop", "AI Automation Engineer", platform="Direct Email", applied="2026-12-01", threads=["t0"])])
+    box = [fixture_msg(FIX["li_sent_1"], "m1", auth="fail"), fixture_msg(FIX["unverified_interview"], "m2"),
+           fixture_msg(FIX["human_questions"], "m3", thread="t0")]
+    run_sync(db, box)
+    assert len(db.open_reviews) == 3
+    before = db.apps["APP-001"].copy()
+    for r in db.reviews:
+        r.update(status="dismissed", resolved_at="2026-12-10T08:00:00+00:00")
+    assert {e["needs_review"] for e in db.emails.values()} == {True}
+    for cursor in ("kept", "lost"):
+        if cursor == "lost":
+            db.tables["sync_state"] = []
+        run_sync(db, box)
+        assert db.open_reviews == [] and len(db.reviews) == 3 and db.apps == {"APP-001": before}, cursor
+
+
+@pytest.mark.parametrize("cursor", ["kept", "lost"])
+def test_a_mail_stored_without_its_question_gets_it_on_the_next_run(cursor):
+    db = MemDB()
+    box = [fixture_msg(FIX["li_sent_1"], "m1", auth="fail"), fixture_msg(FIX["unverified_interview"], "m2"), fixture_msg(FIX["li_update_6"], "m3")]
+    run_sync(db, box)
+    want = sorted((r["type"], r["gmail_message_id"], draft_of(r).get("company"), draft_of(r).get("role"), draft_of(r).get("status")) for r in db.open_reviews)
+    assert len(want) == 3
+    db.tables["review_items"] = []  # as if the process had died just before each of them
+    if cursor == "lost":
+        db.tables["sync_state"] = []
+    run_sync(db, box)
+    got = sorted((r["type"], r["gmail_message_id"], draft_of(r).get("company"), draft_of(r).get("role"), draft_of(r).get("status")) for r in db.open_reviews)
+    assert got == want and db.apps == {}
+
+
+@pytest.mark.parametrize("n", range(1, 6))
+def test_five_questions_from_one_mail_cut_off_after_n_of_them_are_five_in_the_end(n):
+    """Some of the items exist, so "no item of any status" does not notice what is missing."""
+    db = MemDB()
+    box = [fixture_msg(FIX["naukri_summary_15"], "m1", auth="fail")]
+    real, made = db.before_write, []
+
+    def before_write(table):
+        if table == "review_items":
+            made.append(1)
+        if len(made) > n:
+            raise Killed("after some of the questions")
+        real(table)
+
+    db.before_write = before_write
+    try:
+        list(sync.run_sync(sync.SupabaseStore(db), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
+    except Killed:
+        pass
+    db.before_write = real
+    run_sync(db, box)
+    want = sorted((j["company"], j["role"]) for j in FIX["naukri_summary_15"]["expected"]["jobs"])
+    assert sorted((draft_of(i)["company"], draft_of(i)["role"]) for i in db.open_reviews) == want and db.apps == {}
 
 
 def test_syncing_mail_as_it_arrives_or_all_at_once_gives_the_same_applications():

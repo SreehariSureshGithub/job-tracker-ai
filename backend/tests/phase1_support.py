@@ -147,6 +147,25 @@ def substitute(f, pairs):
     return out
 
 
+# The day each confirmation says you applied; the other layouts state none, or a day without a year.
+APPLIED_ON = {"li_sent_1": "2026-12-09", "li_sent_2": "2026-12-08", "li_sent_3": "2026-12-07", "li_sent_4": "2026-12-08",
+              "naukri_summary_15": "2026-11-20", "naukri_summary_16": "2026-12-10"}
+
+
+def stated(f, day):
+    """The same confirmation saying you applied on `day` (ISO), or not saying when (None)."""
+    d = day and datetime.fromisoformat(day)
+    linkedin = f"Applied on {d:%B} {d.day}, {d.year}" if d else ""
+    naukri = f"On {d.day} {d:%b} {d.year}" if d else ""
+    out, n = dict(f), 0
+    for part in ("text", "html"):
+        out[part], a = re.subn(r"Applied on [A-Z][a-z]+ \d+, \d{4}", linkedin, f[part] or "")
+        out[part], b = re.subn(r"\bOn \d+ [A-Z][a-z]{2} \d{4}", naukri, out[part])
+        n += a + b
+    assert n, f"{f['name']} states no date: fix the test"
+    return out
+
+
 def rows_of(html):
     """(start, end) of every <tr>...</tr>, outer and inner."""
     stack, out = [], []
