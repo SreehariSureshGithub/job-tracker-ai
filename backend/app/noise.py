@@ -52,6 +52,27 @@ def is_noise_local(local: str) -> bool:
     return bool(NOISE_LOCAL.match(local))
 
 
+# A delivery notice is the mail system talking, not the employer. Only a permanent failure means "not delivered": a
+# delay notice says it is still being tried.
+_DAEMON_LOCAL = re.compile(r"^(mailer-?daemon|postmaster|microsoftexchange[0-9a-f]*)$")
+_DELAYED = re.compile(r"\bdelay(ed)?\b|\bwill retry\b|\bstill being retried\b|\btemporary problem\b|\bdelivery incomplete\b", re.I)
+_FAILED = re.compile(
+    r"\bfail|\bundeliver|\breturned\b|\bnot (?:been )?delivered\b|\b(?:wasn|couldn)['\u2019]?t (?:be )?delivered\b|"
+    r"\baddress not found\b|\bmessage (?:was )?blocked\b|\bmessage (?:was )?rejected\b",
+    re.I,
+)
+
+
+def is_delivery_notice(from_header: str | None) -> bool:
+    return bool(_DAEMON_LOCAL.match(split_sender(from_header)[0]))
+
+
+def is_bounce(from_header: str | None, subject: str | None, text: str | None = None) -> bool:
+    """A permanent delivery failure."""
+    said = f"{subject or ''}\n{text or ''}"
+    return is_delivery_notice(from_header) and not _DELAYED.search(said) and bool(_FAILED.search(said))
+
+
 def is_noise(from_header: str | None, subject: str | None = None) -> bool:
     local, domain = split_sender(from_header)
     return is_noise_domain(domain) or is_noise_local(local) or bool(NOISE_SUBJECT.search(subject or ""))

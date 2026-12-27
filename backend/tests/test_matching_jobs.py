@@ -3,7 +3,9 @@ from datetime import date
 
 import pytest
 
+from app.followups import mail_facts
 from app.matcher import build_index, compare_company, compare_role, match_job
+from app.noise import is_bounce
 
 
 @pytest.mark.parametrize("a,b", [
@@ -120,3 +122,39 @@ def test_hidden_employers_need_the_identical_role_on_the_same_board():
 
 def test_no_company_is_never_new():
     assert match([app(1)], company=None)[0] == "unclear" and match([], company=" ")[0] == "unclear"
+
+
+# ---- what the stored mail says about an application --------------------------------------------------------------
+
+
+def stored(mid, thread, direction="in", sender="HR <hr@brine.example>", subject="Re: AI Engineer", at=1, code=None):
+    return {"gmail_message_id": mid, "gmail_thread_id": thread, "app_code": code, "direction": direction,
+            "from_address": sender, "subject": subject, "received_at": f"2026-12-{at:02d}T08:00:00+00:00"}
+
+
+FAILED = {"sender": "Mail Delivery Subsystem <mailer-daemon@mail.example>", "subject": "Delivery Status Notification (Failure)"}
+
+
+@pytest.mark.parametrize("subject,bounced", [
+    ("Delivery Status Notification (Failure)", True), ("Undeliverable: AI Engineer", True), ("Undelivered Mail Returned to Sender", True),
+    ("Mail delivery failed: returning message to sender", True), ("Delivery Status Notification (Delay)", False),
+    ("Delayed Mail (still being retried)", False), ("Delivery Status Notification (Relay)", False),
+])
+def test_only_a_permanent_failure_from_the_mail_system_is_a_bounce(subject, bounced):
+    assert is_bounce("postmaster@brine.example", subject) is bounced
+    assert is_bounce("HR <hr@brine.example>", subject) is False  # a person writing those words is not a bounce
+
+
+def test_a_bounce_on_the_thread_of_a_linked_mail_counts_even_if_the_row_does_not_track_it():
+    rows = [stored("s1", "t9", "out", code="APP-001"), stored("b1", "t9", **FAILED, at=2)]
+    assert mail_facts([app(1), app(2)], rows) == {
+        "APP-001": {"has_incoming": False, "undelivered": True}, "APP-002": {"has_incoming": False, "undelivered": False}}
+
+
+@pytest.mark.parametrize("later,undelivered", [
+    (stored("r1", "t9", at=3), False), (stored("s2", "t9", "out", at=3), False),
+    (stored("s2", "t9", "out", subject="Fwd: AI Engineer", at=3), True), (stored("s2", "t8", "out", at=3, code="APP-001"), True),
+])
+def test_what_clears_a_bounce(later, undelivered):
+    rows = [stored("s1", "t9", "out", code="APP-001"), stored("b1", "t9", **FAILED, at=2), later]
+    assert mail_facts([app(1)], rows)["APP-001"]["undelivered"] is undelivered

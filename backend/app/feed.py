@@ -116,7 +116,7 @@ def build_notifications(
         })
     due = follow_ups_due(app_rows, today, follow_up_after_days)  # oldest first
     if due:
-        newest = max(date.fromisoformat(f["last_contact"]) for f in due) + timedelta(days=follow_up_after_days)
+        newest = max(date.fromisoformat(f["due_on"]) for f in due)  # when the latest of them became due
         names = ", ".join(f["company"] for f in due[:3]) + (f" and {len(due) - 3} more" if len(due) > 3 else "")
         out.append({
             "id": "followups",

@@ -5,11 +5,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import review
 from ..auth import require_user
-from ..config import get_settings
 from ..db import get_client
-from ..logic import today_local, with_computed
+from ..logic import today_local
 from ..schemas import ApplicationCreate
 from ..textclean import tidy
+from .applications import computed_after_write
 
 router = APIRouter(prefix="/review", tags=["review"])
 
@@ -64,6 +64,7 @@ class Resolve(BaseModel):
 
 @router.post("/{item_id}/resolve")
 def resolve_item(item_id: int, body: Resolve, _user: str = Depends(require_user)) -> dict[str, Any]:
+    client = get_client()
     application = None
     if body.application is not None:
         application = body.application.model_dump(mode="json", exclude_none=True)
@@ -71,10 +72,10 @@ def resolve_item(item_id: int, body: Resolve, _user: str = Depends(require_user)
         application.setdefault("date_applied", today)
         application.setdefault("last_update_date", application["date_applied"])
     try:
-        out = review.resolve(review.SupabaseReviewStore(get_client()), item_id, body.action,
+        out = review.resolve(review.SupabaseReviewStore(client), item_id, body.action,
                              app_code=body.app_code, application=application)
     except review.ReviewError as e:
         raise HTTPException(e.status, str(e)) from e
     if out["application"]:
-        out["application"] = with_computed(out["application"], today_local(), get_settings().ghosted_after_days)
+        out["application"] = computed_after_write(client, out["application"])
     return out

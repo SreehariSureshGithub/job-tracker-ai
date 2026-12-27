@@ -4,10 +4,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import applications_repo as repo
+from .. import emails_repo, logs
 from ..auth import require_user
 from ..config import get_settings
 from ..constants import PLATFORMS, STATUSES
 from ..db import get_client
+from ..followups import mail_facts
 from ..logic import (
     SORTABLE,
     build_timeline,
@@ -23,9 +25,26 @@ from ..textclean import tidy
 router = APIRouter(prefix="/applications", tags=["applications"])
 
 
-def _computed_rows(client) -> list[dict[str, Any]]:
+def computed(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows as every page shows them: one read of the stored mail for all of them. The other routers use this too, so
+    that the list, the dashboard, the bell and the insight never disagree."""
     today, days = today_local(), get_settings().ghosted_after_days
-    return [with_computed(r, today, days) for r in repo.fetch_all_applications(client)]
+    facts = mail_facts(rows, emails_repo.mail_for_facts(client)) if rows else {}
+    return [with_computed(r, today, days, facts.get(r["app_code"])) for r in rows]
+
+
+def computed_after_write(client, row: dict[str, Any]) -> dict[str, Any]:
+    """The answer to a write. The write already happened: if the stored mail cannot be read now, answer with the row
+    rather than an error."""
+    try:
+        return computed(client, [row])[0]
+    except Exception as e:  # noqa: BLE001 - only the type and location are logged
+        logs.failure("reading stored mail after a write", e)
+        return with_computed(row, today_local(), get_settings().ghosted_after_days)
+
+
+def _computed_rows(client) -> list[dict[str, Any]]:
+    return computed(client, repo.fetch_all_applications(client))
 
 
 @router.get("/meta")
@@ -83,15 +102,16 @@ def create_application(body: ApplicationCreate, _user: str = Depends(require_use
     data.setdefault("date_applied", today)
     data.setdefault("last_update_date", today)
     row = repo.insert_application(get_client(), data, actor="user")
-    return with_computed(row, today_local(), get_settings().ghosted_after_days)
+    return with_computed(row, today_local(), get_settings().ghosted_after_days)  # no mail about it yet
 
 
 @router.get("/{app_code}")
 def get_application(app_code: str, _user: str = Depends(require_user)) -> dict:
-    row = repo.get_application(get_client(), app_code)
+    client = get_client()
+    row = repo.get_application(client, app_code)
     if not row:
         raise HTTPException(404, "Application not found")
-    return with_computed(row, today_local(), get_settings().ghosted_after_days)
+    return computed(client, [row])[0]
 
 
 @router.patch("/{app_code}")
@@ -114,10 +134,10 @@ def update_application(
             409,
             detail={
                 "message": "This application was changed elsewhere. Reload to see the latest version.",
-                "current": with_computed(current, today_local(), get_settings().ghosted_after_days),
+                "current": computed_after_write(client, current),
             },
         )
-    return with_computed(row, today_local(), get_settings().ghosted_after_days)
+    return computed_after_write(client, row)
 
 
 @router.get("/{app_code}/timeline")

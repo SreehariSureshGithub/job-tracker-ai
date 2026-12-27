@@ -5,15 +5,15 @@ from .. import stats
 from ..auth import require_user
 from ..config import get_settings
 from ..db import get_client
-from ..logic import today_local, with_computed
+from ..logic import today_local
+from .applications import computed
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
 
 def _rows() -> tuple[list[dict], object]:
-    today = today_local()
-    days = get_settings().ghosted_after_days
-    return [with_computed(r, today, days) for r in repo.fetch_all_applications(get_client())], today
+    client = get_client()
+    return computed(client, repo.fetch_all_applications(client)), today_local()
 
 
 @router.get("/overview")

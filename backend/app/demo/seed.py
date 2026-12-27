@@ -196,7 +196,7 @@ class _Builder:
             return got
 
         g = first(older, "Ghosted")[0]
-        g["plan"] = {"followups": [15]}
+        g["plan"] = {"followups": [g["age"] - 2]}  # followed up right away, silent since: Ghosted counts from there
         w1, w2 = first(older, "Waiting", 2)
         w1["plan"] = {"followups": [9], "touched": 12}
         w2["plan"] = {"followups": [3], "touched": 6}
@@ -211,11 +211,14 @@ class _Builder:
 
         # newer 34: Direct Email waiting at ~20/16/12/8/4/2 days, then Rejected 3, Under Review 4, Next Stage 1,
         # Interview 1 among the oldest of the rest; everything else is waiting.
-        followup_plan = {20: [10], 16: [], 12: [5], 8: [], 4: [], 2: []}
+        # The recent ones were followed up on time (actions.follow_ups_due), so only a believable few are due.
+        followup_plan = {20: [10], 16: [], 12: [4], 8: [], 4: [1], 2: [1]}
         for target, fus in followup_plan.items():
             free = [s for s in newer if s["status"] is None and (s["age"] >= 7 if target == 8 else True)]
             s = min(free, key=lambda x: (abs(x["age"] - target), x["age"]))
             s.update(status="Waiting", platform="Direct Email", plan={"followups": [f for f in fus if f < s["age"]]})
+            if target == 16:
+                s["plan"]["bounced"] = True  # the address was wrong: shown as "Not delivered"
         rest = sorted([s for s in newer if s["status"] is None and s["age"] >= 6], key=lambda x: -x["age"])
         specials = ["Rejected"] * 3 + ["Under Review"] * 4 + ["Moved to Next Stage", "Interview Scheduled"]
         self.rng.shuffle(specials)
@@ -308,6 +311,10 @@ class _Builder:
         if app["platform"] == "Direct Email" and who:
             self.mail(app, nextn(), applied_at, f"{DEMO_USER['name']} <{DEMO_USER['email']}>",
                       f"Application: {role} - {DEMO_USER['name']}", None, None, out=True)
+            if (s.get("plan") or {}).get("bounced"):
+                self.mail(app, nextn(), applied_at + timedelta(minutes=1), "Mail Delivery Subsystem <mailer-daemon@mail.example>",
+                          "Delivery Status Notification (Failure)", "Irrelevant",
+                          f"Address not found. Your message wasn't delivered to {who[1]}.")
         elif app["platform"] in PLATFORM_SENDERS:
             name, addr, subj = PLATFORM_SENDERS[app["platform"]]
             self.mail(app, nextn(), applied_at + timedelta(minutes=2), f"{name} <{addr}>", subj.format(company=company, role=role),

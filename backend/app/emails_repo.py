@@ -94,12 +94,31 @@ def has_direction_column(client) -> bool:
 
 def app_emails(client, app_code: str, thread_ids: list[str]) -> list[dict[str, Any]]:
     """Every stored e-mail linked to an application, or sitting on one of its threads (both directions)."""
-    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,classification,direction,subject"
+    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,classification,direction,subject,from_address"
     rows = {r["gmail_message_id"]: r for r in client.table(EMAILS).select(cols).eq("app_code", app_code).execute().data}
     if thread_ids:
         for r in client.table(EMAILS).select(cols).in_("gmail_thread_id", thread_ids).execute().data:
             rows.setdefault(r["gmail_message_id"], r)
     return list(rows.values())
+
+
+_PAGE = 1000
+
+
+def _all_pages(query) -> list[dict[str, Any]]:
+    """Every row of a select: PostgREST returns at most 1000 at a time. `query()` must be ordered."""
+    rows: list[dict[str, Any]] = []
+    while True:
+        page = query().range(len(rows), len(rows) + _PAGE - 1).execute().data
+        rows.extend(page)
+        if len(page) < _PAGE:
+            return rows
+
+
+def mail_for_facts(client) -> list[dict[str, Any]]:
+    """What followups.mail_facts needs, for all applications at once: every stored e-mail, without its summary."""
+    cols = "gmail_message_id,gmail_thread_id,app_code,received_at,direction,from_address,subject"
+    return _all_pages(lambda: client.table(EMAILS).select(cols).order("gmail_message_id"))
 
 
 def pending_emails(client, limit: int) -> list[dict[str, Any]]:

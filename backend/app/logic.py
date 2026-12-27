@@ -24,16 +24,23 @@ def _d(value: Any) -> date | None:
 
 
 def is_ghosted(row: dict[str, Any], today: date, ghosted_after_days: int) -> bool:
-    """Waiting for Reply with no reply for N days since last_update_date. An explicit 'Ghosted' also counts."""
+    """Waiting for Reply with no reply for N days since the later of last_update_date and your last follow-up. An
+    application that was never delivered is not ghosted. An explicit 'Ghosted' always counts."""
     if row.get("status") == "Ghosted":
         return True
-    if row.get("status") != WAITING:
+    if row.get("status") != WAITING or row.get("undelivered"):
         return False
-    last = _d(row.get("last_update_date"))
-    return last is not None and (today - last).days >= ghosted_after_days
+    dates = [d for d in (_d(row.get("last_update_date")), _d(row.get("last_follow_up_date"))) if d]
+    return bool(dates) and (today - max(dates)).days >= ghosted_after_days
 
 
-def with_computed(row: dict[str, Any], today: date, ghosted_after_days: int) -> dict[str, Any]:
+def with_computed(
+    row: dict[str, Any], today: date, ghosted_after_days: int, mail: dict[str, bool] | None = None
+) -> dict[str, Any]:
+    """`mail` is what the stored e-mails say about this application (followups.mail_facts)."""
+    row = {**row, **(mail or {})}
+    row.setdefault("undelivered", False)
+    row.setdefault("has_incoming", False)
     ghosted = is_ghosted(row, today, ghosted_after_days)
     return {
         **row,

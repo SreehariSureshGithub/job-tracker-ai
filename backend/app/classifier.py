@@ -8,7 +8,7 @@ not sure and the email should go to the AI fallback (step 6) - or wait as 'pendi
 import re
 from dataclasses import dataclass, field
 
-from .noise import is_noise_domain, is_noise_local, split_sender
+from .noise import is_delivery_notice, is_noise_domain, is_noise_local, split_sender
 
 CONFIDENT = 0.8  # at/above this, rules alone decide
 
@@ -204,6 +204,8 @@ def sender_domain(from_address: str | None) -> str:
 
 
 def classify(subject: str | None, body: str | None, from_address: str | None = None) -> Classification:
+    if is_delivery_notice(from_address):  # whatever it quotes, the mail system is not answering the application
+        return Classification("Irrelevant", 0.95, hits=["delivery-notice"])
     text = f"{subject or ''}\n\n{body or ''}"  # blank line: the subject is its own sentence
     found = _scan(text)
     domain = sender_domain(from_address)

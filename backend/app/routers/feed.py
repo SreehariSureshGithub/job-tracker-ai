@@ -8,7 +8,8 @@ from .. import applications_repo, feed, state_repo
 from ..auth import require_user
 from ..config import get_settings
 from ..db import get_client
-from ..logic import today_local, with_computed
+from ..logic import today_local
+from .applications import computed
 
 router = APIRouter(tags=["feed"])
 
@@ -16,7 +17,7 @@ _EMAIL_COLS = "gmail_message_id,app_code,direction,classification,subject,summar
 
 
 def _apps(client) -> tuple[dict[str, dict], list[dict]]:
-    rows = [with_computed(r, today_local(), get_settings().ghosted_after_days) for r in applications_repo.fetch_all_applications(client)]
+    rows = computed(client, applications_repo.fetch_all_applications(client))
     return {r["app_code"]: r for r in rows}, rows
 
 
