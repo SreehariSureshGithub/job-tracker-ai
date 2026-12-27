@@ -381,10 +381,11 @@ _ROLE_PARTS = re.compile(r"[|()\[\],:\u2013\u2014]|\s-\s")  # separators; a hyph
 # are read from the reference and the title only, never from notes: a phone number or a salary there is not one.
 
 _IN_A_REFERENCE = re.compile(r"(?<![a-z0-9])[a-z]{0,4}[-_]?\d{3,}", re.I)  # "Oracle Recruiting req. 12345", "H10475"
-_IN_A_TITLE = re.compile(r"(?<![a-z0-9])(?<!iso )(?<!iec )(?:[a-z]{1,4}[-_]?)?\d{4,}(?![a-z0-9])", re.I)
+_IN_A_TITLE = re.compile(  # a letter may end one that starts with letters ("REF60482G"); "5000m" is a measure
+    r"(?<![a-z0-9])(?<!iso )(?<!iec )(?:[a-z]{1,4}[-_]?\d{4,}(?=[a-z]?(?![a-z0-9]))|\d{4,}(?![a-z0-9]))", re.I)
 _MARKED = re.compile(  # "Req. 123", "Job ID: 456", "#789", "(AB-1234)": what a subject has to say about a number
     r"(?:\b(?:ref|req|requisition|reference|job\s*(?:id|code|ref|no|number))\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*|#\s*"
-    r"|\((?=\s*[a-z]{0,4}[-_]?\d{4,}\s*\))\s*)([a-z]{0,4}[-_]?\d{3,})", re.I)
+    r"|\((?=\s*(?:\d{4,}|[a-z]{1,4}[-_]?\d{4,}[a-z]?)\s*\))\s*|\b(?=(?:ref|req)[-_]?\d))([a-z]{0,4}[-_]?\d{3,})", re.I)
 
 
 def _number(found: str) -> str | None:
@@ -540,12 +541,16 @@ def match_job(
     threaded = [idx.apps[c] for c in idx.by_thread.get(thread, [])] if thread else []
     numbered = [a for a in idx.apps.values() if refs & app_requisitions(a)]
     if numbered:
-        # Number, title and tracked thread together say which job, whatever the company is called. Less than all three
-        # is asked, never attached and never added.
-        all_three = [a for a in numbered if a in threaded and compare_role(role, a.get("role")) == SAME
-                     and not (board and compare_company(company, a.get("company")) == DIFFERENT)]
+        # Number, title and tracked thread together say which job, whatever the company is called. So does the number
+        # with a company and title that are plainly the same: the name rules then decide among those rows. Any other
+        # agreement of the number is asked. None of them is ever added.
+        titled = [a for a in numbered if compare_role(role, a.get("role")) == SAME]
+        all_three = [a for a in titled
+                     if a in threaded and not (board and compare_company(company, a.get("company")) == DIFFERENT)]
         if len(all_three) == 1:
             return JobMatch("attach", all_three[0]["app_code"])
+        if plain := [a for a in titled if compare_company(company, a.get("company")) == SAME]:
+            return _by_name(build_index(plain), company, role, platform, event, applied_on, refs)
         return _is_it(numbered, "the requisition number is the same")
     if found := _on_thread(idx, threaded, company, role, platform, event, applied_on, refs, board):
         return found

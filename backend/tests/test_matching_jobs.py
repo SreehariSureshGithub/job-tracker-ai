@@ -3,6 +3,9 @@ from datetime import date
 
 import pytest
 
+from phase1_support import MemDB, run_sync
+from test_phase1_fixes_tracking import FULL, REF, ROLE, amber, oracle
+
 from app.demo.store import DemoDB
 from app.followups import mail_facts
 from app.matcher import build_index, compare_company, compare_role, match_job, requisitions
@@ -244,3 +247,59 @@ def test_a_job_boards_posting_id_is_not_a_requisition_number(job_ref):
                                             ("Indeed app ID 1k00a000; Oracle Recruiting req. 48213", "48213")])
 def test_an_employers_number_is_taken_out_of_the_reference(job_ref, number):
     assert requisitions(job_ref) == {number}
+
+
+def numbered(n, job_ref="Oracle Recruiting req. 48213"):
+    return {**app(n, "Umber Works", "Data Engineer", applied="2026-11-01", platform="Company Website"), "job_ref": job_ref}
+
+
+def with_number(company="Umber Works", role="Data Engineer", event="rejected", apps=(), **kw):
+    """A mail stating APP-001's requisition number, on a thread nothing tracks."""
+    index = build_index([numbered(1), *apps])
+    return match_job(index, company, role, "Company Website", event=event, applied_on=date(2026, 12, 9), refs=frozenset({"48213"}),
+                     thread="untracked", **kw)
+
+
+@pytest.mark.parametrize("event", ["rejected", "acknowledged", "interview"])
+def test_with_company_and_title_plainly_the_same_too_the_name_rules_decide(event):
+    """Ruling 37: nothing to ask, on any thread."""
+    found = with_number(event=event)
+    assert (found.outcome, found.app_code, found.why) == ("attach", "APP-001", "")
+
+
+def test_with_company_and_title_the_same_a_late_confirmation_is_a_second_attempt():
+    found = with_number(event="applied")
+    assert (found.outcome, found.app_code, found.why) == ("duplicate", "APP-001", "")
+
+
+@pytest.mark.parametrize("company,role", [("Umber", "Data Engineer"), ("Lantern Bay", "Data Engineer"), ("Confidential", "Data Engineer"),
+                                          ("Umber Works", "Senior Data Engineer"), ("Umber Works", "Payroll Accountant"), ("Umber Works", None),
+                                          (None, "Data Engineer")])
+def test_a_number_with_a_company_or_title_that_does_not_plainly_agree_is_asked(company, role):
+    found = with_number(company, role)
+    assert (found.outcome, found.app_code) == ("duplicate", "APP-001") and found.why
+
+
+def test_the_number_picks_between_two_rows_with_one_name():
+    found = with_number(apps=[numbered(2, job_ref=None)])
+    assert (found.outcome, found.app_code) == ("attach", "APP-001")
+
+
+@pytest.mark.parametrize("event,status", [("rejection", "Rejected"), ("ack", "Waiting for Reply")])
+def test_such_a_mail_on_a_new_thread_acts_without_a_question(event, status):
+    db = MemDB([amber(threads=("t9",))])
+    run_sync(db, [oracle(FULL, ROLE, REF, "m1", event, thread="t2")])
+    assert len(db.apps) == 1 and not db.open_reviews and db.emails["m1"]["app_code"] == "APP-001"
+    assert db.apps["APP-001"]["status"] == status
+
+
+@pytest.mark.parametrize("subject", ["Application for Data Engineer REF60482G", "Data Engineer (REF60482G)", "Ref: REF60482G"])
+def test_a_reference_ending_in_a_letter_is_read_alike_wherever_it_stands(subject):
+    theirs = requisitions("SmartRecruiters ref REF60482G")
+    assert theirs == {"60482"}
+    assert requisitions(subject=subject) == requisitions(role=subject) == requisitions(job_ref=subject) == theirs
+
+
+@pytest.mark.parametrize("title", ["Engineer 5000m", "A320F Licensed Engineer", "D365 Consultant", "Graduate Programme 2026"])
+def test_a_title_with_digits_and_letters_states_no_reference(title):
+    assert requisitions(role=title) == requisitions(subject=title) == frozenset()
