@@ -248,10 +248,14 @@ class Google:
         self.revoke_answer = None  # None: as Google does; (status, body) or an exception: this instead
         self.exchange_answer = None
         self.down = False  # Google cannot be reached at all
-        self.rate_limited = False  # Gmail refuses with 429 to give whole mails
+        self.rate_limited = False  # Gmail refuses with 429 to give whole mails. A set of addresses: to these accounts only
         self.in_flight = False  # True: an answer already under way still arrives after the permission was withdrawn
         self.gemini = None  # the text of the AI's answer; None: asking fails the test
         self.n, self._holds, self.lock = 0, [], threading.RLock()
+        self.boxes = {}  # address -> a mailbox of its own; anybody without one reads `mails`
+        self.profiles = {}  # address -> what Google says about the account, over the usual answer
+        self.failing = {}  # address -> the exception Gmail raises for this account only
+        self.who = []  # (what, address) of every call that is made for one account
 
     # -- bookkeeping
     def _new(self, kind):
@@ -271,25 +275,35 @@ class Google:
     def end_permission(self, email):
         self.accounts[email.lower()] = set()
 
-    def hold(self, what, nth=1):
+    def hold(self, what, nth=1, who=None):
+        """`who`: only calls made for this address count."""
         h = Hold()
-        self._holds.append({"what": what, "left": nth, "hold": h})
+        self._holds.append({"what": what, "left": nth, "hold": h, "who": who and who.lower()})
         return h
 
     def let_go(self):
         for h in self._holds:
             h["hold"].release()
 
-    def reached(self, what, detail=None):
+    def reached(self, what, detail=None, who=None):
         self.calls.append((what, detail))
+        self.who.append((what, who))
         for h in list(self._holds):
-            if h["what"] == what:
+            if h["what"] == what and h["who"] in (None, who):
                 h["left"] -= 1
                 if h["left"] == 0:
                     h["hold"].stop_here()
 
     def asked(self, what):
         return [d for w, d in self.calls if w == what]
+
+    def box(self, email):
+        return self.boxes.get((email or "").lower(), self.mails)
+
+    def profile(self, email):
+        """The identity of an account. `sub` is Google's own number for it: the same however the address is written."""
+        number = str(int(hashlib.sha256(email.lower().encode()).hexdigest()[:15], 16)).rjust(21, "1")
+        return {"sub": number, "name": "Alex Morgan", "picture": "https://pictures.example/alex.png", **self.profiles.get(email.lower(), {})}
 
     # -- the consent screen, in the person's browser
     def consent(self, url, email=OWNER, *, verified=True, untick=(), also=()):
@@ -325,8 +339,7 @@ class Google:
         if got is None or got.q["code_challenge"] != challenge or got.q["redirect_uri"] != data["redirect_uri"]:
             return _answer(400, {"error": "invalid_grant", "error_description": "Bad Request"})
         body = {"access_token": self.issue(got.email, "access"), "expires_in": 3599, "token_type": "Bearer", "id_token": self._new("identity")}
-        self.identities[body["id_token"]] = {"aud": got.q["client_id"], "email": got.email, "email_verified": got.verified, "name": "Alex Morgan",
-                                             "picture": "https://pictures.example/alex.png"}
+        self.identities[body["id_token"]] = {"aud": got.q["client_id"], "email": got.email, "email_verified": got.verified, **self.profile(got.email)}
         if self.scope_form:
             body["scope"] = " ".join(got.scopes) if self.scope_form == "string" else got.scopes
         offline = got.q.get("access_type") == "offline"
@@ -342,7 +355,7 @@ class Google:
 
     def _refresh(self, data):
         before = self.owner_of(data["refresh_token"])
-        self.reached("refresh")
+        self.reached("refresh", who=before)
         if self.down:
             raise requests.ConnectionError("no route to Google")
         email = before if self.in_flight else self.owner_of(data["refresh_token"])
@@ -352,7 +365,7 @@ class Google:
 
     def _revoke(self, method, url, data, kw):
         assert method == "POST" and url == "https://oauth2.googleapis.com/revoke", "a token in an address ends up in logs"
-        self.reached("revoke", data.get("token"))
+        self.reached("revoke", data.get("token"), who=self.owner_of(data.get("token")))
         assert kw.get("timeout") == 10, "a Google that never answers must not hang the disconnect"
         if isinstance(self.revoke_answer, Exception):
             raise self.revoke_answer
@@ -394,10 +407,12 @@ class _Service:
 
     def _reach(self, what, detail=None):
         before = self.g.owner_of(self.creds.token)
-        self.g.reached(what, detail)
+        self.g.reached(what, detail, who=before)
         email = before if self.g.in_flight else self.g.owner_of(self.creds.token)
         if email is None:
             raise RefreshError("invalid_grant: Token has been expired or revoked.", {"error": "invalid_grant"})
+        if email in self.g.failing:
+            raise self.g.failing[email]
         return email
 
     def users(self):
@@ -406,8 +421,11 @@ class _Service:
     messages = history = users
 
     def getProfile(self, userId):
-        return _Request(lambda: {"emailAddress": self._reach("profile"), "messagesTotal": len(self.g.mails), "threadsTotal": len(self.g.mails),
-                                 "historyId": str(1000 + len(self.g.mails))})
+        def run():
+            email = self._reach("profile")
+            n = len(self.g.box(email))
+            return {"emailAddress": email, "messagesTotal": n, "threadsTotal": n, "historyId": str(1000 + n)}
+        return _Request(run)
 
     def list(self, userId="me", q=None, **kw):
         if "startHistoryId" in kw:
@@ -417,17 +435,16 @@ class _Service:
             return _Request(gone)  # Gmail keeps its change history for about a week
 
         def run():
-            self._reach("list", q)
+            box = self.g.box(self._reach("list", q))
             after = int(re.search(r"after:(\d+)", q).group(1))
             sent_only = "in:sent" in q and "-in:sent" not in q
-            found = [m for m in self.g.mails.values() if m["at"].timestamp() >= after and (not sent_only or "SENT" in m["labels"])]
+            found = [m for m in box.values() if m["at"].timestamp() >= after and (not sent_only or "SENT" in m["labels"])]
             return {"messages": [{"id": m["id"], "threadId": m["thread"]} for m in sorted(found, key=lambda m: m["at"], reverse=True)]}
         return _Request(run)
 
     def get(self, userId, id, format="full", **_kw):
         def run():
-            self._reach("get", id)
-            return _raw(self.g.mails[id])
+            return _raw(self.g.box(self._reach("get", id))[id])
         return _Request(run, id=id, format=format)
 
     def new_batch_http_request(self, callback):
@@ -443,12 +460,13 @@ class _Batch:
 
     def execute(self, **_kw):
         ids, form = [r.about["id"] for _, r in self.items], self.items[0][1].about["format"]
-        self.svc._reach("fetch" if form == "full" else "headers", ids)
+        email = self.svc._reach("fetch" if form == "full" else "headers", ids)
+        box, limited = self.svc.g.box(email), self.svc.g.rate_limited
         for (rid, _), mid in zip(self.items, ids):
-            if self.svc.g.rate_limited and form == "full":
+            if (limited is True or limited and email in limited) and form == "full":
                 self.callback(rid, None, HttpError(SimpleNamespace(status=429, reason="Too Many Requests"), b"{}"))
-            elif mid in self.svc.g.mails:
-                self.callback(rid, _raw(self.svc.g.mails[mid]), None)
+            elif mid in box:
+                self.callback(rid, _raw(box[mid]), None)
 
 
 # ---- a mailbox in which every mail does something else ------------------------------------------------------------------
@@ -531,7 +549,7 @@ def set_environment(mp, **over):
 class World:
     """One person, their browser, the app, its database and Google."""
 
-    def __init__(self, mp):
+    def __init__(self, mp, db=None):
         global _APP
         self.mp = mp
         set_environment(mp)
@@ -540,7 +558,7 @@ class World:
             from app.main import create_app
 
             _APP = create_app()
-        self.app, self.db, self.clock = _APP, WatchedDB(), Clock()
+        self.app, self.db, self.clock = _APP, WatchedDB() if db is None else db, Clock()
         self.google = Google(self.clock)
         self.app.state.auth_limits = Limiter()
         self.clock.install(mp)
@@ -558,7 +576,7 @@ class World:
         """What the process remembers. Also what a restart of the server loses."""
         auth_sessions._cache.clear()
         sync_job.JOBS.jobs.clear()
-        self.mp.setattr(ai, "_limiter", None)
+        ai._limiters.clear()
 
     def browser(self, cookies=None, **headers):
         c = TestClient(self.app, follow_redirects=False, headers={"Origin": FRONT, **headers})
