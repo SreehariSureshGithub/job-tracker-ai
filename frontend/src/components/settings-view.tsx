@@ -203,9 +203,13 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
           <p role="alert" className="text-sm text-red-700 dark:text-red-300">
             {status.reason}
           </p>
-          <Button variant="outline" className="w-fit" onClick={retryGmail}>
-            Retry
-          </Button>
+          {/* disconnecting has to work exactly when Google cannot be reached */}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="w-fit" onClick={retryGmail}>
+              Retry
+            </Button>
+            {disconnectButton}
+          </div>
         </>
       )}
 
