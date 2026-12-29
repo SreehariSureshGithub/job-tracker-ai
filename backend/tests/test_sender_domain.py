@@ -5,6 +5,7 @@ import pytest
 from phase1_support import MemDB, draft_of, items_for, msg, run_sync, tracked
 
 from app import review
+from app.mail_templates.wording import role_and_company
 from app.matcher import build_index, match_email
 from app.trust import own_domain_company
 
@@ -63,3 +64,15 @@ def test_a_rejection_after_a_waiting_receipt_adds_one_application_whichever_is_a
         assert review.bulk(store, [drafts[mid]["id"]], "create", today=date(2026, 12, 10))[0]["ok"]
     (app,) = db.apps.values()
     assert app["status"] == "Rejected" and {db.emails[m]["app_code"] for m in ("ack", "no")} == {app["app_code"]}
+
+
+@pytest.mark.parametrize("tail", ["on Monday", "on December 3rd", "at 3 pm", "next week", "yesterday",
+                                  "in Dubai, United Arab Emirates"])
+def test_a_company_name_ends_before_the_day_time_or_place(tail):
+    assert role_and_company(f"Thank you for applying to Orchard Kite {tail}.")[1] == "Orchard Kite"
+
+
+@pytest.mark.parametrize("name", ["Monday.com", "Women in Tech", "Law at Work", "The Sunday Times", "Friday Health",
+                                  "Last Mile", "Studio at 5", "Index on Data"])
+def test_a_name_with_such_words_stays_whole(name):
+    assert role_and_company(f"Thank you for applying to {name}.")[1] == name

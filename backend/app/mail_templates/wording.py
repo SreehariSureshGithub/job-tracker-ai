@@ -334,14 +334,36 @@ _SENTENCE_GOES_ON = re.compile(
 )
 
 
+# Where a name read from prose ends and the day, the time or the place of the news begins: "Acme on 14 December at 10:00",
+# "Acme next Monday", "Acme at 3 pm", "Acme in Dubai". Lower case again, and only before what really is one of these, so
+# that "Monday.com", "Women in Tech" or "Law at Work" stay whole.
+_DAY = r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day"
+_MONTH = (r"(?:January|February|March|April|May|June|July|August|September|October|November|December|"
+          r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)")
+_PLACE = (r"(?:Dubai|Abu Dhabi|Sharjah|Ajman|Ras Al Khaimah|UAE|United Arab Emirates|Riyadh|Jeddah|Saudi Arabia|KSA|Doha|"
+          r"Qatar|Muscat|Oman|Bahrain|Kuwait|India|Bangalore|Bengaluru|Chennai|Hyderabad|Mumbai|Pune|Delhi|London)")
+_WHEN_OR_WHERE = re.compile(
+    rf",?\s+(?=on (?:the )?(?:{_DAY}\b|\d{{1,2}}(?:st|nd|rd|th)\b|\d{{1,2}} {_MONTH}\b|{_MONTH}\.? \d{{1,2}}(?:st|nd|rd|th)?\b|\d+[/.-]\d)"
+    r"|at (?:\d{1,2}(?:[:.]\d\d\b| ?[aApP]\.?[mM]\b)|noon\b|midday\b)"
+    rf"|(?:next|last) (?:{_DAY}|week|month|year)\b|this (?:morning|afternoon|week)\b|(?:yesterday|today|tomorrow)\b"
+    rf"|in (?:the )?{_PLACE}(?=$|[,.(]| (?:on|at|next|last) ))"
+)
+
+
+def _carried_by(name: str, sender: str) -> bool:
+    squashed = re.sub(r"\W", "", name.lower())
+    return len(squashed) > 2 and squashed in re.sub(r"\W", "", sender.lower())
+
+
 def company_name(name: str | None, sender: str = "") -> str | None:
     """What stands where a company is expected. A name the sender also carries is the company, whatever it says;
     otherwise a job title is no company ("thank you for applying to Senior Accountant"). No name beats a wrong one."""
     name = tidy_name(_SENTENCE_GOES_ON.split(name or "")[0])
+    if name and not _carried_by(name, sender):
+        name = tidy_name(_WHEN_OR_WHERE.split(name)[0])
     if not name or len(name.split()) > 12:
         return None
-    squashed = re.sub(r"\W", "", name.lower())
-    if len(squashed) > 2 and squashed in re.sub(r"\W", "", sender.lower()):
+    if _carried_by(name, sender):
         return name
     return None if _TITLE.search(_AFTER_TITLE.sub("", name)) else name
 

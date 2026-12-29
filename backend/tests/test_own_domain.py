@@ -6,7 +6,6 @@ from datetime import date, datetime, timezone
 
 import pytest
 from phase1_support import MemDB, counting_ai, do_read, draft_of, event_of, items_for, msg, run_sync, tracked, unchanged
-from test_phase1_fixes_round2 import owner
 
 from app import review
 
@@ -218,7 +217,6 @@ def test_an_invitation_needs_an_answer():
     assert db.apps == {} and item["type"] == "new_application" and item["payload"]["group"] == "answer" and draft_of(item)["company"] == LOOM
 
 
-@owner("mail-dev", "wording.py takes the date after the company into its name; a wrong name also makes the own domain look like another company's")
 @pytest.mark.parametrize("when", ["on 3 December", "on 14 December at 10:00", "next Monday at 10:00", "last week"])
 def test_a_date_behind_the_company_is_not_part_of_its_name(when):
     text = f"Dear Alex,\n\nThank you for applying for the {ROLE} position at {LOOM} {when}. Unfortunately we will not be moving forward with your application."
