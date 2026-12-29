@@ -308,7 +308,7 @@ def process_email(
         "received_at": meta.received_at.isoformat(),
         "classification": cls.classification,
         "confidence": round(cls.confidence, 2),
-        "summary": summary or None,
+        "summary": filed.summary or None,
         "summary_source": "ai" if use_ai else ("pending" if pending else "rules"),
         "needs_review": needs_review,
         "direction": "in",

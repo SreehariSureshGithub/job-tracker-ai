@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from . import folding
 from .ai import AiResult
-from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification
+from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification, asking_sentence
 from .constants import DISPLAY_TZ
 from .emails_repo import item_message_id
 from .gmail import MailMeta
@@ -46,6 +46,11 @@ _PROPOSABLE = (*_CONFIRMING, *_NEWS)  # words that are about one application of 
 _STRONG_LINKS = ("thread", "contact_email", "contact_domain", "company_domain")  # what an unknown sender needs to write
 _JOB_BOARDS = ("LinkedIn", "Indeed", "Naukrigulf", "Bayt")  # their unrecognised mail is mostly notifications
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_TOLD = ("rejected", "interview", "assessment", "reminder", "message")  # news or a task: said in our own words
+_SUMMARY_MAX = 280
+_VIDEO = re.compile(r"\b(video|one[- ]?way|on[- ]?demand|(pre[- ]?)?recorded)([- ]video)?[- ]interviews?\b", re.I)
+_GREETING_LINES = re.compile(r"^((hi|hello|dear|hey|greetings|good (morning|afternoon|evening))\b[^\n.!?]{0,60}\n\s*)+", re.I)
+_NO_ROLE = "not stated in email"  # what a row holds when no e-mail named the role
 
 
 def local_date(dt: datetime) -> date:
@@ -63,6 +68,7 @@ class Item:
 @dataclass
 class Filed:
     app_code: str | None = None  # what the e-mail row is linked to
+    summary: str = ""  # what the e-mail row says: the names may come from the application, so it is known only here
     review: list[Item] = field(default_factory=list)
     away: list[dict[str, Any]] = field(default_factory=list)  # "while you were away" entries
 
@@ -139,6 +145,7 @@ def file_mail(
         _from_broken_layout(m)
     else:
         _from_words(m)
+    m.out.summary = m.summary
     for item in m.out.review:  # an item on an application shows its names when the e-mail states none
         if app := idx.apps.get(item.app_code or ""):
             for key in ("company", "role"):
@@ -169,7 +176,8 @@ def distinct_jobs(jobs: list[JobEvent]) -> list[JobEvent]:
 
 
 def template_summary(jobs: list[JobEvent], text: str) -> str:
-    """What a recognised layout says, in one line. Words a person or a system wrote to you are quoted instead."""
+    """What a recognised layout says, in one line, before the e-mail is filed. News and tasks about one application are
+    then said again by event_summary, which may know more names."""
     if len(jobs) > 1:
         listed = "; ".join(f"{j.company} ({j.role})" if j.role else str(j.company) for j in jobs)
         return f"{len(jobs)} applications: {listed}."[:280]
@@ -182,6 +190,62 @@ def template_summary(jobs: list[JobEvent], text: str) -> str:
         "viewed": f"{job.company} viewed your application{for_role}.",
     }.get(job.event)
     return said or summarize(text) or f"{job.company}: {job.event}{for_role}."
+
+
+def _cut(text: str, limit: int) -> str:
+    """No longer than `limit`, cut at a word."""
+    return text if len(text) <= limit else text[: max(limit - 1, 0)].rsplit(" ", 1)[0] + "…"
+
+
+def event_summary(
+    event: str, company: str | None, role: str | None, *, subject: str, text: str, platform: str, deadline: date | None
+) -> str:
+    """What happened, to which application, in a sentence of ours: the mail's own first sentences are mostly thanks,
+    and a rejection that opens with them reads like a receipt. `event`: one of _TOLD."""
+    hidden = not company or is_placeholder_company(norm_company(company))
+    who = "The employer" if hidden else company
+    for_role = f" for {role}" if role else ""
+    video = bool(_VIDEO.search(f"{subject}\n{text}"))
+    due = f"{deadline.day} {deadline:%b %Y}" if deadline else None
+    if event == "rejected":
+        said = f"{who} is not moving forward with your application{for_role}."
+    elif event in ("interview", "assessment"):
+        what = "a video interview" if video else f"an {event}"
+        said = f"{who} invites you to {what}{for_role}" + (f", to be completed by {due}." if due else ".")
+    elif event == "reminder":
+        what = "video interview" if video else "assessment"
+        said = f"Reminder: your {what}{for_role} at {'the employer' if hidden else company} is still pending."
+        said += f" It is due by {due}." if due else ""
+    elif asked := asking_sentence(text):
+        quote = " ".join(_GREETING_LINES.sub("", asked.strip()).split())
+        quote = re.sub(r"(?<=:) \d{1,2}[.)]$", "", quote)  # the number of a list's first line is not the question
+        head = f'{who} sent you a message about your application{for_role}. It asks: "'
+        said = f'{head}{_cut(quote, _SUMMARY_MAX - len(head) - 1)}"'
+    elif platform in _JOB_BOARDS:  # a board tells you there is a message and keeps the words
+        said = f"{who} sent you a message on {platform} about your application{for_role}. Log in to {platform} to read it."
+    else:
+        said = f"{who} sent you a message about your application{for_role}."
+    return _cut(said, _SUMMARY_MAX)
+
+
+def _say_what_happened(
+    m: _Mail, event: str | None, job: JobEvent | None, app: dict[str, Any] | None = None, own: str | None = None
+) -> None:
+    """Make the summary ours, for news or a task that a template or the rules are sure of. The AI's summary and an
+    unsure reading stay. Names: what the mail states, then the company whose own domain wrote, then the application the
+    e-mail is linked to (`app`): never one that is only suggested."""
+    if m.ai or not m.cls.confident or event not in _TOLD:
+        return
+    linked = {k: v for k, v in (app or {}).items() if v and str(v).lower() != _NO_ROLE}
+    m.summary = event_summary(
+        event, (job.company if job else None) or own or linked.get("company"), (job.role if job else None) or linked.get("role"),
+        subject=m.meta.subject, text=m.reading.text, platform=platform_of(m.meta.from_header), deadline=m.reading.deadline)
+
+
+def _read_event(cls: Classification, job: JobEvent | None) -> str | None:
+    """What happened, where no complete template says so. A partial reading's event counts when it agrees with the class:
+    only it tells a reminder from an assessment."""
+    return job.event if job and EVENT_CLASS[job.event] == cls.classification else CLASS_EVENT.get(cls.classification)
 
 
 def _write(m: _Mail, app: dict[str, Any], changes: dict[str, Any]) -> bool:
@@ -362,6 +426,8 @@ def _from_template(m: _Mail) -> None:
     jobs = distinct_jobs(m.reading.jobs)
     platform = platform_of(m.meta.from_header)
     m.summary = template_summary(jobs, m.reading.text)
+    if len(jobs) == 1:  # a list of several stays a list
+        _say_what_happened(m, jobs[0].event, jobs[0])
     matched = False
     taken: set[str] = set()  # applications this e-mail's earlier jobs are about
     asked: set[str] = set()  # and those its earlier questions point at: two listed jobs point at two when two fit
@@ -383,7 +449,8 @@ def _from_template(m: _Mail) -> None:
         else:
             asked.add(_which_one(m, job, platform, match, taken | asked))
         taken |= set(m.idx.apps) - before | ({match.app_code} if match.outcome == "attach" else set())
-    m.summary = template_summary(jobs, m.reading.text)
+    if len(jobs) > 1:
+        m.summary = template_summary(jobs, m.reading.text)
     m.counters.bump("matched" if matched else "irrelevant" if m.cls.classification == "Irrelevant" else "unmatched")
 
 
@@ -476,6 +543,7 @@ def _attach(m: _Mail, job: JobEvent, app: dict[str, Any], platform: str, single:
     changes: dict[str, Any] = {}
     if single:
         m.out.app_code = code
+        _say_what_happened(m, job.event, job, app)
         threads = app.get("gmail_thread_ids") or []
         if not app.get("status_locked") and m.meta.thread_id not in threads:
             changes["gmail_thread_ids"] = [*threads, m.meta.thread_id]  # so that replies are recognised
@@ -569,6 +637,8 @@ def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
                               applied_on=date.fromisoformat(data["date_applied"]),
                               refs=requisitions(data.get("job_ref"), data["role"]), posted=postings(data.get("job_ref")))
             if found.outcome == "new":
+                if single:
+                    _say_what_happened(m, job.event, job, data)
                 data.update(status="Rejected", last_update_date=m.received.isoformat(), latest_reply_summary=m.summary)
                 app = _create(m, data, link=single, threads=list(dict.fromkeys(threads)))
                 _close_drafts(m, waiting, app)
@@ -626,6 +696,8 @@ def _from_broken_layout(m: _Mail) -> None:
     linked = m.idx.apps[on_thread[0]] if len(on_thread) == 1 and len(jobs) == 1 else None
     if linked:
         m.out.app_code = linked["app_code"]
+    if len(jobs) == 1:
+        _say_what_happened(m, _read_event(m.cls, jobs[0]), jobs[0], linked)
     m.counters.bump("matched" if linked else "unmatched")
     waits = m.reading.action_needed or m.cls.classification in ("Interview", "Assessment")
     group = "unconfirmed" if not m.verified else "answer" if waits else "other"
@@ -808,6 +880,8 @@ def _from_words(m: _Mail) -> None:
                              or bool(m.ai and m.ai.action_needed))
     company = (job.company if job else None) or own
     about = {"company": company, "role": job.role if job else None, "event": job.event if job else None}
+    event = _read_event(cls, job)
+    _say_what_happened(m, event, job, own=own)
 
     # The company and title are one application's and the number another's: asked, naming the former first.
     ours = app["app_code"] if app else next(
@@ -839,6 +913,7 @@ def _from_words(m: _Mail) -> None:
     if app is not None:
         m.counters.bump("matched")
         m.out.app_code = app["app_code"]
+        _say_what_happened(m, event, job, app, own)
         # A tracked thread is trusted (only its real participants can reply there). Any other match needs a sender that
         # Gmail verified, or anyone could write "From: hr@<company>" and move the application (see trust.py).
         trusted = match.method == "thread" or m.verified

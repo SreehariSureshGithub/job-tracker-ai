@@ -202,13 +202,18 @@ _STANDING_OFFER = re.compile(
 )
 
 
-def asks_something(text: str | None) -> bool:
-    """A sentence that asks you to do or tell something. "If you have questions, please let us know" asks nothing."""
+def asking_sentence(text: str | None) -> str | None:
+    """The first sentence that asks you to do or tell something, as written. "If you have questions, please let us
+    know" asks nothing."""
     for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text or ""):
         m = _REQUEST.search(sentence)
         if m and not _CONDITIONAL.search(sentence[: m.start()]) and not _STANDING_OFFER.search(sentence):
-            return True
-    return False
+            return sentence
+    return None
+
+
+def asks_something(text: str | None) -> bool:
+    return asking_sentence(text) is not None
 
 
 @dataclass

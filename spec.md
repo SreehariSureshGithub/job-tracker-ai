@@ -142,7 +142,7 @@ output classification + confidence:
 - Assessment: "assessment", "hackerrank", "codility", "test", "assignment", "hirevue"
 - Auto-ack: "we have received your application", "thank you for applying", "application received"
 - Application Confirmation: LinkedIn "application was sent", Indeed "application submitted"
-Rule-based summary = first 1–2 meaningful sentences of the cleaned body.
+Rule-based summary: a rejection, interview, assessment, reminder or message that a template or confident rules decided gets a sentence of ours saying what happened (company, role, any stated deadline, and for a message the sentence that asks something); otherwise the first 1–2 meaningful sentences of the cleaned body.
 
 **Gemini fallback** only when rules have confidence < 0.8 or conflicting matches. Send trimmed body (max ~2,000 chars), sender domain and subject; remove phone numbers and personal names where possible. Request JSON only:
 ```json
