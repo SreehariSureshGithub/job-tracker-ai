@@ -19,6 +19,7 @@ TZ = ZoneInfo("Asia/Dubai")
 SEED = 20261126
 
 DEMO_USER = {"email": "alex.morgan@mail.example", "name": "Alex Morgan"}
+DEMO_TOKEN = {"demo": True}  # stands for the Gmail token, so that gmail_link works the same on a visitor's copy
 GHOSTED_AFTER_DAYS = 21
 
 # (display name, domain stem). The last three are recruitment agencies that place candidates with clients.
@@ -669,6 +670,7 @@ class _Builder:
                 "unmatched": 0, "applications_updated": 1, "status_changes": 1, "review_items": 0, "conflicts": 0,
                 "by_rules": 2, "by_ai": 0, "pending": 0, "errors": 0, "ai": {"configured": False}}}, "updated_at": last_sync},
             {"key": "demo_sync_script", "value": script, "updated_at": last_sync},
+            {"key": "gmail_refresh_token", "value": dict(DEMO_TOKEN), "updated_at": last_sync},
         ]
         return DemoDB(
             {"applications": apps, "emails": emails, "review_items": reviews, "activity_log": logs, "ai_usage": usage,

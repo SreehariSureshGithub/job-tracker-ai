@@ -12,13 +12,16 @@ Guarantees:
 - Never fails because of AI: a complete template never reaches it, and unsure mail waits as 'pending' without it.
 - Writes to `applications` go only through applications_repo (always `updated_by='app'`, updates
   optimistic-concurrency checked). A lost race becomes a `conflict` review item.
+- With a `gate` (sync_gate.py), a disconnect stops the run between two mails: what is written is whole, nothing is written
+  afterwards and the cursor stays where it was.
 """
 import threading
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Protocol
 from zoneinfo import ZoneInfo
 
-from . import applications_repo, emails_repo, folding, state_repo
+from . import applications_repo, emails_repo, folding, gmail_link, state_repo
 from .ai import AiService
 from .classifier import Classification, classify
 from .constants import DISPLAY_TZ
@@ -30,6 +33,7 @@ from .mail_text import clean_body, mask_codes, summarize
 from .matcher import Index, build_index, domain_of, is_platform_sender, match_email, prefilter, split_from
 from .noise import is_delivery_notice
 from .outbound import finalize_follow_ups, process_outbound
+from .sync_gate import Gate, Gated, SyncStopped, stopped_event
 
 BACKLOG_LIMIT = 150  # stored 'pending' e-mails looked at per sync
 CHUNK = 40  # emails fetched, processed and committed per round: bounded memory, resumable after a stop
@@ -78,6 +82,11 @@ class Store(Protocol):
     def thread_apps(self, thread_id: str) -> list[str]: ...
     def open_review_items(self) -> list[dict[str, Any]]: ...
     def update_review_item(self, item_id: int, fields: dict[str, Any]) -> bool: ...
+
+
+# The methods of Store that write: with a gate, each is a unit of its own.
+STORE_WRITES = ("set_state", "insert_email", "create_review_item", "update_app", "update_email", "insert_app",
+                "close_review_item", "close_answer_items", "update_review_item")
 
 
 class SupabaseStore:
@@ -340,18 +349,49 @@ def run_sync(
     own_address: str | None = None,
     now: datetime | None = None,
     ai: AiService | None = None,
+    gate: Gate | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Yield progress events: start, listed, progress..., done | error. Only one run at a time."""
+    """Yield progress events: start, listed, progress..., done | error | stopped. Only one run at a time."""
     if not _lock.acquire(blocking=False):
         yield {"type": "busy", "message": "A sync is already running."}
         return
+    usage = getattr(ai, "usage", None)
+    stopped = False
     try:
-        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai)
+        if gate is not None:
+            store = Gated(store, gate, STORE_WRITES)
+            if ai is not None:
+                ai.usage = Gated(usage, gate, ("log",))
+        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate)
+    except SyncStopped:
+        stopped = True
+    except Exception:
+        if gate is None or not gate.stopped:  # after a stop, an error is Google refusing the withdrawn token
+            raise
+        stopped = True
     finally:
+        if gate is not None and ai is not None:
+            ai.usage = usage
         _lock.release()
+    if stopped:
+        yield stopped_event()
 
 
-def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiService | None = None) -> Iterator[dict[str, Any]]:
+def _run(
+    store: Store, source, own_address: str | None, now: datetime, ai: AiService | None = None, gate: Gate | None = None
+) -> Iterator[dict[str, Any]]:
+    unit = gate.unit if gate is not None else nullcontext
+    connection = store.get_state(gmail_link.KEY)
+
+    def still_connected() -> None:
+        """A disconnect in this process has stopped the gate; one in another shows only in the connection record."""
+        if gate is None:
+            return
+        if gate.stopped or gmail_link.replaced(connection, store.get_state(gmail_link.KEY)):
+            gate.stopped = True
+            raise SyncStopped
+
+    still_connected()
     if not store.schema_ready():
         yield {"type": "error", "reconnect_required": False,
                "message": "Database migration pending: emails.direction does not exist yet."}
@@ -476,16 +516,10 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
         selected = _ai_selection(ai, idx, [(m, readings[m.id]) for m, _ in items if not m.is_sent])
         for meta, b in items:
             try:
-                if meta.is_sent:
-                    before = len(touched)
-                    process_outbound(store, idx, meta, readings[meta.id], b.attachments, own, counters, drafts_seen,
-                                     touched, away)
-                    if len(touched) > before:
-                        remember_dirty()  # before the next yield: an abort here must not lose the follow-up count
-                else:
+                reading, answer = None, None
+                if not meta.is_sent:
                     # Read again: an earlier e-mail of this chunk may have started tracking this thread.
                     reading = _read(idx, meta, b)
-                    answer = None
                     if meta.id in selected and ai is not None and ai.available and reading.needs_ai:
                         try:  # the AI must never fail the sync
                             answer = yield from ai.request(message_id=meta.id, from_header=meta.from_header,
@@ -493,10 +527,18 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
                                                            to_header=meta.to_header)
                         except Exception:
                             answer = None
-                    # Written right away (no yield in between): an interrupted sync never throws a paid answer away.
-                    process_email(store, idx, meta, reading, counters, away, ai=answer, existing=existing,
-                                  can_create=can_create, own=own)
-                save_away()
+                # Written right away (no yield in between): an interrupted sync never throws a paid answer away.
+                with unit():  # the whole of one mail, or none of it
+                    if meta.is_sent:
+                        before = len(touched)
+                        process_outbound(store, idx, meta, readings[meta.id], b.attachments, own, counters,
+                                         drafts_seen, touched, away)
+                        if len(touched) > before:
+                            remember_dirty()  # before the next yield: an abort must not lose the follow-up count
+                    else:
+                        process_email(store, idx, meta, reading, counters, away, ai=answer, existing=existing,
+                                      can_create=can_create, own=own)
+                    save_away()
             except Exception as e:  # one bad email must not stop the sync
                 counters.bump("errors")
                 failed_threads.add(meta.thread_id)
@@ -511,6 +553,7 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
             if partial or (not can_create and (ai is None or not ai.available)):
                 break  # the rest of the backlog stays pending for the next sync with quota
             chunk, start = ids[k : k + CHUNK], done_n
+            still_connected()
             try:
                 full = source.fetch_full(chunk)
             except RateLimited as e:
@@ -530,6 +573,7 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
     for k in range(0, 0 if partial else len(order), CHUNK):
         chunk = order[k : k + CHUNK]
         need = [i for i in chunk if i not in header_only]
+        still_connected()
         try:
             full = source.fetch_full(need) if need else {}
         except RateLimited as e:
@@ -542,43 +586,48 @@ def _run(store: Store, source, own_address: str | None, now: datetime, ai: AiSer
         done_n = base + k + len(chunk)
         yield {"type": "progress", "done": done_n, "total": total}
 
-    # Follow-ups are counted once, from complete data. A run cut short by a rate limit has unprocessed mail of unknown
-    # threads, so nothing is counted and everything stays remembered. Otherwise every application is counted except
-    # those with an e-mail that failed on one of their threads (a reply might be missing there); those wait, so one
-    # persistently failing e-mail cannot block follow-up counting for everything else.
-    clean = not partial and not counters.get("errors", 0)
-    pending_fu = touched | dirty
-    if not partial and pending_fu:
-        blocked = {c for c in pending_fu if c in idx.apps and set(idx.apps[c].get("gmail_thread_ids") or []) & failed_threads}
-        finalize_follow_ups(store, idx, pending_fu - blocked, counters)
-        store.set_state(KEY_FU_DIRTY, {"codes": sorted(blocked)})
-    elif partial and touched:
-        remember_dirty()
-    if clean and backfill:
-        store.set_state(KEY_SENT_BACKFILL, {"at": now.isoformat(), "since": backfill_since.isoformat(), "listed": backfill_listed})
+    with unit():
+        still_connected()  # before the cursor moves
 
-    errors = counters.get("errors", 0) + (1 if partial else 0)
-    summary = {
-        "partial": partial,
-        "in_mailbox": len(refs),
-        "new_messages": len(fresh),
-        "relevant": len(order),
-        "ignored": len(fresh) - len(order),
-        **{k: counters.get(k, 0) for k in
-           ("matched", "unmatched", "irrelevant", "automated_replies_ignored", "sent", "sent_matched", "followups_updated", "followups_skipped_locked",
-            "applications_updated", "status_changes", "review_items", "conflicts", "by_rules", "by_ai", "pending",
-            "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "created", "bounces",
-            "templates", "incomplete_layouts", "errors")},
-        "templates_by_sender": counters.layouts["templates"],
-        "incomplete_by_sender": counters.layouts["incomplete_layouts"],
-        "sent_backfill": {"ran": backfill, "listed": backfill_listed, "completed": bool(backfill and clean)},
-        "ai": ai.stats() if ai is not None else {"configured": False},
-        "pending_left": store.count_pending(),
-    }
-    # Advance the cursor only on a clean run, so a failed email is retried next time instead of being skipped.
-    if not errors:
-        store.set_state(KEY_LAST_SYNC, {"at": now.isoformat(), "summary": summary})
-        if history_id:
-            store.set_state(KEY_HISTORY, {"id": history_id})
-    save_away()
+        # Follow-ups are counted once, from complete data. A run cut short by a rate limit has unprocessed mail of unknown
+        # threads, so nothing is counted and everything stays remembered. Otherwise every application is counted except
+        # those with an e-mail that failed on one of their threads (a reply might be missing there); those wait, so one
+        # persistently failing e-mail cannot block follow-up counting for everything else.
+        clean = not partial and not counters.get("errors", 0)
+        pending_fu = touched | dirty
+        if not partial and pending_fu:
+            blocked = {c for c in pending_fu if c in idx.apps and set(idx.apps[c].get("gmail_thread_ids") or []) & failed_threads}
+            finalize_follow_ups(store, idx, pending_fu - blocked, counters)
+            store.set_state(KEY_FU_DIRTY, {"codes": sorted(blocked)})
+        elif partial and touched:
+            remember_dirty()
+        if clean and backfill:
+            store.set_state(KEY_SENT_BACKFILL, {"at": now.isoformat(), "since": backfill_since.isoformat(), "listed": backfill_listed})
+
+        errors = counters.get("errors", 0) + (1 if partial else 0)
+        summary = {
+            "partial": partial,
+            "in_mailbox": len(refs),
+            "new_messages": len(fresh),
+            "relevant": len(order),
+            "ignored": len(fresh) - len(order),
+            **{k: counters.get(k, 0) for k in
+               ("matched", "unmatched", "irrelevant", "automated_replies_ignored", "sent", "sent_matched", "followups_updated", "followups_skipped_locked",
+                "applications_updated", "status_changes", "review_items", "conflicts", "by_rules", "by_ai", "pending",
+                "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "created", "bounces",
+                "templates", "incomplete_layouts", "errors")},
+            "templates_by_sender": counters.layouts["templates"],
+            "incomplete_by_sender": counters.layouts["incomplete_layouts"],
+            "sent_backfill": {"ran": backfill, "listed": backfill_listed, "completed": bool(backfill and clean)},
+            "ai": ai.stats() if ai is not None else {"configured": False},
+            "pending_left": store.count_pending(),
+        }
+        # Advance the cursor only on a clean run, so a failed email is retried next time instead of being skipped.
+        if not errors:
+            store.set_state(KEY_LAST_SYNC, {"at": now.isoformat(), "summary": summary})
+            if history_id:
+                store.set_state(KEY_HISTORY, {"id": history_id})
+        if connection and not partial:  # the first sync of a connection is through: reminders run again
+            store.set_state(gmail_link.KEY_CAUGHT_UP, {"id": connection.get("id")})
+        save_away()
     yield {"type": "done", "summary": summary, "away": away}

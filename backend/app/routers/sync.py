@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
-from .. import emails_repo, gmail, logs, sync
+from .. import emails_repo, gmail, gmail_link, logs, state_repo, sync, sync_gate
 from ..ai import AiService
 from ..auth import require_user
 from ..config import get_settings
@@ -15,17 +15,25 @@ from ..sync_job import JOBS, OWNER
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
-KEY_LAST_ERROR = "last_sync_error"
+KEY_LAST_ERROR = state_repo.KEY_LAST_ERROR
 
 
 def _events() -> Iterator[dict[str, Any]]:
-    """The sync's progress events (see sync_job): start, listed, progress, ai_wait, warning, done | error."""
+    """The sync's progress events (see sync_job): start, listed, progress, ai_wait, warning, done | error | stopped."""
+    with sync_gate.registered(OWNER) as gate:  # before the connection is read
+        yield from gate.guard(_sync(gate))
+
+
+def _sync(gate: sync_gate.Gate) -> Iterator[dict[str, Any]]:
     client = get_client()
     try:
         creds = gmail.get_credentials(client, get_settings())
         service = gmail.gmail_service(creds)
         source = gmail.GmailSource(service)
         own = service.users().getProfile(userId="me").execute().get("emailAddress")
+    except gmail.NotConnected:  # disconnected since the request
+        yield sync_gate.stopped_event()
+        return
     except gmail.ReconnectRequired as e:
         yield {"type": "error", "reconnect_required": True, "message": str(e)}
         return
@@ -42,7 +50,7 @@ def _events() -> Iterator[dict[str, Any]]:
         pass
     ai = AiService.from_settings(client, settings, names)  # AI problems never fail the sync (see ai.py)
     try:
-        yield from sync.run_sync(sync.SupabaseStore(client), source, own_address=own, ai=ai)
+        yield from sync.run_sync(sync.SupabaseStore(client), source, own_address=own, ai=ai, gate=gate)
     except gmail.ReconnectRequired as e:
         yield {"type": "error", "reconnect_required": True, "message": str(e)}
     except Exception as e:  # noqa: BLE001 - reported on the page and in the log (type and location only)
@@ -52,7 +60,10 @@ def _events() -> Iterator[dict[str, Any]]:
 
 def _record_error(message: str, error_id: str | None) -> None:
     logs.log.warning("sync ended with an error%s", f" [error {error_id}]" if error_id else "")
-    sync.SupabaseStore(get_client()).set_state(
+    client = get_client()
+    if gmail_link.state(client)[0] != gmail_link.CONNECTED:  # disconnected meanwhile: that is not an error
+        return
+    sync.SupabaseStore(client).set_state(
         KEY_LAST_ERROR, {"at": datetime.now(timezone.utc).isoformat(), "message": message[:300], "error_id": error_id})
 
 
@@ -65,6 +76,9 @@ def _record_success() -> None:
 @router.post("", status_code=202)
 def start_sync(_user: str = Depends(require_user)) -> dict[str, Any]:
     """Start a sync in the background (or return the one already running). Poll GET /sync/status for progress."""
+    client = get_client()
+    if gmail_link.state(client)[0] != gmail_link.CONNECTED:
+        return gmail_link.refused_sync(client)
     job, started = JOBS.start(OWNER, _events, on_error=_record_error, on_done=_record_success)
     return {"started": started, "job": job.public()}
 
@@ -77,8 +91,10 @@ def sync_status(_user: str = Depends(require_user)) -> dict[str, Any]:
     digest = store.get_state(sync.KEY_AWAY) or {"items": []}
     job = JOBS.get(OWNER)
     err = store.get_state(KEY_LAST_ERROR) or {}
-    # A failure only matters until a later sync succeeds.
-    last_error = err if err.get("at") and (not last.get("at") or err["at"] > last["at"]) else None
+    info = gmail_link.sync_info(client)
+    # A failure only matters until a later sync succeeds, and not at all without Gmail.
+    failed = err.get("at") and (not last.get("at") or err["at"] > last["at"])
+    last_error = err if failed and info["state"] == gmail_link.CONNECTED else None
     return {
         "syncing": bool(job and job.running) or sync.is_running(),
         "last_sync_at": last.get("at"),
@@ -86,6 +102,7 @@ def sync_status(_user: str = Depends(require_user)) -> dict[str, Any]:
         "last_error": last_error,
         "away": digest.get("items", []),
         "job": job.public() if job else None,
+        "gmail": info,
     }
 
 

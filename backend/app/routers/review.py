@@ -3,7 +3,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import gmail, logs, review
+from .. import gmail, gmail_link, logs, review
 from ..auth import require_user
 from ..config import get_settings
 from ..db import get_client
@@ -93,19 +93,22 @@ def _from_gmail(client, message_id: str) -> dict[str, Any]:
 
 @router.get("/{item_id}/email")
 def item_email(item_id: int, _user: str = Depends(require_user)) -> dict[str, Any]:
-    """The e-mail behind a review item, to read beside the form. If Gmail cannot give it, the stored summary."""
+    """The e-mail behind a review item, to read beside the form. If Gmail cannot give it, the stored summary.
+    `gmail_connected` false: it was not asked."""
     client = get_client()
     store = review.SupabaseReviewStore(client)
     item = store.get_item(item_id)
     if item is None:
         raise HTTPException(404, "Review item not found.")
     message_id = item_message_id(item)
-    if message_id and not get_settings().demo_mode:  # the demo has no Gmail, only its seed text
+    connected = gmail_link.state(client)[0] == gmail_link.CONNECTED
+    if message_id and connected and not get_settings().demo_mode:  # the demo has no Gmail, only its seed text
         try:
-            return _from_gmail(client, message_id)
+            return {**_from_gmail(client, message_id), "gmail_connected": True}
         except Exception as e:  # noqa: BLE001 - disconnected, deleted, rate-limited, unreadable: all the same here
             logs.failure("reading one e-mail from Gmail", e)
-    return review.stored_email_view(item, store.get_email(message_id) if message_id else None)
+    view = review.stored_email_view(item, store.get_email(message_id) if message_id else None)
+    return {**view, "gmail_connected": connected}
 
 
 class Resolve(BaseModel):

@@ -5,6 +5,7 @@ None of them reach Google, Gmail, Gemini, Supabase or any URL: they read and wri
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Any, Iterator
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import state_repo
+from .. import gmail_link, state_repo, sync_gate
 from ..ai_limiter import LA, la_date
 from ..ai_usage_repo import SupabaseUsage
 from ..auth import require_user
@@ -44,17 +45,51 @@ def logout() -> dict:
     return {"ok": True}
 
 
+# ---- Gmail: the same buttons on the visitor's copy. Google is never asked ---------------------------------------------
+def _gmail_view(db: DemoDB) -> dict[str, Any]:
+    name, rec = gmail_link.state(db)
+    out = {"state": name, "connected": name == gmail_link.CONNECTED, "reconnect_required": False,
+           **gmail_link.status_fields(db, rec, seed.DEMO_USER["email"]), "demo": True}
+    if out["connected"]:
+        out.update(email=seed.DEMO_USER["email"], messages_total=2481, threads_total=1973)
+    return out
+
+
 @router.get("/gmail/status")
 def gmail_status(_user: str = Depends(require_user)) -> dict:
-    return {"connected": True, "email": seed.DEMO_USER["email"], "messages_total": 2481, "threads_total": 1973, "demo": True}
+    return _gmail_view(get_client())
+
+
+@router.post("/gmail/disconnect")
+def disconnect(request: Request, _user: str = Depends(require_user)) -> dict:
+    db = get_client()
+    gmail_link.disconnect(db, seed.DEMO_USER["email"], withdraw=lambda _row: True,
+                          sync_key="demo:" + request.state.demo_sid)
+    return _gmail_view(db)
+
+
+@router.post("/gmail/connect")
+def connect(_user: str = Depends(require_user)) -> dict:
+    """Only in the demo, where connecting is a button: the real app goes to Google (GET /auth/connect-gmail)."""
+    db = get_client()
+    if gmail_link.state(db)[0] != gmail_link.CONNECTED:
+        gmail_link.connect(db, seed.DEMO_USER["email"], dict(seed.DEMO_TOKEN))
+    return _gmail_view(db)
 
 
 # ---- sync: a scripted run over the visitor's copy -------------------------------------------------------------------
 PAUSE = 0.6  # seconds between scripted steps, so the progress bar is visible
 
 
-def scripted_sync(db: DemoDB, pause: float | None = None) -> Iterator[dict[str, Any]]:
+def scripted_sync(
+    db: DemoDB, pause: float | None = None, gate: sync_gate.Gate | None = None
+) -> Iterator[dict[str, Any]]:
     pause = PAUSE if pause is None else pause
+    unit = gate.unit if gate else nullcontext
+    connection = gmail_link.record(db)
+    if gmail_link.off(connection):
+        yield sync_gate.stopped_event()
+        return
     script = state_repo.get_state(db, SYNC_KEY) or {"done": True, "items": []}
     items = [] if script.get("done") else script["items"]
     yield {"type": "start", "first_run": False}
@@ -63,43 +98,62 @@ def scripted_sync(db: DemoDB, pause: float | None = None) -> Iterator[dict[str, 
     changed = 0
     for k, it in enumerate(items, start=1):
         time.sleep(pause)
-        mid = f"demosync{k}"
-        app = (db.table("applications").select("*").eq("app_code", it["app_code"]).limit(1).execute().data or [None])[0]
-        thread = (app or {}).get("gmail_thread_ids", [None])[0] if app and app.get("gmail_thread_ids") else f"demotsync{k}"
-        db.table("emails").upsert({
-            "gmail_message_id": mid, "gmail_thread_id": thread, "app_code": it["app_code"] if app else None,
-            "from_address": it["from"], "subject": it["subject"], "received_at": now_iso(), "classification": it["classification"],
-            "confidence": 0.92, "summary": it["summary"], "summary_source": "rules", "direction": "in",
-        }, on_conflict="gmail_message_id", ignore_duplicates=True).execute()
-        # the coexistence rules still apply: never over a locked row or one that already moved on
-        if app and not app.get("status_locked") and app.get("status") == "Waiting for Reply":
-            today = datetime.now(timezone.utc).date().isoformat()
-            db.table("applications").update({
-                "status": it["status"], "last_update_date": today, "latest_reply_summary": it["summary"], "updated_by": "app",
-            }).eq("app_code", app["app_code"]).execute()
-            changed += 1
+        with unit():  # one mail, whole or not at all
+            changed += _deliver(db, k, it)
         yield {"type": "progress", "done": k, "total": len(items)}
-    state_repo.set_state(db, SYNC_KEY, {**script, "done": True})
     summary = {"partial": False, "in_mailbox": 2481 + len(items), "new_messages": len(items), "relevant": len(items), "ignored": 0,
                "matched": len(items), "unmatched": 0, "applications_updated": changed, "status_changes": changed, "review_items": 0,
                "conflicts": 0, "by_rules": len(items), "by_ai": 0, "pending": 0, "errors": 0, "ai": {"configured": False}}
-    state_repo.set_state(db, "last_sync_at", {"at": now_iso(), "summary": summary})
+    with unit():
+        state_repo.set_state(db, SYNC_KEY, {**script, "done": True})
+        state_repo.set_state(db, "last_sync_at", {"at": now_iso(), "summary": summary})
+        if connection:
+            state_repo.set_state(db, gmail_link.KEY_CAUGHT_UP, {"id": connection["id"]})
     yield {"type": "done", "summary": summary, "away": []}
+
+
+def _deliver(db: DemoDB, k: int, it: dict[str, Any]) -> int:
+    """Store one scripted e-mail. 1 when it moved its application on."""
+    mid = f"demosync{k}"
+    app = (db.table("applications").select("*").eq("app_code", it["app_code"]).limit(1).execute().data or [None])[0]
+    thread = (app or {}).get("gmail_thread_ids", [None])[0] if app and app.get("gmail_thread_ids") else f"demotsync{k}"
+    db.table("emails").upsert({
+        "gmail_message_id": mid, "gmail_thread_id": thread, "app_code": it["app_code"] if app else None,
+        "from_address": it["from"], "subject": it["subject"], "received_at": now_iso(), "classification": it["classification"],
+        "confidence": 0.92, "summary": it["summary"], "summary_source": "rules", "direction": "in",
+    }, on_conflict="gmail_message_id", ignore_duplicates=True).execute()
+    # the coexistence rules still apply: never over a locked row or one that already moved on
+    if not app or app.get("status_locked") or app.get("status") != "Waiting for Reply":
+        return 0
+    today = datetime.now(timezone.utc).date().isoformat()
+    db.table("applications").update({
+        "status": it["status"], "last_update_date": today, "latest_reply_summary": it["summary"], "updated_by": "app",
+    }).eq("app_code", app["app_code"]).execute()
+    return 1
+
+
+def _sync_job(db: DemoDB, key: str) -> Iterator[dict[str, Any]]:
+    with sync_gate.registered(key) as gate:
+        yield from gate.guard(scripted_sync(db, gate=gate))
 
 
 @router.post("/sync", status_code=202)
 def start_sync(request: Request, _user: str = Depends(require_user)) -> dict[str, Any]:
     db = get_client()  # captured now: the job runs after this request's context has been released
-    job, started = JOBS.start("demo:" + request.state.demo_sid, lambda: scripted_sync(db))
+    if gmail_link.state(db)[0] != gmail_link.CONNECTED:
+        return gmail_link.refused_sync(db)
+    key = "demo:" + request.state.demo_sid
+    job, started = JOBS.start(key, lambda: _sync_job(db, key))
     return {"started": started, "job": job.public()}
 
 
 @router.get("/sync/status")
 def sync_status(request: Request, _user: str = Depends(require_user)) -> dict[str, Any]:
-    last = state_repo.get_state(get_client(), "last_sync_at") or {}
+    db = get_client()
+    last = state_repo.get_state(db, "last_sync_at") or {}
     job = JOBS.get("demo:" + request.state.demo_sid)
     return {"syncing": bool(job and job.running), "last_sync_at": last.get("at"), "last_summary": last.get("summary"),
-            "last_error": None, "away": [], "job": job.public() if job else None}
+            "last_error": None, "away": [], "job": job.public() if job else None, "gmail": gmail_link.sync_info(db)}
 
 
 # ---- AI usage: sample history, no AI at all -------------------------------------------------------------------------

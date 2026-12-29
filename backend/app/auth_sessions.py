@@ -15,7 +15,7 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import state_repo
 from .db import get_client
@@ -113,20 +113,32 @@ def revoke(raw: str | None) -> None:
 # ---- a Google login in progress (state + PKCE verifier stay on the server) -----------------------------------------
 
 
-def oauth_begin(state: str, verifier: str) -> str:
+class Pending(NamedTuple):
+    state: str
+    verifier: str
+    purpose: str  # "login" or "connect" (Gmail): kept here, never taken from the browser
+    session: str | None  # for "connect": the hash of the session that started it
+
+
+def same_session(raw: str | None, hashed: str | None) -> bool:
+    return bool(hashed) and isinstance(raw, str) and _hash(raw) == hashed
+
+
+def oauth_begin(state: str, verifier: str, purpose: str = "login", session: str | None = None) -> str:
     raw = secrets.token_urlsafe(32)
     now = _now()
     client = get_client()
     with _lock:
         items = {k: v for k, v in ((state_repo.get_state(client, OAUTH_KEY) or {}).get("items") or {}).items()
                  if now - _at(v["created"]) < OAUTH_TTL}
-        items[_hash(raw)] = {"state": state, "verifier": verifier, "created": _iso(now)}
+        items[_hash(raw)] = {"state": state, "verifier": verifier, "created": _iso(now), "purpose": purpose,
+                             "session": _hash(session) if session else None}
         state_repo.set_state(client, OAUTH_KEY, {"items": dict(list(items.items())[-20:])})
     return raw
 
 
-def oauth_take(raw: str | None) -> tuple[str, str] | None:
-    """(state, verifier) for this login attempt, used once; None when unknown or older than OAUTH_TTL."""
+def oauth_take(raw: str | None) -> Pending | None:
+    """This attempt, used once; None when unknown or older than OAUTH_TTL."""
     if not raw or not isinstance(raw, str):
         return None
     now = _now()
@@ -138,4 +150,4 @@ def oauth_take(raw: str | None) -> tuple[str, str] | None:
             state_repo.set_state(client, OAUTH_KEY, {"items": items})
     if rec is None or now - _at(rec["created"]) >= OAUTH_TTL:
         return None
-    return rec["state"], rec["verifier"]
+    return Pending(rec["state"], rec["verifier"], rec.get("purpose") or "login", rec.get("session"))

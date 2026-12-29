@@ -1,4 +1,4 @@
-"""Gmail access using the stored (encrypted) refresh token. Read-only scope."""
+"""Gmail access using the stored (encrypted) refresh token. Read-only scope. Whether it is connected: gmail_link.py."""
 import base64
 import time
 from dataclasses import dataclass, field
@@ -12,7 +12,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from . import crypto, state_repo
+from . import crypto, gmail_link, state_repo
 from .config import Settings
 from .oauth import GMAIL_SCOPE
 from .demo.guard import forbid_in_demo
@@ -28,6 +28,10 @@ class ReconnectRequired(Exception):
     """Refresh token missing, revoked or expired (Testing-mode tokens expire after ~7 days)."""
 
 
+class NotConnected(ReconnectRequired):
+    """Disconnected on purpose, or never connected: nothing is wrong."""
+
+
 def load_refresh_token(client, s: Settings) -> str | None:
     stored = state_repo.get_state(client, state_repo.TOKEN_KEY)
     if not stored:
@@ -36,14 +40,19 @@ def load_refresh_token(client, s: Settings) -> str | None:
 
 
 def get_credentials(client, s: Settings) -> Credentials:
-    """Return fresh credentials, or raise ReconnectRequired."""
+    """Return fresh credentials, or raise ReconnectRequired (NotConnected when there is nothing to reconnect)."""
     forbid_in_demo("Gmail")
+    rec = gmail_link.record(client)
+    if gmail_link.off(rec):
+        raise NotConnected(gmail_link.NOT_CONNECTED_MESSAGE)
     try:
         token = load_refresh_token(client, s)
     except crypto.DecryptError as e:
         raise ReconnectRequired(str(e)) from e
     if not token:
-        raise ReconnectRequired("Gmail has not been connected yet")
+        if rec is None:
+            raise NotConnected(gmail_link.NOT_CONNECTED_MESSAGE)
+        raise ReconnectRequired("The stored Gmail token is missing")
     creds = Credentials(
         token=None,
         refresh_token=token,
@@ -64,15 +73,24 @@ def gmail_service(creds: Credentials):
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 
-def status(client, s: Settings) -> dict[str, Any]:
+def status(client, s: Settings, signed_in: str = "") -> dict[str, Any]:
+    """GET /gmail/status. Google is not called when Gmail is not connected."""
+    rec = gmail_link.record(client)
+    base = gmail_link.status_fields(client, rec, signed_in)
     try:
         creds = get_credentials(client, s)
         profile = gmail_service(creds).users().getProfile(userId="me").execute()
+    except NotConnected:
+        name = gmail_link.DISCONNECTED if gmail_link.off(rec) else gmail_link.NOT_CONNECTED
+        return {**base, "state": name, "connected": False, "reconnect_required": False}
     except ReconnectRequired as e:
-        return {"connected": False, "reconnect_required": True, "reason": str(e)}
+        return {**base, "state": "reconnect", "connected": False, "reconnect_required": True, "reason": str(e)}
     except (HttpError, TransportError) as e:
-        return {"connected": False, "reconnect_required": False, "reason": f"Gmail unreachable: {type(e).__name__}"}
+        return {**base, "state": "unreachable", "connected": False, "reconnect_required": False,
+                "reason": f"Gmail unreachable: {type(e).__name__}"}
     return {
+        **base,
+        "state": gmail_link.CONNECTED,
         "connected": True,
         "reconnect_required": False,
         "email": profile.get("emailAddress"),

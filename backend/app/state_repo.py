@@ -5,6 +5,7 @@ from typing import Any
 TABLE = "sync_state"
 
 TOKEN_KEY = "gmail_refresh_token"
+KEY_LAST_ERROR = "last_sync_error"
 
 
 def get_state(client, key: str) -> Any | None:
@@ -17,3 +18,9 @@ def set_state(client, key: str, value: Any) -> None:
     client.table(TABLE).upsert(
         {"key": key, "value": value, "updated_at": datetime.now(timezone.utc).isoformat()}
     ).execute()
+
+
+def set_states(client, values: dict[str, Any]) -> None:
+    """Several keys in one statement: all are written or none."""
+    now = datetime.now(timezone.utc).isoformat()
+    client.table(TABLE).upsert([{"key": k, "value": v, "updated_at": now} for k, v in values.items()]).execute()

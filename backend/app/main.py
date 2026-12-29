@@ -123,7 +123,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.middleware("http")
         async def limit_sign_in(request: Request, call_next):
             path = request.url.path
-            rule = AUTH_LIMIT if path in ("/auth/login", "/auth/callback") else READY_LIMIT if path == "/health/ready" else None
+            sign_in = path in ("/auth/login", "/auth/connect-gmail", "/auth/callback")
+            rule = AUTH_LIMIT if sign_in else READY_LIMIT if path == "/health/ready" else None
             if rule:
                 ip = client_ip(request.headers, request.client.host if request.client else None)
                 if (wait := app.state.auth_limits.allow(ip, *rule)) is not None:

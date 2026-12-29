@@ -1,21 +1,26 @@
-"""Google OAuth (authorization-code flow with PKCE). One login grants identity AND read-only Gmail access."""
+"""Google OAuth (authorization-code flow with PKCE), in two separate steps: signing in asks who you are, connecting Gmail
+asks for read-only access to it. Both come back to the one registered callback address."""
 import os
 from dataclasses import dataclass
 
+import requests
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
 from google_auth_oauthlib.flow import Flow
 
+from . import logs
 from .config import Settings
 from .demo.guard import forbid_in_demo
 
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-SCOPES = [
+SIGN_IN_SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
-    GMAIL_SCOPE,
 ]
+CONNECT_SCOPES = [*SIGN_IN_SCOPES, GMAIL_SCOPE]
+REVOKE_URI = "https://oauth2.googleapis.com/revoke"
+_ALREADY_REVOKED = ("invalid_token", "invalid_grant")
 
 
 @dataclass
@@ -26,6 +31,7 @@ class OAuthResult:
     refresh_token: str | None
     granted_scopes: set[str]
     picture: str | None = None  # Google profile photo URL, for the account chip
+    access_token: str | None = None  # to withdraw the permission of a wrong account that gave no refresh token
 
 
 def _configure_transport(s: Settings) -> None:
@@ -36,7 +42,7 @@ def _configure_transport(s: Settings) -> None:
     os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
 
 
-def _flow(s: Settings, state: str | None = None, code_verifier: str | None = None) -> Flow:
+def _flow(s: Settings, scopes: list[str], state: str | None = None, code_verifier: str | None = None) -> Flow:
     if not (s.google_client_id and s.google_client_secret):
         raise RuntimeError("Google OAuth is not configured (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)")
     _configure_transport(s)
@@ -51,7 +57,7 @@ def _flow(s: Settings, state: str | None = None, code_verifier: str | None = Non
     }
     return Flow.from_client_config(
         config,
-        scopes=SCOPES,
+        scopes=scopes,
         redirect_uri=s.google_redirect_uri,
         state=state,
         code_verifier=code_verifier,
@@ -60,20 +66,38 @@ def _flow(s: Settings, state: str | None = None, code_verifier: str | None = Non
 
 
 def start(s: Settings) -> tuple[str, str, str]:
-    """Return (authorization_url, state, code_verifier)."""
+    """Sign in. Return (authorization_url, state, code_verifier)."""
     forbid_in_demo("Google sign-in")
-    flow = _flow(s)
+    flow = _flow(s, SIGN_IN_SCOPES)
     url, state = flow.authorization_url(
-        access_type="offline",  # issue a refresh token
-        prompt="consent",  # ...every time, so Reconnect always yields a fresh one
+        access_type="online",  # no refresh token (the library asks for one unless told not to)
+        prompt="select_account",
         login_hint=s.allowed_email or None,
     )
     return url, state, flow.code_verifier
 
 
+def start_connect(s: Settings) -> tuple[str, str, str]:
+    """Connect Gmail: the account chooser, then the permission screen. Return (authorization_url, state, code_verifier)."""
+    forbid_in_demo("Google sign-in")
+    flow = _flow(s, CONNECT_SCOPES)
+    url, state = flow.authorization_url(
+        access_type="offline",  # issue a refresh token
+        prompt="select_account consent",  # ...every time, so connecting always yields a fresh one
+    )
+    return url, state, flow.code_verifier
+
+
+def _granted(creds) -> set[str]:
+    """What Google granted, which may be less than what was asked for (`creds.scopes`). RFC 6749: an answer that names no
+    scopes granted the ones asked for."""
+    value = creds.granted_scopes or creds.scopes or []
+    return set(value.split() if isinstance(value, str) else value)
+
+
 def exchange_code(s: Settings, code: str, state: str, code_verifier: str) -> OAuthResult:
     forbid_in_demo("Google sign-in")
-    flow = _flow(s, state=state, code_verifier=code_verifier)
+    flow = _flow(s, CONNECT_SCOPES, state=state, code_verifier=code_verifier)
     flow.fetch_token(code=code)
     creds = flow.credentials
     claims = id_token.verify_oauth2_token(creds.id_token, GoogleRequest(), s.google_client_id)
@@ -83,5 +107,18 @@ def exchange_code(s: Settings, code: str, state: str, code_verifier: str) -> OAu
         name=claims.get("name"),
         picture=claims.get("picture"),
         refresh_token=creds.refresh_token,
-        granted_scopes=set(creds.scopes or []),
+        granted_scopes=_granted(creds),
+        access_token=creds.token,
     )
+
+
+def revoke(token: str) -> bool:
+    """Withdraw the permission a token stands for. True when Google confirms, or says it was withdrawn already. Never
+    raises: the caller has its own token to delete whatever Google does."""
+    forbid_in_demo("Google sign-in")
+    try:
+        res = requests.post(REVOKE_URI, data={"token": token}, timeout=10)
+        return res.status_code == 200 or (res.status_code == 400 and res.json().get("error") in _ALREADY_REVOKED)
+    except Exception as e:  # noqa: BLE001 - only the type and location are logged
+        logs.failure("withdrawing Gmail access", e)
+        return False
