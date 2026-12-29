@@ -18,8 +18,8 @@ import math
 import time
 from typing import Any, Generator
 
-from . import ai_usage_repo
-from .ai_limiter import DUBAI, Limiter
+from . import ai_usage_repo, zone
+from .ai_limiter import Limiter
 from .config import Settings
 from .gemini import AiResult, GeminiClient, GeminiError, GeminiRateLimited, parse_result
 from .prompting import PURPOSE, build_prompt, known_names
@@ -32,15 +32,25 @@ CONFIG_ERRORS = {401, 403, 404}  # the key or the model is wrong: retrying canno
 BACKOFF_BASE_SECONDS = 2.0
 PROGRESS_STEP_SECONDS = 5.0
 
-_limiter: Limiter | None = None
+_limiters: dict[str, Limiter] = {}  # by user id
 
 
-def process_limiter(s: Settings) -> Limiter:
-    """One limiter per process, so the per-minute window survives across syncs."""
-    global _limiter
-    if _limiter is None or (_limiter.rpm, _limiter.rpd) != (s.gemini_rpm_limit, s.gemini_rpd_limit):
-        _limiter = Limiter(s.gemini_rpm_limit, s.gemini_rpd_limit)
-    return _limiter
+def process_limiter(s: Settings, user_id: str) -> Limiter:
+    """One limiter per person and process, so the per-minute window survives across syncs."""
+    limiter = _limiters.get(user_id)
+    if limiter is None or (limiter.rpm, limiter.rpd) != (s.gemini_rpm_limit, s.gemini_rpd_limit):
+        limiter = _limiters[user_id] = Limiter(s.gemini_rpm_limit, s.gemini_rpd_limit)
+    return limiter
+
+
+def key_for(s: Settings, person) -> str:
+    """The Gemini key this person's mail may be sent with. It is the owner's, so: the owner's only. The demo has none."""
+    return (s.gemini_api_key or "").strip() if person.is_owner and not s.demo_mode else ""
+
+
+def available_to(s: Settings, person) -> bool:
+    """Is there AI for this person at all (whatever is left of today's quota)?"""
+    return bool(key_for(s, person)) and s.gemini_rpd_limit > 0
 
 
 class AiService:
@@ -56,10 +66,13 @@ class AiService:
         self.stopped_reason: str | None = None
 
     @classmethod
-    def from_settings(cls, db_client, s: Settings, own_names: list[str]) -> "AiService":
-        key = "" if s.demo_mode else (s.gemini_api_key or "").strip()  # demo: never an AI client, never quota
+    def from_settings(cls, db_client, s: Settings, own_names: list[str], person) -> "AiService":
+        """`db_client` and `person` are the one the work is for. For anybody but the owner there is no client and no
+        key in it: nothing of theirs can be sent."""
+        key = key_for(s, person)
         client = GeminiClient(key, s.gemini_model, thinking_level=s.gemini_thinking_level) if key else None
-        return cls(client, process_limiter(s), ai_usage_repo.SupabaseUsage(db_client), own_names)
+        limiter = process_limiter(s, person.id) if key else Limiter(0, 0)
+        return cls(client, limiter, ai_usage_repo.SupabaseUsage(db_client), own_names)
 
     # -- state
     @property
@@ -99,7 +112,7 @@ class AiService:
             "daily_limit_hit": self.daily_hit or (self.configured and self.limiter.daily_exhausted()),
             "stopped_reason": self.stopped_reason,
             "resets_at": self.limiter.resets_at().isoformat(),
-            "resets_at_dubai": self.limiter.resets_at().astimezone(DUBAI).strftime("%I:%M %p").lstrip("0"),
+            "resets_at_local": self.limiter.resets_at().astimezone(zone.current()).strftime("%I:%M %p").lstrip("0"),
         }
 
     # -- the call

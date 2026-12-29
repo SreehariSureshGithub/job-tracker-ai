@@ -7,7 +7,6 @@ from datetime import date, datetime, time as dtime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 LA = ZoneInfo("America/Los_Angeles")
-DUBAI = ZoneInfo("Asia/Dubai")
 WINDOW_SECONDS = 60.0
 
 

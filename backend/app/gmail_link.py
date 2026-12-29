@@ -11,18 +11,18 @@ The token and the connection record are always written in one statement, so neit
 
 Reminders and the computed "Ghosted" count days of silence, and nobody is listening while Gmail is disconnected: they are
 calculated as of `reminder_day`.
+
+The `client` here is one person's (a UserDB, or a demo visitor's copy): the rows, the lock and the sync that is stopped
+are all theirs.
 """
 import secrets
-import threading
 from datetime import date, datetime, timezone
 from typing import Any, Callable
-from zoneinfo import ZoneInfo
 
-from . import crypto, logs, oauth, state_repo, sync_gate
+from . import crypto, logs, oauth, state_repo, sync_gate, zone
 from .config import Settings
-from .constants import DISPLAY_TZ
 from .logic import today_local
-from .sync_job import OWNER, Job
+from .sync_job import Job
 
 KEY = "gmail_connection"
 KEY_CAUGHT_UP = "gmail_caught_up"
@@ -30,7 +30,7 @@ KEY_CAUGHT_UP = "gmail_caught_up"
 CONNECTED, DISCONNECTED, NOT_CONNECTED = "connected", "disconnected", "not_connected"
 NOT_CONNECTED_MESSAGE = "Gmail is not connected."
 
-_changing = threading.Lock()  # one connect or disconnect at a time
+_changing = sync_gate.KeyedLocks()  # one connect or disconnect at a time, per person
 
 
 def record(client) -> dict[str, Any] | None:
@@ -77,7 +77,7 @@ def reminder_day(client) -> date:
 def _since(rec: dict[str, Any] | None) -> str | None:
     if not off(rec):
         return None
-    return datetime.fromisoformat(rec["disconnected_at"]).astimezone(ZoneInfo(DISPLAY_TZ)).date().isoformat()
+    return datetime.fromisoformat(rec["disconnected_at"]).astimezone(zone.current()).date().isoformat()
 
 
 def status_fields(client, rec: dict[str, Any] | None, signed_in: str) -> dict[str, Any]:
@@ -117,10 +117,11 @@ def refused_sync(client) -> dict[str, Any]:
     return {"started": False, "job": job.public(), "message": NOT_CONNECTED_MESSAGE, "gmail": sync_info(client)}
 
 
-def connect(client, email: str, token_row: dict[str, Any]) -> None:
+def connect(client, email: str, token_row: dict[str, Any], *, sync_key: str | None = None) -> None:
     """Store a new connection. A reminder pause that is still running carries on until this connection's first sync.
-    A sync error from before goes: one recorded while a disconnect was under way must not come back with this one."""
-    with _changing:
+    A sync error from before goes: one recorded while a disconnect was under way must not come back with this one.
+    `sync_key` is for the demo, where one user id stands for every visitor."""
+    with _changing.get(sync_key or client.user_id):
         old = record(client)
         rec = {"id": secrets.token_hex(8), "email": email, "connected_at": datetime.now(timezone.utc).isoformat()}
         if paused := _paused_on(client, old):
@@ -129,12 +130,13 @@ def connect(client, email: str, token_row: dict[str, Any]) -> None:
 
 
 def disconnect(
-    client, signed_in: str, *, withdraw: Callable[[dict[str, Any]], bool], sync_key: str = OWNER
+    client, signed_in: str, *, withdraw: Callable[[dict[str, Any]], bool], sync_key: str | None = None
 ) -> bool:
     """Forget the token, stop the running sync, then withdraw the permission: `withdraw(token row)` says whether Google
     confirmed it. In this order nothing is left to use even if Google cannot be reached. A second call finds it done.
     True when Google confirmed it in this call."""
-    with _changing:
+    key = sync_key or client.user_id
+    with _changing.get(key):
         name, old = state(client)
         if name != CONNECTED:
             return False
@@ -147,7 +149,7 @@ def disconnect(
             "withdrawn": False,
         }
         state_repo.set_states(client, {state_repo.TOKEN_KEY: {}, KEY: rec, state_repo.KEY_LAST_ERROR: {}})
-        sync_gate.stop(sync_key)
+        sync_gate.stop(key)
         confirmed = bool(token_row) and withdraw(token_row)
         if confirmed:
             try:

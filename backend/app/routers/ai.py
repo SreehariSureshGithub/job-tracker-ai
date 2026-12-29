@@ -3,12 +3,14 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from ..ai import process_limiter
-from ..ai_limiter import DUBAI, LA, la_date, next_reset_utc
+from .. import emails_repo, zone
+from ..ai import available_to, process_limiter
+from ..ai_limiter import LA, la_date, next_reset_utc
 from ..ai_usage_repo import SupabaseUsage
 from ..auth import require_user
 from ..config import get_settings
-from ..db import get_client
+from ..db import user_db
+from ..people import Person
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -48,7 +50,7 @@ def usage_summary(rows: list[dict[str, Any]], now: datetime, *, rpd: int, rpm: i
             "tokens_out": tout,
             "resets_at": reset.isoformat(),
             "resets_in_seconds": max(0, int((reset - now).total_seconds())),
-            "resets_at_dubai": reset.astimezone(DUBAI).strftime("%I:%M %p").lstrip("0"),
+            "resets_at_local": reset.astimezone(zone.current()).strftime("%I:%M %p").lstrip("0"),
         },
         "days": [{"date": d.isoformat(), "calls": calls[d], "failed": failed[d]} for d in days],
         "last_error": last_error,
@@ -57,14 +59,18 @@ def usage_summary(rows: list[dict[str, Any]], now: datetime, *, rpd: int, rpm: i
 
 
 @router.get("/usage")
-def ai_usage(_user: str = Depends(require_user)) -> dict[str, Any]:
-    """The usage meter ("47/200 today, resets in 6h") and the last 7 days, straight from ai_usage."""
+def ai_usage(person: Person = Depends(require_user)) -> dict[str, Any]:
+    """The usage meter ("47/200 today, resets in 6h") and the last 7 days, straight from ai_usage. The quota is the
+    owner's: anybody else has no AI, sees no numbers of it, and is told how many mails are waiting."""
     s = get_settings()
     now = datetime.now(timezone.utc)
     first_day = la_date(now) - timedelta(days=DAYS - 1)
     since = datetime.combine(first_day, dtime.min, tzinfo=LA).astimezone(timezone.utc)
-    rows = SupabaseUsage(get_client()).calls_since(since)
-    limiter = process_limiter(s)
-    return usage_summary(
-        rows, now, rpd=limiter.rpd, rpm=limiter.rpm, model=s.gemini_model, configured=bool(s.gemini_api_key.strip()) and limiter.rpd > 0
-    )
+    client = user_db(person)
+    rows = SupabaseUsage(client).calls_since(since)
+    available, rpd, rpm = available_to(s, person), 0, 0
+    if person.is_owner:
+        limiter = process_limiter(s, person.id)
+        rpd, rpm = limiter.rpd, limiter.rpm
+    out = usage_summary(rows, now, rpd=rpd, rpm=rpm, model=s.gemini_model, configured=available)
+    return {**out, "available": available, "waiting": emails_repo.count_pending(client)}

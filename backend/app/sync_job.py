@@ -5,7 +5,7 @@ that proxy is not guaranteed. A job also finishes when the tab is closed. The jo
 sync always produced (start, listed, progress, ai_wait / ai_resume, warning, busy, error, stopped, done) and keeps the latest
 state, so the page still shows progress, the rate-limit pause ("resuming in 0:42") and errors.
 
-Jobs live in this process's memory, one per key ("owner" for the real app, the visitor id in the demo). A restart
+Jobs live in this process's memory, one per key (the user id in the real app, the visitor id in the demo). A restart
 loses the job; the next sync picks up where the last one stopped (the sync itself is resumable and idempotent).
 """
 from __future__ import annotations
@@ -20,7 +20,6 @@ from . import logs
 from .sync_gate import SyncStopped
 
 KEEP_FINISHED = timedelta(hours=1)
-OWNER = "owner"
 
 
 def _now() -> datetime:
@@ -34,6 +33,7 @@ class Job:
         self.started_at = _now()
         self.finished_at: datetime | None = None
         self.first_run = False
+        self.queued = False  # waiting for its turn (see sync_turns)
         self.progress: dict[str, int] | None = None
         self.ai_wait: tuple[float, str] | None = None  # (monotonic deadline, reason)
         self.warning: str | None = None
@@ -43,6 +43,7 @@ class Job:
 
     def apply(self, ev: dict[str, Any]) -> None:
         t = ev.get("type")
+        self.queued = t == "queued"
         if t == "start":
             self.first_run = bool(ev.get("first_run"))
         elif t == "listed":
@@ -70,7 +71,7 @@ class Job:
         return {
             "id": self.id, "running": self.running, "started_at": self.started_at.isoformat(),
             "finished_at": self.finished_at.isoformat() if self.finished_at else None, "first_run": self.first_run,
-            "progress": self.progress, "ai_wait": wait, "warning": self.warning, "error": self.error,
+            "queued": self.queued and self.running, "progress": self.progress, "ai_wait": wait, "warning": self.warning, "error": self.error,
             "summary": self.summary, "away": self.away,
         }
 
@@ -127,7 +128,7 @@ class Jobs:
                 job.running = False
 
         if background:
-            threading.Thread(target=run, name=f"sync-{key[:12]}", daemon=True).start()
+            threading.Thread(target=run, name="sync", daemon=True).start()  # a thread name can reach a log
         else:
             run()
         return job, True

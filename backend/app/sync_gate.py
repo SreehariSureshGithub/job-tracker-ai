@@ -7,6 +7,7 @@ written after a disconnect. Only this process's syncs can be reached; one elsewh
 """
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -83,7 +84,23 @@ class Gated:
         return gated
 
 
-# ---- the syncs running now, by job key -----------------------------------------------------------------------------
+class KeyedLocks:
+    """One lock per key (a user id), so that one person's work never waits for another's. A lock is kept only while
+    somebody holds a reference to it."""
+
+    def __init__(self) -> None:
+        self._locks: "weakref.WeakValueDictionary[str | None, Any]" = weakref.WeakValueDictionary()
+        self._guard = threading.Lock()
+
+    def get(self, key: str | None):
+        with self._guard:
+            lock = self._locks.get(key)
+            if lock is None:
+                lock = self._locks[key] = threading.Lock()
+            return lock
+
+
+# ---- the syncs running now, by job key (the user id) ---------------------------------------------------------------
 
 _lock = threading.Lock()
 _running: dict[str, list[Gate]] = {}

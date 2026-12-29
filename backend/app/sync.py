@@ -12,19 +12,17 @@ Guarantees:
 - Never fails because of AI: a complete template never reaches it, and unsure mail waits as 'pending' without it.
 - Writes to `applications` go only through applications_repo (always `updated_by='app'`, updates
   optimistic-concurrency checked). A lost race becomes a `conflict` review item.
-- With a `gate` (sync_gate.py), a disconnect stops the run between two mails: what is written is whole, nothing is written
-  afterwards and the cursor stays where it was.
+- With a `gate` (sync_gate.py), a disconnect or a block stops the run between two mails: what is written is whole, nothing
+  is written afterwards and the cursor stays where it was.
+- Everything is one person's: the store, and the lock that lets only one sync of theirs run at a time.
 """
-import threading
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator, Protocol
-from zoneinfo import ZoneInfo
+from typing import Any, Callable, Iterator, Protocol
 
-from . import applications_repo, emails_repo, folding, gmail_link, state_repo
+from . import applications_repo, emails_repo, folding, gmail_link, state_repo, zone
 from .ai import AiService
 from .classifier import Classification, classify
-from .constants import DISPLAY_TZ
 from .filing import Filed, distinct_jobs, file_mail, job_key, template_summary
 from .gemini import AiResult
 from .gmail import MailBody, MailMeta, RateLimited
@@ -33,13 +31,12 @@ from .mail_text import clean_body, mask_codes, summarize
 from .matcher import Index, build_index, domain_of, is_platform_sender, match_email, prefilter, split_from
 from .noise import is_delivery_notice
 from .outbound import finalize_follow_ups, process_outbound
-from .sync_gate import Gate, Gated, SyncStopped, stopped_event
+from .sync_gate import Gate, Gated, KeyedLocks, SyncStopped, stopped_event
 
 BACKLOG_LIMIT = 150  # stored 'pending' e-mails looked at per sync
 CHUNK = 40  # emails fetched, processed and committed per round: bounded memory, resumable after a stop
 OVERLAP = timedelta(hours=6)  # re-scan a little before the last sync; dedup makes it free
 MAX_AWAY_ITEMS = 100
-_TZ = ZoneInfo(DISPLAY_TZ)
 
 KEY_LAST_SYNC = "last_sync_at"
 KEY_HISTORY = "last_history_id"
@@ -47,11 +44,11 @@ KEY_AWAY = "away_digest"
 KEY_SENT_BACKFILL = "sent_backfill_done"  # set once the one-time sent-mail backfill has completed cleanly
 KEY_FU_DIRTY = "followups_dirty"  # applications whose follow-ups still need counting after an unclean run
 
-_lock = threading.Lock()
+_locks = KeyedLocks()  # by user id
 
 
-def is_running() -> bool:
-    return _lock.locked()
+def is_running(user_id: str | None) -> bool:
+    return _locks.get(user_id).locked()
 
 
 # ---- storage seam ----------------------------------------------------------------------------------------------
@@ -92,6 +89,7 @@ STORE_WRITES = ("set_state", "insert_email", "create_review_item", "update_app",
 class SupabaseStore:
     def __init__(self, client):
         self.c = client
+        self.user_id = getattr(client, "user_id", None)  # whose data this is
 
     def fetch_apps(self):
         return applications_repo.fetch_all_applications(self.c)
@@ -173,7 +171,7 @@ def compute_since(apps: list[dict[str, Any]], last_sync_iso: str | None, now: da
         return datetime.fromisoformat(last_sync_iso) - OVERLAP, False
     dates = [a["date_applied"] for a in apps if a.get("date_applied")]
     if dates:
-        first = datetime.fromisoformat(min(dates)).replace(tzinfo=_TZ)
+        first = datetime.fromisoformat(min(dates)).replace(tzinfo=zone.current())
         return first.astimezone(timezone.utc), True
     return now - timedelta(days=14), True
 
@@ -350,9 +348,12 @@ def run_sync(
     now: datetime | None = None,
     ai: AiService | None = None,
     gate: Gate | None = None,
+    allowed: Callable[[], bool] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Yield progress events: start, listed, progress..., done | error | stopped. Only one run at a time."""
-    if not _lock.acquire(blocking=False):
+    """Yield progress events: start, listed, progress..., done | error | stopped. Only one run of a person at a time.
+    `allowed` says whether they may still be synced; it is asked with every look at the connection."""
+    lock = _locks.get(getattr(store, "user_id", None))
+    if not lock.acquire(blocking=False):
         yield {"type": "busy", "message": "A sync is already running."}
         return
     usage = getattr(ai, "usage", None)
@@ -362,7 +363,7 @@ def run_sync(
             store = Gated(store, gate, STORE_WRITES)
             if ai is not None:
                 ai.usage = Gated(usage, gate, ("log",))
-        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate)
+        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate, allowed)
     except SyncStopped:
         stopped = True
     except Exception:
@@ -372,22 +373,24 @@ def run_sync(
     finally:
         if gate is not None and ai is not None:
             ai.usage = usage
-        _lock.release()
+        lock.release()
     if stopped:
         yield stopped_event()
 
 
 def _run(
-    store: Store, source, own_address: str | None, now: datetime, ai: AiService | None = None, gate: Gate | None = None
+    store: Store, source, own_address: str | None, now: datetime, ai: AiService | None = None, gate: Gate | None = None,
+    allowed: Callable[[], bool] | None = None,
 ) -> Iterator[dict[str, Any]]:
     unit = gate.unit if gate is not None else nullcontext
     connection = store.get_state(gmail_link.KEY)
 
     def still_connected() -> None:
-        """A disconnect in this process has stopped the gate; one in another shows only in the connection record."""
+        """A disconnect or block in this process has stopped the gate; one in another shows only in the database."""
         if gate is None:
             return
-        if gate.stopped or gmail_link.replaced(connection, store.get_state(gmail_link.KEY)):
+        if (gate.stopped or (allowed is not None and not allowed())
+                or gmail_link.replaced(connection, store.get_state(gmail_link.KEY))):
             gate.stopped = True
             raise SyncStopped
 
