@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-export type SettingsSection = "account" | "appearance" | "gmail" | "ai";
+export type SettingsSection = "account" | "appearance" | "gmail" | "ai" | "people";
 
 export const SettingsContext = createContext<{ open: (section?: SettingsSection, gmailNotice?: string) => void } | null>(null);
 

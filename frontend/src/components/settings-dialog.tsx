@@ -2,26 +2,37 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useMemo, useState } from "react";
-import { Mail, Palette, Sparkles, UserRound, X } from "lucide-react";
+import { Mail, Palette, Sparkles, UserRound, UsersRound, X } from "lucide-react";
 
 import { AiUsageCard } from "@/components/ai-usage-card";
+import { useUser } from "@/components/auth-gate";
+import { PeopleSection } from "@/components/people-card";
 import { SettingsContext, type SettingsSection } from "@/components/settings-context";
 import { AccountSection, AppearanceSection, GmailCard } from "@/components/settings-view";
+import { TimeZoneSection } from "@/components/time-zone-card";
 import { DEMO } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
-// `short` is the phone tab label (four equal columns, icon above the label).
+// `short` is the phone tab label (equal columns, icon above the label).
 const SECTIONS: { id: SettingsSection; label: string; short: string; icon: React.ElementType }[] = [
   { id: "account", label: "Account", short: "Account", icon: UserRound },
   { id: "appearance", label: "Appearance", short: "Theme", icon: Palette },
   { id: "gmail", label: "Gmail", short: "Gmail", icon: Mail },
   { id: "ai", label: "AI usage", short: "AI", icon: Sparkles },
+  { id: "people", label: "People", short: "People", icon: UsersRound }, // the owner only
 ];
 
 function Body({ section, notice, clearNotice }: { section: SettingsSection; notice: string | null; clearNotice: () => void }) {
-  if (section === "account") return <AccountSection />;
+  if (section === "account")
+    return (
+      <>
+        <AccountSection />
+        <TimeZoneSection />
+      </>
+    );
   if (section === "appearance") return <AppearanceSection />;
   if (section === "gmail") return <GmailCard notice={notice} clearNotice={clearNotice} />;
+  if (section === "people") return <PeopleSection />;
   return <AiUsageCard />;
 }
 
@@ -40,7 +51,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }),
     [],
   );
-  const current = SECTIONS.find((s) => s.id === section)!;
+  const user = useUser();
+  // no People in the demo, for a member, or with a backend from before separate accounts (it sends no role)
+  const sections = SECTIONS.filter((s) => s.id !== "people" || (!DEMO && user?.role === "owner"));
+  const current = sections.find((s) => s.id === section) ?? sections[0];
 
   return (
     <SettingsContext.Provider value={value}>
@@ -57,21 +71,21 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             {/* section list: a column on laptops, a scrolling row on phones */}
             <nav aria-label="Settings sections" className="shrink-0 border-b bg-sidebar p-2 md:w-52 md:border-b-0 md:border-r md:p-3">
               <DialogPrimitive.Title className="hidden px-2 pb-3 pt-1 text-base font-semibold tracking-tight md:block">Settings</DialogPrimitive.Title>
-              <div className="grid grid-cols-4 gap-1 md:grid-cols-1">
-                {SECTIONS.map(({ id, label, short, icon: Icon }) => (
+              <div className="grid auto-cols-fr grid-flow-col gap-1 md:grid-flow-row">
+                {sections.map(({ id, label, short, icon: Icon }) => (
                   <button
                     key={id}
                     type="button"
-                    aria-current={section === id ? "page" : undefined}
+                    aria-current={current.id === id ? "page" : undefined}
                     aria-label={label}
                     onClick={() => setSection(id)}
                     className={cn(
                       "flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 text-[0.6875rem] text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent",
                       "md:min-h-9 md:flex-row md:justify-start md:gap-2.5 md:px-2.5 md:text-sm",
-                      section === id && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+                      current.id === id && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
                     )}
                   >
-                    <Icon className={cn("size-4 shrink-0", section === id ? "text-primary" : "text-muted-foreground")} />
+                    <Icon className={cn("size-4 shrink-0", current.id === id ? "text-primary" : "text-muted-foreground")} />
                     <span className="max-w-full truncate md:hidden">{short}</span>
                     <span className="hidden md:inline">{label}</span>
                   </button>
@@ -89,8 +103,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 </DialogPrimitive.Close>
               </div>
               <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
-                <Body section={section} notice={notice} clearNotice={() => setNotice(null)} />
-                {section === "account" && (
+                <Body section={current.id} notice={notice} clearNotice={() => setNotice(null)} />
+                {current.id === "account" && (
                   <p className="meta">
                     {DEMO ? "This is the demo: invented data, no Gmail, no AI calls." : "Thresholds and CSV export arrive in later steps."}
                   </p>
