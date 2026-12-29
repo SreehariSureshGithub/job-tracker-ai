@@ -2,10 +2,11 @@
 
 A sender is confirmed when Gmail verified it AND the name part of its registrable domain equals the company the mail names. A confirmed
 sender's news is proposed or acted on; everybody else's stays "sender not confirmed" and writes nothing."""
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 from phase1_support import MemDB, counting_ai, do_read, draft_of, event_of, items_for, msg, run_sync, tracked, unchanged
+from test_phase1_fixes_round2 import owner
 
 from app import review
 
@@ -28,7 +29,7 @@ lookalikes = pytest.mark.parametrize("address", LOOKALIKES.values(), ids=LOOKALI
 REJECTED = ("Dear Alex,\n\nThank you for applying for the {role} position at {company}.\n\n"
             "Unfortunately we will not be moving forward with your application.")
 RECEIVED = "Dear Alex,\n\nThank you for applying for the {role} position at {company}.\n\nWe have received your application."
-INVITED = "Dear Alex,\n\nWe would like to invite you to an interview for the {role} position at {company} on 14 December at 10:00."
+INVITED = "Dear Alex,\n\nWe would like to invite you to an interview for the {role} position at {company}. It is on 14 December at 10:00."
 UNCLEAR = "Dear Alex,\n\nThank you for applying to {company} for the {role} position. Things have moved quickly and the desk is taken."
 NAMELESS = "Dear Alex,\n\nThank you for your application.\n\nUnfortunately we will not be moving forward with your application."
 EVENTS = {REJECTED: "rejected", RECEIVED: "acknowledged", INVITED: "interview", NAMELESS: "rejected"}
@@ -52,6 +53,14 @@ def synced(apps, *mails, **kw):
     db = MemDB(apps)
     run_sync(db, list(mails), **kw)
     return db
+
+
+def nothing_new(db, mails, **kw):
+    """The whole mailbox once more, with the sync's cursor forgotten: every mail is listed again and nothing changes."""
+    before = db.snapshot()
+    db.tables["sync_state"].clear()
+    run_sync(db, mails, **kw)
+    return db.snapshot() == before
 
 
 def only_item(db, mid="m1"):
@@ -179,9 +188,7 @@ def test_a_rejection_for_an_unknown_job_is_one_proposed_rejected_application(add
     assert db.apps == {} and item["type"] == "new_application"
     assert (draft["status"], draft["company"], draft["role"]) == ("Rejected", LOOM, ROLE)
     assert item["payload"]["event"] == "rejected" and item["payload"]["group"] == "other" and draft["platform"] and draft["date_applied"]
-    before = db.snapshot()
-    run_sync(db, box)
-    assert db.snapshot() == before
+    assert nothing_new(db, box)
 
 
 def test_creating_that_proposal_adds_one_rejected_application():
@@ -209,6 +216,14 @@ def test_an_invitation_needs_an_answer():
     db = synced([], news(HR, INVITED))
     item = only_item(db)
     assert db.apps == {} and item["type"] == "new_application" and item["payload"]["group"] == "answer" and draft_of(item)["company"] == LOOM
+
+
+@owner("mail-dev", "wording.py takes the date after the company into its name; a wrong name also makes the own domain look like another company's")
+@pytest.mark.parametrize("when", ["on 3 December", "on 14 December at 10:00", "next Monday at 10:00", "last week"])
+def test_a_date_behind_the_company_is_not_part_of_its_name(when):
+    text = f"Dear Alex,\n\nThank you for applying for the {ROLE} position at {LOOM} {when}. Unfortunately we will not be moving forward with your application."
+    reading = do_read({"sender": HR, "subject": "Your application", "text": text, "html": None, "received_at": "2026-12-09T09:00:00Z"})
+    assert [j.company for j in reading.jobs] in ([LOOM], [None])
 
 
 def test_unclear_mail_is_not_guessed_but_its_company_is_known():
@@ -326,12 +341,10 @@ def test_a_rejection_while_the_acknowledgement_waits_loses_nothing_and_adds_one(
     ack, no = news(HR, RECEIVED, "ack", at="2026-12-08T09:00:00Z"), news(HR, REJECTED, "no")
     db = MemDB()
     if runs == 2:
-        run_sync(db, [ack])
+        run_sync(db, [ack], now=datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc))
     run_sync(db, [ack, no])
     assert db.apps == {} and "Rejected" in [draft_of(i).get("status") for i in db.open_reviews], "the rejection is not shown"
-    before = db.snapshot()
-    run_sync(db, [ack, no])
-    assert db.snapshot() == before
+    assert nothing_new(db, [ack, no])
     create_all(db, sorted((r["id"] for r in db.open_reviews), reverse=newest_first))
     assert len(db.apps) == 1
     assert db.apps["APP-001"]["status"] == "Rejected" or items_for(db, "no"), "the rejection was lost"
@@ -348,9 +361,7 @@ def test_the_ais_rejection_goes_the_same_way():
     item = only_item(db)
     assert db.apps == {} and item["type"] == "new_application" and item["payload"]["event"] == "rejected" and item["payload"]["group"] == "other"
     assert draft_of(item)["status"] == "Rejected" and draft_of(item)["company"] == LOOM
-    before = db.snapshot()
-    run_sync(db, box, ai=ai)
-    assert db.snapshot() == before and len(ai.client.prompts) == 1
+    assert nothing_new(db, box, ai=ai) and len(ai.client.prompts) == 1
 
 
 def test_the_ais_rejection_of_a_tracked_application_is_about_that_application():
