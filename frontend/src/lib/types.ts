@@ -159,6 +159,15 @@ export type SyncStatus = {
   last_error?: { at: string; message: string; error_id: string | null } | null;
   away: AwayItem[];
   job?: SyncJob | null;
+  /** absent on a backend that cannot disconnect Gmail yet */
+  gmail?: SyncGmail;
+};
+
+export type SyncGmail = {
+  state: "connected" | "disconnected" | "not_connected";
+  since: string | null;
+  /** connected again, and the sync that catches up has not finished yet */
+  first_sync_pending: boolean;
 };
 
 export type ReviewType = "unmatched_email" | "blocked_status_change" | "conflict" | "new_application";
@@ -229,6 +238,8 @@ export type ReviewEmailText = {
   received_at: string | null;
   text: string;
   source: "gmail" | "summary";
+  /** false: disconnected, so only the summary is there */
+  gmail_connected?: boolean;
 };
 
 export type BulkResult = {

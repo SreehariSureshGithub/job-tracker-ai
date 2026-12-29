@@ -32,7 +32,8 @@ export function ReviewEmailPanel({ item }: { item: ReviewItem }) {
   const at = mail?.received_at ?? item.email?.received_at;
   // if the request itself failed, the summary the list already holds is still worth showing
   const text = mail ? mail.text : failed ? (item.email?.summary ?? item.payload.summary ?? "") : null;
-  const summaryOnly = failed || mail?.source === "summary";
+  const disconnected = mail?.gmail_connected === false;
+  const summaryOnly = !disconnected && (failed || mail?.source === "summary");
 
   return (
     <section aria-label="The e-mail" className="rounded-lg border bg-muted/40">
@@ -55,6 +56,9 @@ export function ReviewEmailPanel({ item }: { item: ReviewItem }) {
             {at ? ` · ${formatDateTime(at)}` : ""}
           </div>
         </div>
+        {disconnected && (
+          <p className="rounded-md bg-muted px-2 py-1.5 text-xs">Gmail is not connected, so this is the stored summary.</p>
+        )}
         {summaryOnly && (
           <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-900 dark:text-amber-200">
             Only the stored summary is available, not the full e-mail.
