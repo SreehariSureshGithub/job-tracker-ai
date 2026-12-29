@@ -28,13 +28,11 @@ Nothing is ever deleted; a resolved item keeps its payload with status approved 
 """
 from datetime import date, datetime
 from typing import Any, Protocol
-from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
-from . import applications_repo, emails_repo, logs
+from . import applications_repo, emails_repo, logs, zone
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
-from .constants import DISPLAY_TZ
 from .mail_text import mask_codes
 from .matcher import (
     SAME, app_requisitions, compare_company, compare_role, confirms, other_number, other_posting, posting_to_fill,
@@ -48,7 +46,6 @@ ACTIONS = ("approve", "reassign", "dismiss")
 BULK_ACTIONS = ("create", "dismiss")
 GROUPS = ("answer", "duplicate", "unconfirmed", "other")
 _DRAFT_FIELDS = ("company", "role", "location", "platform", "job_ref", "contact", "status", "date_applied")
-_TZ = ZoneInfo(DISPLAY_TZ)
 
 
 class ReviewError(Exception):
@@ -127,7 +124,7 @@ def _write(store: Store, app: dict[str, Any], changes: dict[str, Any]) -> dict[s
 
 
 def _local_date(ts: str | None):
-    return datetime.fromisoformat(str(ts)).astimezone(_TZ).date() if ts else None
+    return datetime.fromisoformat(str(ts)).astimezone(zone.current()).date() if ts else None
 
 
 def attach_changes(app: dict[str, Any], email: dict[str, Any] | None, suggested_status: str | None = None) -> dict[str, Any]:

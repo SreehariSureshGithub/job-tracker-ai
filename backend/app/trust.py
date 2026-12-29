@@ -16,15 +16,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
-from .constants import DISPLAY_TZ
+from . import zone
 from .matcher import (
     GENERIC_MAIL_DOMAINS, domain_label, domain_of, is_placeholder_company, is_platform_sender, label_names, norm_company,
     split_from,
 )
 
-_TZ = ZoneInfo(DISPLAY_TZ)
 _RESULT = re.compile(r"\b(dmarc|dkim|spf)=([a-z]+)\b([^;]*)", re.I)
 _PROP = re.compile(r"\b(header\.from|header\.d|header\.i|smtp\.mailfrom)=([^\s;()]+)", re.I)
 
@@ -122,4 +120,5 @@ def _date_is_written(day, received_local, text: str) -> bool:
 def interview_time_is_plausible(when: datetime, received_at: datetime, text: str) -> bool:
     if not (received_at - timedelta(days=1) <= when <= received_at + timedelta(days=180)):
         return False
-    return _date_is_written(when.astimezone(_TZ).date(), received_at.astimezone(_TZ).date(), text or "")
+    tz = zone.current()
+    return _date_is_written(when.astimezone(tz).date(), received_at.astimezone(tz).date(), text or "")

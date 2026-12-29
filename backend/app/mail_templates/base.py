@@ -8,12 +8,9 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html.parser import HTMLParser
-from zoneinfo import ZoneInfo
 
-from ..constants import DISPLAY_TZ
+from .. import zone
 from ..mail_text import Visibility
-
-_TZ = ZoneInfo(DISPLAY_TZ)
 
 
 @dataclass
@@ -60,7 +57,7 @@ class Mail:
 
     @property
     def received_on(self) -> date | None:
-        return self.received_at.astimezone(_TZ).date() if self.received_at else None
+        return self.received_at.astimezone(zone.current()).date() if self.received_at else None
 
 
 def ignored(template: str) -> Extraction:

@@ -3,15 +3,15 @@ import re
 from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from .constants import DISPLAY_TZ, STATUS_RANK
+from . import zone
+from .constants import STATUS_RANK
 
 WAITING = "Waiting for Reply"
 
 
 def today_local() -> date:
-    return datetime.now(ZoneInfo(DISPLAY_TZ)).date()
+    return datetime.now(zone.current()).date()
 
 
 def _d(value: Any) -> date | None:

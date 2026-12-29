@@ -16,12 +16,10 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from . import folding
+from . import folding, zone
 from .ai import AiResult
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification, asking_sentence
-from .constants import DISPLAY_TZ
 from .emails_repo import item_message_id
 from .gmail import MailMeta
 from .intake import ACTION_EVENTS, CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, stated_name
@@ -38,7 +36,6 @@ from .senders import sender_is_human
 from .status_rules import APPLY, REVIEW, decide_status, needs_status_actor
 from .trust import interview_time_is_plausible, own_domain_company, sender_verified
 
-_TZ = ZoneInfo(DISPLAY_TZ)
 LINKABLE = HUMAN_REPLY_CLASSES | {"Application Confirmation", "Auto-ack"}
 _CONFIRMING = ("Application Confirmation", "Auto-ack")
 _NEWS = ("Rejection", "Interview", "Assessment")  # what moves an application, so it has to be the right one
@@ -54,7 +51,7 @@ _NO_ROLE = "not stated in email"  # what a row holds when no e-mail named the ro
 
 
 def local_date(dt: datetime) -> date:
-    return dt.astimezone(_TZ).date()
+    return dt.astimezone(zone.current()).date()
 
 
 @dataclass

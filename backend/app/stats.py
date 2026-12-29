@@ -4,7 +4,7 @@ Definitions (until Gmail sync populates `emails`, replies are inferred from stat
 - replied   = a human has responded: Under Review, Moved to Next Stage, Interview Scheduled, Offer or Rejected.
               Waiting for Reply, Ghosted (explicit or computed) and Withdrawn do not count.
 - ghosted   = computed in logic.is_ghosted (Waiting for Reply with no reply for GHOSTED_AFTER_DAYS).
-- weeks     = Monday-start weeks in Dubai time.
+- weeks     = Monday-start weeks; `today` is in the person's own zone (app/zone.py).
 """
 from collections import Counter
 from datetime import date, timedelta

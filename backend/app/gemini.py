@@ -6,12 +6,11 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 import requests
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from .constants import DISPLAY_TZ
+from . import zone
 from .demo.guard import forbid_in_demo
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -71,7 +70,7 @@ class AiResult(BaseModel):
         return v
 
     def interview_at(self) -> datetime | None:
-        """The interview time as an aware datetime (a time without an offset is read as Dubai time), or None."""
+        """The interview time as an aware datetime (a time without an offset is read as local time), or None."""
         # A bare date ("2026-12-02") is not an interview time; storing it would invent midnight.
         if not self.interview_datetime or not re.search(r"\d{1,2}:\d{2}", self.interview_datetime):
             return None
@@ -79,7 +78,7 @@ class AiResult(BaseModel):
             dt = datetime.fromisoformat(self.interview_datetime.replace("Z", "+00:00"))
         except ValueError:
             return None
-        return dt if dt.tzinfo else dt.replace(tzinfo=ZoneInfo(DISPLAY_TZ))
+        return dt if dt.tzinfo else dt.replace(tzinfo=zone.current())
 
 
 def parse_result(text: str) -> AiResult:

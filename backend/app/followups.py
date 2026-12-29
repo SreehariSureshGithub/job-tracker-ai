@@ -3,8 +3,8 @@
 A follow-up is a message YOU sent
 - in the original application's thread: the thread of the first message you sent on one of the application's tracked
   threads (that message IS the application);
-- after the application: on a later Dubai-local day than the application e-mail (a second send minutes after it is a
-  correction or a re-attached CV, not a nudge);
+- after the application: on a later local day (app/zone.py) than the application e-mail (a second send
+  minutes after it is a correction or a re-attached CV, not a nudge);
 - before anyone else has written in that thread. The first incoming message in the thread, a reply or an automatic
   reply, closes the window: later sent mail is a conversation, not a follow-up. A delivery notice is not somebody
   writing: after a bounce or a delay you are still waiting.
@@ -20,12 +20,10 @@ the same follow-up in Supabase) cannot double count: the write is `follow_up_cou
 import re
 from datetime import date, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from .constants import DISPLAY_TZ
+from . import zone
 from .noise import is_bounce, is_delivery_notice
 
-_TZ = ZoneInfo(DISPLAY_TZ)
 _FORWARD = re.compile(r"^\s*(fwd?|fw)\s*:", re.I)  # "Fwd:", "FW:": passing the mail on, not nudging the employer
 
 
@@ -34,7 +32,7 @@ def _dt(v: Any) -> datetime:
 
 
 def sent_date(row: dict[str, Any]) -> date:
-    return _dt(row["received_at"]).astimezone(_TZ).date()
+    return _dt(row["received_at"]).astimezone(zone.current()).date()
 
 
 def _is_incoming(row: dict[str, Any]) -> bool:

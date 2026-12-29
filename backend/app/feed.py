@@ -13,10 +13,9 @@ new follow-up becomes due, never because one was dealt with.
 from datetime import date, datetime, timedelta, timezone  # noqa: F401 (timedelta used by the router)
 from email.utils import parseaddr
 from typing import Any
-from zoneinfo import ZoneInfo
 
+from . import zone
 from .actions import follow_ups_due
-from .constants import DISPLAY_TZ
 from .emails_repo import item_message_id
 from .logic import is_import_created
 from .senders import sender_is_human
@@ -25,7 +24,6 @@ from .textclean import tidy
 READ_KEY = "notifications_read"
 KEEP_READ_DAYS = 120
 RECENT_DAYS = 30
-_TZ = ZoneInfo(DISPLAY_TZ)
 CLOSED = {"Rejected", "Withdrawn"}
 _CLOSED = CLOSED
 _ACTION_CLASSES = {"Interview": "Interview invite", "Assessment": "Assessment to complete", "Recruiter Reply": "Recruiter replied"}
@@ -65,7 +63,7 @@ def closed_since(app: dict, status_log: list[dict], rejection_emails: list[dict]
     if logged:
         return max(logged)
     day = date.fromisoformat(str(app.get("last_update_date") or app["date_applied"])[:10])
-    return datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=_TZ)
+    return datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone.current())
 
 
 def build_notifications(
@@ -142,7 +140,7 @@ def build_notifications(
             "kind": "followup",
             "title": f"{len(due)} follow-up{'s' if len(due) != 1 else ''} due",
             "detail": f"Oldest: {due[0]['company']}, {due[0]['days_since']} days. {names}.",
-            "at": datetime.combine(newest, datetime.min.time(), tzinfo=_TZ).isoformat(),
+            "at": datetime.combine(newest, datetime.min.time(), tzinfo=zone.current()).isoformat(),
             "href": "/applications?due=followup",
             "app_code": None,
             "status": None,
