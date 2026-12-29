@@ -101,7 +101,7 @@ function Run({ run, compact, onNavigate }: { run: ActivityItem[]; compact: boole
   );
 }
 
-/** The feed itself: newest first, grouped by Dubai day, runs of the same change collapsed. */
+/** The feed itself: newest first, grouped by day, runs of the same change collapsed. */
 export function ActivityList({ compact = false, onNavigate }: { compact?: boolean; onNavigate?: () => void }) {
   const [items, setItems] = useState<ActivityItem[] | null>(null);
   const [next, setNext] = useState<string | null>(null);

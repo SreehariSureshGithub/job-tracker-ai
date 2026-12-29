@@ -5,7 +5,9 @@ import { createContext, useCallback, useContext, useMemo, useState } from "react
 import { toast } from "sonner";
 
 import { ApplicationForm, createPayload, type FormValues } from "@/components/application-form";
+import { useUser } from "@/components/auth-gate";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import type { Application } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -32,6 +34,7 @@ export function AddApplicationProvider({ children }: { children: React.ReactNode
   const [opts, setOpts] = useState<AddOptions>({});
   const [saving, setSaving] = useState(false);
   const router = useRouter();
+  const user = useUser(); // the form opens on "today", which needs the person's time zone
   const open = useCallback(() => {
     setOpts({});
     setOpen(true);
@@ -76,7 +79,8 @@ export function AddApplicationProvider({ children }: { children: React.ReactNode
             {/* stays in view while the form scrolls on a laptop */}
             {opts.aside && <div className="min-w-0 md:sticky md:top-0">{opts.aside}</div>}
             {/* remount on open so the form resets */}
-            {isOpen && (
+            {isOpen && !user && <Skeleton className="h-96 w-full" />}
+            {isOpen && user && (
               <ApplicationForm
                 mode="create"
                 prefill={opts.prefill}

@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ApiError, api } from "@/lib/api";
-import { formatDate, formatDateTime, tidy, todayLocal } from "@/lib/format";
+import { dayKey, formatDate, formatDateTime, tidy, todayLocal } from "@/lib/format";
 import type { Actor, Application, TimelineEvent } from "@/lib/types";
 
 const ACTOR: Record<Actor, { icon: string; label: string }> = {
@@ -238,7 +238,7 @@ export function ApplicationDetail() {
           <div>
             <dt className="meta">Last changed</dt>
             <dd className="font-medium">
-              {changedBy.icon} {changedBy.label} <span className="font-normal text-muted-foreground">· {formatDate(app.updated_at.slice(0, 10))}</span>
+              {changedBy.icon} {changedBy.label} <span className="font-normal text-muted-foreground">· {formatDate(dayKey(app.updated_at))}</span>
             </dd>
           </div>
         </dl>

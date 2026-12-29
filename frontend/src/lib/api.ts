@@ -3,6 +3,7 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000
 import { authReady } from "@/lib/auth-ready";
 import { backendUp, isBackendUp, markBackendUp, noteApiResponse, trackRequest } from "@/lib/backend-status";
 import { demoHeaders } from "@/lib/demo";
+import { leavePage, personHeaders } from "@/lib/session";
 
 export class ApiError extends Error {
   constructor(
@@ -43,11 +44,13 @@ async function request<T>(
 ): Promise<T> {
   // Everything except the auth endpoints themselves waits for the session check (see auth-ready.ts).
   if (!path.startsWith("/auth/")) await authReady;
+  // Who the page belongs to goes with every data request, and with the one change made under /auth.
+  const person = !path.startsWith("/auth/") || opts.method === "PATCH" ? personHeaders() : {};
   const send = () =>
     fetch(`${API_URL}${path}${qs(opts.query)}`, {
       method: opts.method ?? "GET",
       credentials: "include",
-      headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...demoHeaders() },
+      headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...demoHeaders(), ...person },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: opts.signal,
     });
@@ -68,11 +71,12 @@ async function request<T>(
   if (res.status < 500) markBackendUp();
   noteApiResponse();
   if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/me") && !window.location.pathname.startsWith("/login")) {
-    window.location.replace("/login"); // session expired: hard redirect clears all client state
+    leavePage("/login"); // session expired
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const detail = body.detail;
+    if (detail?.code === "other_person") leavePage("/");
     let message = `Request failed (${res.status})`;
     if (typeof detail === "string") message = detail;
     else if (detail?.message) message = detail.message;

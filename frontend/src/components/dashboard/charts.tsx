@@ -4,6 +4,7 @@ import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, 
 
 import { ChartCard, ChartTooltip } from "@/components/dashboard/chart-card";
 import { repliesSummary } from "@/components/dashboard/replies";
+import { zoneLabel } from "@/lib/format";
 
 export type ChartsData = {
   per_week: { week_start: string; count: number }[];
@@ -26,7 +27,7 @@ export function WeeklyChart({ data }: { data: ChartsData["per_week"] }) {
   return (
     <ChartCard
       title="Applications per week"
-      description="Weeks start on Monday (Dubai time)"
+      description={`Weeks start on Monday (${zoneLabel()})`}
       table={{ columns: ["Week of", "Applications"], rows: data.map((d) => [short(d.week_start), d.count]) }}
     >
       <div className="h-64" role="img" aria-label="Column chart of applications sent per week">

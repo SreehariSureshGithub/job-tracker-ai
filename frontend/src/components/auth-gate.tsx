@@ -1,23 +1,58 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 
 import { ApiError, api } from "@/lib/api";
 import { markAuthReady } from "@/lib/auth-ready";
-
-export type User = { email: string; name: string | null; picture?: string | null };
+import { DEMO } from "@/lib/demo";
+import { type User, announceSessionChange, enterSession, leavePage, onSessionChange } from "@/lib/session";
 
 const UserCtx = createContext<User | null>(null);
 export const useUser = () => useContext(UserCtx);
 
 /** Ends the session on the server, then returns to the login page. */
 export function useSignOut() {
-  const router = useRouter();
   return async () => {
     await api("/auth/logout", { method: "POST" }).catch(() => {});
-    router.replace("/login");
+    announceSessionChange();
+    leavePage("/login");
   };
+}
+
+/**
+ * Somebody may sign out, or somebody else sign in, in another tab of this browser: ask again when another tab says so
+ * and whenever this one is looked at again.
+ */
+function useSamePersonCheck() {
+  useEffect(() => {
+    if (DEMO) return;
+    let asking = false;
+    const check = () => {
+      if (asking) return;
+      asking = true;
+      api<User>("/auth/me")
+        .then((u) => {
+          if (!enterSession(u)) leavePage("/");
+        })
+        .catch((e: Error) => {
+          if (e instanceof ApiError && e.status === 401) leavePage("/login");
+        })
+        .finally(() => {
+          asking = false;
+        });
+    };
+    const looked = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    const off = onSessionChange(check);
+    window.addEventListener("focus", looked);
+    document.addEventListener("visibilitychange", looked);
+    return () => {
+      off();
+      window.removeEventListener("focus", looked);
+      document.removeEventListener("visibilitychange", looked);
+    };
+  }, []);
 }
 
 /**
@@ -25,10 +60,10 @@ export function useSignOut() {
  * holds back all data requests until this check passes, and an invalid session redirects to /login.
  */
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busyUntil, setBusyUntil] = useState<number | null>(null);
+  useSamePersonCheck();
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -36,13 +71,15 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     const check = () =>
       api<User>("/auth/me")
         .then((u) => {
+          if (!enterSession(u)) return leavePage("/");
           setBusyUntil(null);
           setUser(u);
-          markAuthReady();
+          markAuthReady(); // only now: the zone and the person are known before the first data arrives
+          announceSessionChange();
         })
         .catch((e: Error) => {
           if (stopped) return;
-          if (e instanceof ApiError && e.status === 401) router.replace("/login");
+          if (e instanceof ApiError && e.status === 401) leavePage("/login");
           else if (e instanceof ApiError && e.status === 429) {
             // Rate limited (the public demo): wait as long as the server asks (at least 5 s, at most 2 min), then retry.
             const wait = Math.min(Math.max(e.retryAfter ?? 30, 5), 120) * 1000;
@@ -55,7 +92,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [router]);
+  }, []);
 
   if (busyUntil)
     return (
