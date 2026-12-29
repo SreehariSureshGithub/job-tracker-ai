@@ -2,7 +2,7 @@
 
 Why not a stream: the production frontend reaches the API through a Vercel rewrite, and a long-lived stream through
 that proxy is not guaranteed. A job also finishes when the tab is closed. The job consumes the same progress events the
-sync always produced (start, listed, progress, ai_wait / ai_resume, warning, busy, error, done) and keeps the latest
+sync always produced (start, listed, progress, ai_wait / ai_resume, warning, busy, error, stopped, done) and keeps the latest
 state, so the page still shows progress, the rate-limit pause ("resuming in 0:42") and errors.
 
 Jobs live in this process's memory, one per key ("owner" for the real app, the visitor id in the demo). A restart
@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 
 from . import logs
+from .sync_gate import SyncStopped
 
 KEEP_FINISHED = timedelta(hours=1)
 OWNER = "owner"
@@ -54,6 +55,8 @@ class Job:
             self.ai_wait = None
         elif t in ("warning", "busy"):
             self.warning = ev.get("message")
+        elif t == "stopped":  # Gmail was disconnected: nothing to report
+            self.warning = None
         elif t == "error":
             self.error = {"message": ev.get("message") or "Sync failed", "reconnect_required": bool(ev.get("reconnect_required"))}
         elif t == "done":
@@ -108,6 +111,8 @@ class Jobs:
                     job.apply(ev)
                     if ev.get("type") == "error" and on_error:
                         safely(on_error, job.error["message"], None)
+            except SyncStopped:  # nothing to record
+                pass
             except Exception as e:  # noqa: BLE001 - reported to the page and the log, never raised into a thread
                 eid = logs.failure("sync", e)
                 job.error = {"message": f"Sync failed ({type(e).__name__}, error {eid}).", "reconnect_required": False}
