@@ -2,7 +2,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from .. import people
 from ..auth import require_owner
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/people", tags=["people"], dependencies=[Depends(requ
 
 class InviteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str = Field(max_length=320)
+    email: str  # length and shape are checked by people.invite, so that the answer is a sentence
 
 
 def _made(change, *args: str) -> Any:
