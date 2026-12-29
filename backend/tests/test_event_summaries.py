@@ -1,4 +1,4 @@
-"""Ruling 48: a stored summary says what happened, not how the e-mail opens. Written from the ruling, before the implementation. Everything here is invented.
+"""Rulings 48 and 49: a stored summary says what happened, not how the e-mail opens. Written from the rulings, before the implementation. Everything here is invented.
 
 Every test runs the whole sync and looks at what was stored. `told` also checks that one text goes everywhere: the e-mail row, the application,
 the question on the review page and the "while you were away" line."""
@@ -8,6 +8,7 @@ import pytest
 from phase1_support import FIX, MAIL_AT, NOW, MemDB, counting_ai, do_read, draft_of, event_of, fixture_msg, items_for, msg, run_sync, substitute, tracked
 
 from app.classifier import asks_something
+from app.mail_templates.wording import role_and_company
 
 LOOM, FINCH, ROLE = "Tessera Loom", "Copperfinch", "Tidal Analyst"
 HR = "Ann Vale <ann.vale@tesseraloom.example>"
@@ -304,7 +305,7 @@ def test_undecided_mail_and_acknowledgements_keep_their_opening_sentences(text, 
     assert (db.emails["m1"]["summary"], db.emails["m1"]["summary_source"]) == (summary, source)
 
 
-@pytest.mark.parametrize("cls", ["Rejection", "Interview", "Recruiter Reply"])
+@pytest.mark.parametrize("cls", ["Interview", "Assessment", "Recruiter Reply"])  # a rejection: ruling 49a, below
 def test_the_ais_own_summary_is_kept(cls):
     db = MemDB([loom()])
     ai = counting_ai(cls, 0.95, "They wrote something the AI put in its own words.")
@@ -376,3 +377,133 @@ def test_only_the_words_changed():
     assert [a["status"] for a in db.apps.values()] == ["Rejected", "Under Review"]
     assert [(i["type"], i["app_code"], i["payload"]["group"]) for i in db.open_reviews] == [("unmatched_email", "APP-002", "answer")]
     assert (done["summary"]["status_changes"], done["summary"]["review_items"], done["summary"]["created"]) == (2, 1, 0)
+
+
+# ---- ruling 49a: the AI's rejection opens with our sentence --------------------------------------------------------------------
+
+TAKEN = "Things have moved quickly and the desk is taken."  # the rules leave this to the AI
+CLOSED = "The employer updated the application status to closed and not retained."  # an AI summary that does not say it
+
+
+def ai_told(text, summary=CLOSED, *, cls="Rejection", confidence=0.95, sender=HR, apps=(), thread="t1"):
+    assert reading_of(sender, "Your application", text, thread, apps).needs_ai, "fix the test"
+    db, ai = MemDB(apps), counting_ai(cls, confidence, summary)
+    done = run_sync(db, [msg("m1", sender, "Your application", text, thread=thread)], ai=ai)
+    assert len(ai.client.prompts) == 1 and db.emails["m1"]["summary_source"] == "ai"
+    return db, done
+
+
+@pytest.mark.parametrize("text,sender,apps,thread,want", [
+    (OPENING + TAKEN, HR, [loom()], "t1", REJECTED),
+    (NAMELESS + TAKEN, STRANGER, [loom()], "t1", REJECTED),
+    (NAMELESS + TAKEN + f"\n\nRegards,\nRecruiting\n{LOOM}", HR, [], "other", f"{LOOM} is not moving forward with your application."),
+    (NAMELESS + TAKEN, STRANGER, [], "other", "The employer is not moving forward with your application."),
+    (NAMELESS + f"The panel for {LOOM} met on Monday. " + TAKEN, STRANGER, [loom()], "other", "The employer is not moving forward with your application."),
+], ids=["named by the mail", "named by its application", "named by its own domain", "nobody", "only suggested"])
+def test_an_ai_rejection_opens_with_our_sentence(text, sender, apps, thread, want):
+    db, done = ai_told(HELLO + text, sender=sender, apps=apps, thread=thread)
+    assert one_text(db, done, "m1") == f"{want} {CLOSED}"
+
+
+def test_an_ai_rejection_is_cut_at_a_word():
+    long = "The employer wrote about its harbours and estuaries and the many people who measure them every day " * 4 + "at last."
+    db, done = ai_told(HELLO + OPENING + TAKEN, long, apps=[loom()])
+    said = one_text(db, done, "m1")  # checks the 280 too
+    rest = said.removeprefix(f"{REJECTED} ").rstrip("\u2026 ")
+    assert said.startswith(f"{REJECTED} ") and len(said) > 240 and long.startswith(rest) and long[len(rest)] == " "
+
+
+def test_an_ai_rejection_without_words_of_its_own_is_our_sentence_alone():
+    db, done = ai_told(HELLO + OPENING + TAKEN, "", apps=[loom()])
+    assert one_text(db, done, "m1") == REJECTED
+
+
+def test_a_code_in_the_ais_words_is_masked():
+    db, _ = ai_told(HELLO + OPENING + TAKEN, "They closed it. Your access code is 482913.", apps=[loom()])
+    assert db.emails["m1"]["summary"].startswith(f"{REJECTED} They closed it.") and "482913" not in db.dump()
+
+
+@pytest.mark.parametrize("cls,confidence", [("Rejection", 0.5), ("Rejection", 0.79), ("Auto-ack", 0.95), ("Irrelevant", 0.95)])
+def test_other_ai_answers_keep_their_own_words(cls, confidence):
+    db, _ = ai_told(HELLO + OPENING + TAKEN, cls=cls, confidence=confidence, apps=[loom()])
+    assert db.emails["m1"]["summary"] == CLOSED and db.apps["APP-001"]["status"] == "Waiting for Reply"
+
+
+# ---- ruling 49b: a newsletter mentioned in mail about your application ----------------------------------------------------------
+
+LIST = "We drew up a list of eight people to meet in January. Your name is not on that list this year.\n\n"
+NEWS = "Our newsletter tells you about talks and open days."
+ABOUT_YOURS = {
+    "your application": f"Thank you for your application to the {ROLE} position at {LOOM}.\n\n",
+    "you applied": f"In autumn you applied to {LOOM}.\n\n",
+    "your candidacy": "We have talked about your candidacy at length.\n\n",
+    "applying for": f"So many people were applying for the desk at {LOOM}.\n\n",
+    "applying to": f"So many people were applying to {LOOM}.\n\n",
+}
+
+
+def plain(sender, subject, text, on=False):
+    r = do_read({"sender": sender, "subject": subject, "text": text, "html": None, "received_at": MAIL_AT, "on_tracked_thread": on})
+    return r.classification.classification, r.needs_ai
+
+
+@pytest.mark.parametrize("opening", ABOUT_YOURS.values(), ids=ABOUT_YOURS)
+@pytest.mark.parametrize("on", [True, False], ids=["on the thread", "off the thread"])
+def test_a_newsletter_does_not_hide_mail_about_your_application(opening, on):
+    assert plain(HR, "News from us", HELLO + opening + LIST + NEWS, on) == ("Unknown", True)
+
+
+@pytest.mark.parametrize("thread", ["t1", "other"])
+def test_such_mail_waits_for_the_ai_and_is_a_rejection_when_it_says_so(thread):
+    text = HELLO + ABOUT_YOURS["your application"] + LIST + NEWS
+    db = MemDB([loom()])
+    run_sync(db, [msg("m1", HR, "Your application", text, thread=thread)])
+    row = db.emails["m1"]
+    assert (row["classification"], row["summary_source"]) == ("Unknown", "pending") and db.apps["APP-001"]["status"] == "Waiting for Reply"
+    assert thread == "t1" or items_for(db, "m1")  # nobody on the thread: it is shown, not hidden
+    db, done = ai_told(text, apps=[loom()], thread=thread)
+    assert one_text(db, done, "m1") == f"{REJECTED} {CLOSED}"
+
+
+@pytest.mark.parametrize("sender,subject,text", [
+    (HR, "News from the harbour", "Hello,\n\nOur newsletter tells you about talks and open days in our archive."),
+    ("Harbour News <newsletter@tesseraloom.example>", "Your application", ABOUT_YOURS["your application"] + LIST + NEWS),
+    ("Harbour News <hello@news.tesseraloom.example>", "Your application", ABOUT_YOURS["your application"] + LIST + NEWS),
+    (HR, "Applying to art schools", "Tips for applying to art schools. In this issue of our newsletter: our new course. Get 20% off when you enrol today."),
+    (HR, "Your weekly digest", ABOUT_YOURS["your application"] + NEWS),
+    (HR, "Job alert", ABOUT_YOURS["your application"] + NEWS),
+    (HR, "A word from us", ABOUT_YOURS["your application"] + "Recommended jobs are waiting for you. " + NEWS),
+    (HR, "A word from us", "Somebody viewed your profile after you applied."),
+], ids=["a real newsletter", "its mailer", "its domain", "an advert", "a digest", "a job alert", "recommended jobs", "a profile view"])
+def test_what_is_irrelevant_for_another_reason_stays_so(sender, subject, text):
+    assert plain(sender, subject, text) == ("Irrelevant", False)
+
+
+def test_a_newsletter_makes_nothing_a_rejection_or_an_acknowledgement():
+    for said, want in ((NO, "Rejection"), (YES, "Interview")):  # clear words decide as before
+        assert plain(HR, "Your application", HELLO + OPENING + said + "\n\n" + NEWS) == (want, False)
+
+
+# ---- ruling 49c: a day after "by", "before", "until" or "till" is not part of the company's name --------------------------------
+
+
+@pytest.mark.parametrize("word", ["by", "before", "until", "till"])
+@pytest.mark.parametrize("day", ["14 December 2026", "the 14th", "December 14", "14/12/2026", "Monday", "Friday at 10:00", "next Monday", "tomorrow"])
+def test_a_company_name_ends_before_its_deadline(word, day):
+    assert role_and_company(f"Thank you for applying to {LOOM} {word} {day}.")[1] == LOOM
+
+
+@pytest.mark.parametrize("name", ["Side by Side", "Made by May", "Step by Step Care", "Homes Before Dusk", "Until Monday Studio", "Day by Day", "Till & Sons",
+                                  "Before Breakfast"])
+def test_a_name_with_such_a_word_stays_whole(name):
+    assert role_and_company(f"Thank you for applying to {name}.")[1] == name
+
+
+def test_a_name_the_sender_carries_stays_whole():
+    said = "Thank you for applying to Ready by Monday."
+    assert role_and_company(said, "Ready by Monday <hr@readybymonday.example>")[1] == "Ready by Monday"
+
+
+def test_a_deadline_behind_the_company_is_not_in_the_summary():
+    text = HELLO + f"Please complete the online assessment for the {ROLE} position at {LOOM} by 14 December 2026."
+    assert told("assessment", text, apps=[loom()]) == f"{LOOM} invites you to an assessment for {ROLE}."
