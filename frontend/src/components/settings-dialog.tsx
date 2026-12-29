@@ -18,10 +18,10 @@ const SECTIONS: { id: SettingsSection; label: string; short: string; icon: React
   { id: "ai", label: "AI usage", short: "AI", icon: Sparkles },
 ];
 
-function Body({ section }: { section: SettingsSection }) {
+function Body({ section, notice, clearNotice }: { section: SettingsSection; notice: string | null; clearNotice: () => void }) {
   if (section === "account") return <AccountSection />;
   if (section === "appearance") return <AppearanceSection />;
-  if (section === "gmail") return <GmailCard />;
+  if (section === "gmail") return <GmailCard notice={notice} clearNotice={clearNotice} />;
   return <AiUsageCard />;
 }
 
@@ -29,10 +29,12 @@ function Body({ section }: { section: SettingsSection }) {
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>("account");
+  const [notice, setNotice] = useState<string | null>(null);
   const value = useMemo(
     () => ({
-      open: (s?: SettingsSection) => {
+      open: (s?: SettingsSection, gmailNotice?: string) => {
         if (s) setSection(s);
+        setNotice(gmailNotice ?? null);
         setOpen(true);
       },
     }),
@@ -87,7 +89,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 </DialogPrimitive.Close>
               </div>
               <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
-                <Body section={section} />
+                <Body section={section} notice={notice} clearNotice={() => setNotice(null)} />
                 {section === "account" && (
                   <p className="meta">
                     {DEMO ? "This is the demo: invented data, no Gmail, no AI calls." : "Thresholds and CSV export arrive in later steps."}
