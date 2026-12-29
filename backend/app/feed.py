@@ -200,6 +200,10 @@ def _log_event(a: dict, apps: dict[str, dict]) -> dict | None:
     if fu:
         return {**base, "kind": "edit", "title": f"Follow-up count corrected ({fu.get('from')} → {fu.get('to')})", "detail": None,
                 "group": "followup_corrected", "group_title": who + " corrected follow-up counts on {n} applications"}
+    if "repair" in ch:  # scripts/repair_apply.py: {"to": "<item key>: <reason>"}
+        reason = str(ch["repair"].get("to") or "").partition(": ")[2]
+        return {**base, "kind": "edit", "title": f"Repair: {reason}", "detail": None,
+                "group": f"repair:{reason}", "group_title": f"Repair: {reason} ({{n}} applications)"}
     fields = [f for f in ch if f not in _HIDDEN]
     if not fields:
         return None  # only bookkeeping (a thread linked): not worth a line in the feed

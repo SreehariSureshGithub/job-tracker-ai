@@ -2,3 +2,5 @@
 pytest==9.2.0
 httpx==0.28.1
 pip-audit==2.10.1  # dependency audit: python -m pip_audit -r requirements.txt
+# Scripts only (backend/scripts/repair_apply.py and its tests); the app does not import it.
+psycopg[binary]==3.3.11
