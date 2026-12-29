@@ -206,7 +206,6 @@ def test_a_sync_that_failed_before_the_disconnect_shows_nowhere(world):  # noqa:
     world.assert_calm(world.disconnect())
 
 
-@pytest.mark.xfail(strict=True, reason="answered with a 500 although the token is deleted and the permission withdrawn")
 def test_only_the_note_that_google_confirmed_cannot_be_written(world):  # noqa: F811
     world.connected()
     world.db.refuse(lambda st: st.op != "select" and any(r.get("key") == CONNECTION and r["value"].get("withdrawn") for r in rows_of(st)))

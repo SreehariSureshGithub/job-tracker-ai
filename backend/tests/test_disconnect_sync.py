@@ -357,7 +357,6 @@ def test_the_refusal_after_another_processs_disconnect_is_no_error(world):  # no
     world.assert_calm(world.gmail())
 
 
-@pytest.mark.xfail(strict=True, reason="recording a sync's error is not covered by the gate (sync._record_error)")
 def test_an_error_being_recorded_while_you_disconnect(world):  # noqa: F811
     """The sync has failed by itself; its error must not arrive after the disconnect, to be shown with the next connection."""
     ready(world)

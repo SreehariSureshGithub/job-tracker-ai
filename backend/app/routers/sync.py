@@ -1,4 +1,5 @@
 import re
+from contextlib import suppress
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
@@ -61,10 +62,12 @@ def _sync(gate: sync_gate.Gate) -> Iterator[dict[str, Any]]:
 def _record_error(message: str, error_id: str | None) -> None:
     logs.log.warning("sync ended with an error%s", f" [error {error_id}]" if error_id else "")
     client = get_client()
-    if gmail_link.state(client)[0] != gmail_link.CONNECTED:  # disconnected meanwhile: that is not an error
-        return
-    sync.SupabaseStore(client).set_state(
-        KEY_LAST_ERROR, {"at": datetime.now(timezone.utc).isoformat(), "message": message[:300], "error_id": error_id})
+    # Looked at and written as one unit: a disconnect waits for it, or has been read here or has stopped the gate.
+    with sync_gate.registered(OWNER) as gate, suppress(sync_gate.SyncStopped), gate.unit():
+        if gmail_link.state(client)[0] != gmail_link.CONNECTED:  # disconnected meanwhile: that is not an error
+            return
+        sync.SupabaseStore(client).set_state(KEY_LAST_ERROR, {
+            "at": datetime.now(timezone.utc).isoformat(), "message": message[:300], "error_id": error_id})
 
 
 def _record_success() -> None:

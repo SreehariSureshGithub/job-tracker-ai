@@ -18,5 +18,8 @@ def gmail_status(user: str = Depends(require_user)) -> dict:
 def disconnect(user: str = Depends(require_user)) -> dict:
     """Stop reading Gmail and withdraw the permission. The session, the applications and their history stay."""
     client, s = get_client(), get_settings()
-    gmail_link.disconnect(client, user, withdraw=lambda row: gmail_link.withdraw_at_google(row, s))
-    return gmail.status(client, s, user)
+    confirmed = gmail_link.disconnect(client, user, withdraw=lambda row: gmail_link.withdraw_at_google(row, s))
+    answer = gmail.status(client, s, user)
+    if confirmed and answer["state"] == gmail_link.DISCONNECTED:  # true even if it could not be noted
+        answer["withdrawn"] = True
+    return answer

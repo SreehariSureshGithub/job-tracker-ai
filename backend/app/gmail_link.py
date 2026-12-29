@@ -18,7 +18,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from . import crypto, oauth, state_repo, sync_gate
+from . import crypto, logs, oauth, state_repo, sync_gate
 from .config import Settings
 from .constants import DISPLAY_TZ
 from .logic import today_local
@@ -118,24 +118,26 @@ def refused_sync(client) -> dict[str, Any]:
 
 
 def connect(client, email: str, token_row: dict[str, Any]) -> None:
-    """Store a new connection. A reminder pause that is still running carries on until this connection's first sync."""
+    """Store a new connection. A reminder pause that is still running carries on until this connection's first sync.
+    A sync error from before goes: one recorded while a disconnect was under way must not come back with this one."""
     with _changing:
         old = record(client)
         rec = {"id": secrets.token_hex(8), "email": email, "connected_at": datetime.now(timezone.utc).isoformat()}
         if paused := _paused_on(client, old):
             rec["paused_on"] = paused
-        state_repo.set_states(client, {state_repo.TOKEN_KEY: token_row, KEY: rec})
+        state_repo.set_states(client, {state_repo.TOKEN_KEY: token_row, KEY: rec, state_repo.KEY_LAST_ERROR: {}})
 
 
 def disconnect(
     client, signed_in: str, *, withdraw: Callable[[dict[str, Any]], bool], sync_key: str = OWNER
-) -> None:
+) -> bool:
     """Forget the token, stop the running sync, then withdraw the permission: `withdraw(token row)` says whether Google
-    confirmed it. In this order nothing is left to use even if Google cannot be reached. A second call finds it done."""
+    confirmed it. In this order nothing is left to use even if Google cannot be reached. A second call finds it done.
+    True when Google confirmed it in this call."""
     with _changing:
         name, old = state(client)
         if name != CONNECTED:
-            return
+            return False
         token_row = state_repo.get_state(client, state_repo.TOKEN_KEY)
         rec = {
             **(old or {"id": secrets.token_hex(8)}),
@@ -146,8 +148,13 @@ def disconnect(
         }
         state_repo.set_states(client, {state_repo.TOKEN_KEY: {}, KEY: rec, state_repo.KEY_LAST_ERROR: {}})
         sync_gate.stop(sync_key)
-        if token_row and withdraw(token_row):
-            state_repo.set_state(client, KEY, {**rec, "withdrawn": True})
+        confirmed = bool(token_row) and withdraw(token_row)
+        if confirmed:
+            try:
+                state_repo.set_state(client, KEY, {**rec, "withdrawn": True})
+            except Exception as e:  # noqa: BLE001 - disconnected all the same; only the type and location are logged
+                logs.failure("noting that Google confirmed the withdrawal", e)
+        return confirmed
 
 
 def withdraw_at_google(token_row: dict[str, Any], s: Settings) -> bool:
