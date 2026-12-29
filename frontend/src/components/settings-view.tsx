@@ -248,7 +248,7 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
 
 export function AccountSection() {
   const user = useUser();
-  const signOut = useSignOut();
+  const { signOut, busy: signingOut } = useSignOut();
   const demo = useDemoReset();
   return (
     <section className="surface grid min-w-0 gap-3 p-4">
@@ -264,8 +264,8 @@ export function AccountSection() {
             Reset demo data
           </Button>
         ) : (
-          <Button variant="outline" size="sm" className="h-11 w-full shrink-0 sm:w-auto md:h-8" onClick={signOut}>
-            Sign out
+          <Button variant="outline" size="sm" className="h-11 w-full shrink-0 sm:w-auto md:h-8" disabled={signingOut} onClick={() => void signOut()}>
+            {signingOut ? "Signing out…" : "Sign out"}
           </Button>
         )}
       </div>

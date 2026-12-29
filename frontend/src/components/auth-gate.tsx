@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { ApiError, api } from "@/lib/api";
 import { markAuthReady } from "@/lib/auth-ready";
@@ -10,13 +11,28 @@ import { type User, announceSessionChange, enterSession, leavePage, onSessionCha
 const UserCtx = createContext<User | null>(null);
 export const useUser = () => useContext(UserCtx);
 
-/** Ends the session on the server, then returns to the login page. */
+/**
+ * Ends the session on the server, then returns to the login page. Signing out never looks done when it is not: unless
+ * the server says the session is over (or that there is none), the page stays and says so, as people walk away from a
+ * shared browser after this. `busy` stays on while the page is being left.
+ */
 export function useSignOut() {
-  return async () => {
-    await api("/auth/logout", { method: "POST" }).catch(() => {});
+  const [busy, setBusy] = useState(false);
+  async function signOut() {
+    setBusy(true);
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        toast.error("Could not sign you out. Check your connection and try again.", { id: "sign-out", duration: Infinity });
+        setBusy(false);
+        return;
+      }
+    }
     announceSessionChange();
     leavePage("/login");
-  };
+  }
+  return { signOut, busy };
 }
 
 /**

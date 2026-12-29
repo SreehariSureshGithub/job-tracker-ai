@@ -111,7 +111,7 @@ export function ThemeSwitch({ className }: { className?: string }) {
 /** The menu body, shared by the desktop popover and the mobile bottom sheet. */
 function MenuBody({ gmail, onNavigate }: { gmail: Gmail; onNavigate: () => void }) {
   const user = useUser();
-  const signOut = useSignOut();
+  const { signOut, busy: signingOut } = useSignOut();
   const demo = useDemoReset();
   const settings = useSettings();
   const itemCls = "flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none md:min-h-8";
@@ -161,8 +161,8 @@ function MenuBody({ gmail, onNavigate }: { gmail: Gmail; onNavigate: () => void 
           <RotateCcw className="size-4 text-muted-foreground" /> Reset demo data
         </button>
       ) : (
-        <button type="button" className={itemCls} onClick={() => void signOut()}>
-          <LogOut className="size-4 text-muted-foreground" /> Sign out
+        <button type="button" className={cn(itemCls, "disabled:opacity-60")} disabled={signingOut} onClick={() => void signOut()}>
+          <LogOut className="size-4 text-muted-foreground" /> {signingOut ? "Signing out…" : "Sign out"}
         </button>
       )}
       <p className="hidden px-2.5 pt-1 text-[0.6875rem] leading-relaxed text-muted-foreground md:block">
