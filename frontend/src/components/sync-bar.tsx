@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { RefreshCw, TriangleAlert, X } from "lucide-react";
+import { toast } from "sonner";
 
+import { useSettings } from "@/components/settings-context";
 import { useSync } from "@/components/sync-provider";
 import { buttonVariants } from "@/components/ui/button";
-import { API_URL } from "@/lib/api";
+import { connectUrl } from "@/lib/gmail-status";
 import { cn } from "@/lib/utils";
 
 export function timeAgo(iso: string, now: number): string {
@@ -59,8 +61,16 @@ function aiNote(summary: NonNullable<ReturnType<typeof useSync>["lastSummary"]>)
 /** Header control: sync state as one quiet line plus the Sync button (icon-only on phones). */
 export function SyncStatus() {
   const s = useSync();
+  const settings = useSettings();
+
+  async function sync() {
+    if (await s.syncNow()) return;
+    toast("Gmail is not connected.", { action: { label: "Open settings", onClick: () => settings.open("gmail") } });
+  }
+
   let text: React.ReactNode;
-  if (s.syncing && s.aiWait) text = <AiWaitText wait={s.aiWait} />;
+  if (s.offline) text = "Gmail not connected";
+  else if (s.syncing && s.aiWait) text = <AiWaitText wait={s.aiWait} />;
   else if (s.syncing)
     text = s.progress ? (s.progress.total === 0 ? "Nothing new" : `Syncing ${s.progress.done} of ${s.progress.total}`) : "Checking Gmail…";
   else if (s.error) text = s.error.reconnect ? "Gmail needs reconnecting" : "Sync problem";
@@ -70,7 +80,7 @@ export function SyncStatus() {
     <div className="flex min-w-0 items-center gap-1.5">
       <button
         type="button"
-        onClick={s.syncNow}
+        onClick={() => void sync()}
         disabled={s.syncing}
         aria-label={s.syncing ? "Syncing" : "Sync now"}
         title="Sync now"
@@ -91,14 +101,15 @@ export function SyncNotice() {
   const [hidden, setHidden] = useState<string | null>(null);
   let message: string | null = null;
   let tone: "error" | "warn" = "warn";
-  if (s.error) {
+  if (s.offline) message = null; // also nothing from an old sync's summary
+  else if (s.error) {
     tone = "error";
     message = s.error.reconnect ? "Gmail needs to be reconnected before the next sync." : `Sync problem: ${s.error.message}`;
   } else if (!s.syncing && s.warning) message = s.warning;
   else if (!s.syncing && s.lastSummary?.partial) message = "Gmail rate limit: the rest will sync next time.";
   else if (!s.syncing && s.lastSummary) message = aiNote(s.lastSummary);
   // on phones the header has no room for progress text, so show it here while syncing
-  const progress = s.syncing && s.progress && s.progress.total > 0 ? `Syncing ${s.progress.done} of ${s.progress.total} e-mails…` : null;
+  const progress = !s.offline && s.syncing && s.progress && s.progress.total > 0 ? `Syncing ${s.progress.done} of ${s.progress.total} e-mails…` : null;
 
   return (
     <>
@@ -114,7 +125,7 @@ export function SyncNotice() {
           <TriangleAlert className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1">{message}</span>
           {s.error?.reconnect && (
-            <a href={`${API_URL}/auth/login`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-11 bg-background md:h-7")}>
+            <a href={connectUrl(s.gmail)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-11 bg-background md:h-7")}>
               Reconnect Gmail
             </a>
           )}

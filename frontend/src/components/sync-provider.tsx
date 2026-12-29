@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { APPLICATIONS_CHANGED } from "@/components/add-application";
 import { ApiError, api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
-import type { AwayItem, SyncJob, SyncStatus, SyncSummary } from "@/lib/types";
+import { type GmailLink, gmailSyncFinished, notConnected, setGmailLink, useGmail } from "@/lib/gmail-status";
+import type { AwayItem, SyncGmail, SyncJob, SyncStatus, SyncSummary } from "@/lib/types";
 
 /** Opening the app syncs automatically unless the last successful sync was this recent. */
 const AUTO_SYNC_AFTER_MIN = 10;
@@ -25,7 +26,12 @@ export type SyncCtx = {
   warning: string | null;
   /** the AI limiter is pausing the sync: `seconds` left as of `at` (ms since epoch) */
   aiWait: { seconds: number; at: number; reason: "minute" | "retry" } | null;
-  syncNow: () => void;
+  /** null with a backend that cannot disconnect Gmail yet */
+  gmail: GmailLink | null;
+  /** disconnected or never connected: nothing to sync, and nothing to warn about */
+  offline: boolean;
+  /** resolves to false when the server answered that Gmail is not connected */
+  syncNow: () => Promise<boolean>;
 };
 
 const Ctx = createContext<SyncCtx | null>(null);
@@ -46,6 +52,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const watching = useRef<string | null>(null); // the job id being followed
   const handled = useRef<Set<string>>(new Set()); // finished jobs whose outcome has been shown
+  const catchingUp = useRef(false); // connected again, and reminders are held back until a sync runs through
   const [syncing, setSyncing] = useState(false);
   const [progress, setProgress] = useState<SyncCtx["progress"]>(null);
   const [firstRun, setFirstRun] = useState(false);
@@ -54,6 +61,14 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<SyncCtx["error"]>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [aiWait, setAiWait] = useState<SyncCtx["aiWait"]>(null);
+  const { link } = useGmail();
+  const offline = notConnected(link);
+  // what the page still holds from before a disconnect is dropped, so it does not come back after connecting again
+  if (offline && (error || warning || lastSummary)) {
+    setError(null);
+    setWarning(null);
+    setLastSummary(null);
+  }
 
   const celebrate = useCallback(
     (items: AwayItem[]) => {
@@ -87,7 +102,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (job.summary) {
           setLastSummary(job.summary);
           celebrate(job.away);
-          if (job.summary.applications_updated > 0) window.dispatchEvent(new Event(APPLICATIONS_CHANGED));
+          // after the catch-up sync, follow-ups and "Ghosted" move again even if no application changed
+          const resumed = gmailSyncFinished() || catchingUp.current;
+          catchingUp.current = false;
+          if (resumed || job.summary.applications_updated > 0) window.dispatchEvent(new Event(APPLICATIONS_CHANGED));
           window.dispatchEvent(new Event(REVIEW_CHANGED)); // the sync may have added review items
         }
       }
@@ -98,7 +116,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
   const applyStatus = useCallback((s: SyncStatus) => {
     setLastSyncAt(s.last_sync_at);
-    setLastSummary(s.last_summary);
+    setLastSummary(notConnected(s.gmail?.state) ? null : s.last_summary);
+    if (s.gmail) setGmailLink(s.gmail.state);
+    if (s.gmail?.first_sync_pending) catchingUp.current = true;
     return s;
   }, []);
 
@@ -123,6 +143,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           misses = 0;
           applyStatus(s);
           if (!s.job || s.job.id !== jobId) {
+            if (notConnected(s.gmail?.state)) return; // disconnected meanwhile: stopped, not interrupted
             setError({ message: "The sync was interrupted (the server restarted). It continues on the next sync.", reconnect: false });
             return;
           }
@@ -141,13 +162,18 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   );
 
   const run = useCallback(async () => {
-    if (watching.current) return;
+    if (watching.current) return true;
     setError(null);
     setWarning(null);
     setProgress(null);
     setSyncing(true);
     try {
-      const { job } = await api<{ started: boolean; job: SyncJob }>("/sync", { method: "POST" });
+      const { job, gmail } = await api<{ started: boolean; job: SyncJob; gmail?: SyncGmail }>("/sync", { method: "POST" });
+      if (gmail) setGmailLink(gmail.state);
+      if (notConnected(gmail?.state)) {
+        setSyncing(false);
+        return false;
+      }
       show(job);
       if (job.running) await follow(job.id);
       else setSyncing(false);
@@ -155,6 +181,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       setSyncing(false);
       setError({ message: e instanceof Error ? e.message : "Sync failed", reconnect: false });
     }
+    return true;
   }, [follow, show]);
 
   // On open: read the status; follow a sync that is already running, otherwise sync unless one ran recently.
@@ -163,13 +190,15 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       .then((s) => {
         applyStatus(s);
         if (s.job && !s.job.running) handled.current.add(s.job.id); // finished before this page opened
+        if (notConnected(s.gmail?.state)) return;
         if (s.last_error && !(s.job && s.job.running)) setError({ message: s.last_error.message, reconnect: false });
         if (s.job?.running) {
           show(s.job);
           return follow(s.job.id);
         }
         const stale = !s.last_sync_at || Date.now() - new Date(s.last_sync_at).getTime() > AUTO_SYNC_AFTER_MIN * 60_000;
-        if (!s.syncing && stale) return run();
+        // just connected again: catch up now, however recent the last sync was
+        if (!s.syncing && (stale || s.gmail?.first_sync_pending)) return run().then(() => {});
       })
       .catch(() => {});
   }, [applyStatus, follow, run, show]);
@@ -184,9 +213,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       error,
       warning,
       aiWait,
-      syncNow: () => void run(),
+      gmail: link,
+      offline,
+      syncNow: run,
     }),
-    [syncing, progress, firstRun, lastSyncAt, lastSummary, error, warning, aiWait, run],
+    [syncing, progress, firstRun, lastSyncAt, lastSummary, error, warning, aiWait, link, offline, run],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

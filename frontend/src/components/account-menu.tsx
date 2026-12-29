@@ -2,48 +2,32 @@
 
 import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
-import { ChevronsUpDown, LogOut, Monitor, Moon, RotateCcw, Settings, Sun } from "lucide-react";
+import { ChevronsUpDown, LogOut, Mail, Monitor, Moon, RotateCcw, Settings, Sun } from "lucide-react";
 
 import { useSignOut, useUser } from "@/components/auth-gate";
 import { useDemoReset } from "@/components/demo-banner";
 import { useSettings } from "@/components/settings-context";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { api } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
+import { connectUrl, loadGmail, notConnected, useGmail } from "@/lib/gmail-status";
 import { cn } from "@/lib/utils";
 
-type Gmail = { connected: boolean; reconnect_required?: boolean } | null;
-
-// One check shared by every copy of the menu (the phone and laptop layouts both render one). On the real backend each
-// check refreshes the Google token and asks Gmail, so it is not repeated within a minute.
-let gmailCheck: { at: number; result: Promise<NonNullable<Gmail>> } | null = null;
-
-function checkGmail(): Promise<NonNullable<Gmail>> {
-  if (!gmailCheck || Date.now() - gmailCheck.at > 60_000) {
-    gmailCheck = {
-      at: Date.now(),
-      result: api<{ connected: boolean; reconnect_required?: boolean }>("/gmail/status").catch(() => ({
-        connected: false,
-        reconnect_required: false,
-      })),
-    };
-  }
-  return gmailCheck.result;
+/** Gmail health for the chip's subtitle, from the status shared with the Settings card and the sync bar. */
+function useGmailStatus() {
+  const { status, error, link } = useGmail();
+  useEffect(() => void loadGmail(), []);
+  return {
+    known: !!status || !!error || notConnected(link),
+    connected: !notConnected(link) && !!status?.connected,
+    // disconnected on purpose, or never connected: calm, no amber
+    off: notConnected(link),
+    reconnect: !!status?.reconnect_required,
+    link,
+  };
 }
 
-/** Gmail health for the chip's subtitle: checked once per page load. */
-function useGmailStatus(): Gmail {
-  const [g, setG] = useState<Gmail>(null);
-  useEffect(() => {
-    let live = true;
-    checkGmail().then((r) => live && setG(r));
-    return () => {
-      live = false;
-    };
-  }, []);
-  return g;
-}
+type Gmail = ReturnType<typeof useGmailStatus>;
 
 export function Avatar({ size = 32, className }: { size?: number; className?: string }) {
   const user = useUser();
@@ -74,16 +58,22 @@ export function Avatar({ size = 32, className }: { size?: number; className?: st
 }
 
 function GmailLine({ gmail }: { gmail: Gmail }) {
-  if (!gmail) return <span className="text-xs text-muted-foreground">Checking Gmail…</span>;
+  if (!gmail.known) return <span className="text-xs text-muted-foreground">Checking Gmail…</span>;
   if (gmail.connected)
     return (
       <span className="flex items-center gap-1 text-xs text-muted-foreground">
         <span className="size-1.5 rounded-full bg-emerald-500" /> Gmail connected
       </span>
     );
+  if (gmail.off)
+    return (
+      <span className="flex items-center gap-1 text-xs text-muted-foreground">
+        <span className="size-1.5 rounded-full bg-muted-foreground/50" /> Gmail not connected
+      </span>
+    );
   return (
     <span className="flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-      <span className="size-1.5 rounded-full bg-amber-500" /> {gmail.reconnect_required ? "Reconnect Gmail" : "Gmail unavailable"}
+      <span className="size-1.5 rounded-full bg-amber-500" /> {gmail.reconnect ? "Reconnect Gmail" : "Gmail unavailable"}
     </span>
   );
 }
@@ -134,8 +124,20 @@ function MenuBody({ gmail, onNavigate }: { gmail: Gmail; onNavigate: () => void 
           <div className="truncate text-xs text-muted-foreground">{user?.email}</div>
         </div>
       </div>
-      {gmail && !gmail.connected && (
-        <a href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/auth/login`} className={cn(itemCls, "text-amber-700 dark:text-amber-400")}>
+      {gmail.off && (
+        <button
+          type="button"
+          className={itemCls}
+          onClick={() => {
+            onNavigate();
+            settings.open("gmail");
+          }}
+        >
+          <Mail className="size-4 text-muted-foreground" /> Connect Gmail
+        </button>
+      )}
+      {gmail.known && !gmail.off && !gmail.connected && (
+        <a href={connectUrl(gmail.link)} className={cn(itemCls, "text-amber-700 dark:text-amber-400")}>
           <span className="size-1.5 rounded-full bg-amber-500" /> Reconnect Gmail
         </a>
       )}
@@ -206,7 +208,7 @@ export function MobileAccountButton() {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger aria-label="Account menu" className="relative inline-flex size-11 items-center justify-center rounded-full">
         <Avatar size={30} />
-        {gmail && !gmail.connected && <span className="absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-background bg-amber-500" />}
+        {gmail.known && !gmail.off && !gmail.connected && <span className="absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-background bg-amber-500" />}
       </SheetTrigger>
       <SheetContent side="bottom" showCloseButton={false} className="rounded-t-2xl px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <SheetTitle className="sr-only">Account</SheetTitle>
