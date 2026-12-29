@@ -225,7 +225,7 @@ def test_rejection_on_a_tracked_thread_updates_the_application():
     a = store.apps["APP-001"]
     assert a["status"] == "Rejected" and a["updated_by"] == "app"
     assert a["last_update_date"] == "2026-11-24"
-    assert "not be moving forward" in a["latest_reply_summary"]
+    assert a["latest_reply_summary"] == "Globex is not moving forward with your application for AI Engineer."
     # only the columns that changed were written
     (_, changes, _), = store.updates
     assert set(changes) == {"status", "last_update_date", "latest_reply_summary"}
@@ -452,9 +452,12 @@ def test_summary_never_starts_with_separator_lines():
     """Real case: a summary that began with a row of dashes."""
     store = FakeStore([app("APP-001", "Globex", threads=["t1"])])
     body = "-------------------------------------------------------------------------------\nThank you so much for your interest in the AI role. " + REJECT
-    run(store, FakeSource([mail("m1", "t1", "hr@globex.example", "Update", body)]))
-    assert not store.emails["m1"]["summary"].lstrip().startswith("-")
-    assert "---" not in store.apps["APP-001"]["latest_reply_summary"]
+    # the summary quotes the text only of mail the rules do not decide (ruling 48)
+    unsure = "-------------------------------------------------------------------------------\nThank you so much for your interest in the AI role. The desk is taken."
+    run(store, FakeSource([mail("m1", "t1", "hr@globex.example", "Update", body),
+                           mail("m2", "t1", "hr@globex.example", "Update", unsure, at="2026-11-24T09:00:00+00:00")]))
+    assert "---" not in store.emails["m1"]["summary"] and "---" not in store.apps["APP-001"]["latest_reply_summary"]
+    assert store.emails["m2"]["summary"].startswith("Thank you so much")
 
 
 def test_drafts_and_scheduled_mail_are_not_listed_but_sent_mail_is():
