@@ -1,14 +1,13 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import applications_repo, feed, state_repo
+from .. import applications_repo, feed, gmail_link, state_repo
 from ..auth import require_user
 from ..config import get_settings
 from ..db import get_client
-from ..logic import today_local
 from .applications import computed
 
 router = APIRouter(tags=["feed"])
@@ -16,15 +15,16 @@ router = APIRouter(tags=["feed"])
 _EMAIL_COLS = "gmail_message_id,app_code,direction,classification,subject,summary,received_at,from_address"
 
 
-def _apps(client) -> tuple[dict[str, dict], list[dict]]:
-    rows = computed(client, applications_repo.fetch_all_applications(client))
+def _apps(client, day: date | None = None) -> tuple[dict[str, dict], list[dict]]:
+    rows = computed(client, applications_repo.fetch_all_applications(client), day)
     return {r["app_code"]: r for r in rows}, rows
 
 
 @router.get("/notifications")
 def notifications(_user: str = Depends(require_user)) -> dict[str, Any]:
     client = get_client()
-    apps, rows = _apps(client)
+    day = gmail_link.reminder_day(client)
+    apps, rows = _apps(client, day)
     since = (feed.utcnow() - feed.timedelta(days=feed.RECENT_DAYS)).isoformat()
     emails = (client.table("emails").select(_EMAIL_COLS).gte("received_at", since)
               .in_("classification", ["Interview", "Assessment", "Recruiter Reply"]).execute().data)
@@ -41,7 +41,7 @@ def notifications(_user: str = Depends(require_user)) -> dict[str, Any]:
         closed_at = {a["app_code"]: feed.closed_since(a, log, rejections) for a in closed}
     added = (client.table("activity_log").select("app_code,created_at").eq("action", "created").eq("actor", "app")
              .gte("created_at", since).execute().data)
-    items = feed.build_notifications(emails=emails, review_items=reviews, apps=apps, app_rows=rows, today=today_local(),
+    items = feed.build_notifications(emails=emails, review_items=reviews, apps=apps, app_rows=rows, today=day,
                                      follow_up_after_days=get_settings().follow_up_after_days, read=read, closed_at=closed_at,
                                      added=added)
     return {"unread": sum(1 for i in items if not i["read"]), "items": items}

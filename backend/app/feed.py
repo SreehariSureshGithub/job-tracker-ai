@@ -73,7 +73,8 @@ def build_notifications(
     follow_up_after_days: int, read: dict[str, str], closed_at: dict[str, datetime] | None = None,
     added: list[dict] | None = None,
 ) -> list[dict[str, Any]]:
-    """`closed_at`: for Rejected/Withdrawn applications, when they were closed (see closed_since).
+    """`today` is the day follow-ups are due by (gmail_link.reminder_day).
+    `closed_at`: for Rejected/Withdrawn applications, when they were closed (see closed_since).
     `added`: activity_log rows of applications the sync added by itself."""
     closed_at = closed_at or {}
     out: list[dict[str, Any]] = []

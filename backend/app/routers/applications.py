@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import applications_repo as repo
-from .. import emails_repo, logs
+from .. import emails_repo, gmail_link, logs
 from ..auth import require_user
 from ..config import get_settings
 from ..constants import PLATFORMS, STATUSES
@@ -25,26 +25,33 @@ from ..textclean import tidy
 router = APIRouter(prefix="/applications", tags=["applications"])
 
 
-def computed(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def computed(client, rows: list[dict[str, Any]], day: date | None = None) -> list[dict[str, Any]]:
     """Rows as every page shows them: one read of the stored mail for all of them. The other routers use this too, so
-    that the list, the dashboard, the bell and the insight never disagree."""
-    today, days = today_local(), get_settings().ghosted_after_days
+    that the list, the dashboard, the bell and the insight never disagree. `day` is gmail_link.reminder_day, passed in by
+    a caller that needs it as well."""
+    day, days = day or gmail_link.reminder_day(client), get_settings().ghosted_after_days
     facts = mail_facts(rows, emails_repo.mail_for_facts(client)) if rows else {}
-    return [with_computed(r, today, days, facts.get(r["app_code"])) for r in rows]
+    return [with_computed(r, day, days, facts.get(r["app_code"])) for r in rows]
+
+
+def _day_after_write(client) -> date:
+    """The reminder day, or today if it cannot be read: a write that happened is not answered with an error."""
+    try:
+        return gmail_link.reminder_day(client)
+    except Exception as e:  # noqa: BLE001 - only the type and location are logged
+        logs.failure("reading the reminder day after a write", e)
+        return today_local()
 
 
 def computed_after_write(client, row: dict[str, Any]) -> dict[str, Any]:
     """The answer to a write. The write already happened: if the stored mail cannot be read now, answer with the row
     rather than an error."""
+    day = _day_after_write(client)
     try:
-        return computed(client, [row])[0]
+        return computed(client, [row], day)[0]
     except Exception as e:  # noqa: BLE001 - only the type and location are logged
         logs.failure("reading stored mail after a write", e)
-        return with_computed(row, today_local(), get_settings().ghosted_after_days)
-
-
-def _computed_rows(client) -> list[dict[str, Any]]:
-    return computed(client, repo.fetch_all_applications(client))
+        return with_computed(row, day, get_settings().ghosted_after_days)
 
 
 @router.get("/meta")
@@ -68,14 +75,16 @@ def list_applications(
 ) -> dict:
     if sort not in SORTABLE:
         raise HTTPException(422, f"sort must be one of {sorted(SORTABLE)}")
-    rows = _computed_rows(get_client())
+    client = get_client()
+    day = gmail_link.reminder_day(client)
+    rows = computed(client, repo.fetch_all_applications(client), day)
     rows = filter_applications(
         rows, q=q, statuses=status, platforms=platform, date_from=date_from, date_to=date_to
     )
     if due == "followup":
         from ..actions import follow_ups_due
 
-        wanted = {f["app_code"] for f in follow_ups_due(rows, today_local(), get_settings().follow_up_after_days)}
+        wanted = {f["app_code"] for f in follow_ups_due(rows, day, get_settings().follow_up_after_days)}
         rows = [r for r in rows if r["app_code"] in wanted]
     rows = sort_applications(rows, sort, order == "desc")
     return {"total": len(rows), "items": rows[offset : offset + limit]}
@@ -101,8 +110,9 @@ def create_application(body: ApplicationCreate, _user: str = Depends(require_use
     today = today_local().isoformat()
     data.setdefault("date_applied", today)
     data.setdefault("last_update_date", today)
-    row = repo.insert_application(get_client(), data, actor="user")
-    return with_computed(row, today_local(), get_settings().ghosted_after_days)  # no mail about it yet
+    client = get_client()
+    row = repo.insert_application(client, data, actor="user")
+    return with_computed(row, _day_after_write(client), get_settings().ghosted_after_days)  # no mail about it yet
 
 
 @router.get("/{app_code}")

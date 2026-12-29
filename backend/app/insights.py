@@ -22,7 +22,10 @@ SCHEMA = {"type": "OBJECT", "properties": {"insight": {"type": "STRING"}}, "requ
 KEY = "weekly_insight"
 
 
-def numbers(rows: list[dict[str, Any]], today: date, follow_up_after_days: int) -> dict[str, Any]:
+def numbers(
+    rows: list[dict[str, Any]], today: date, follow_up_after_days: int, due_day: date | None = None
+) -> dict[str, Any]:
+    """`due_day` is the day follow-ups are due by, when that is not today (gmail_link.reminder_day)."""
     monday = week_start(today)
     last_monday = monday - timedelta(days=7)
     applied = [d for r in rows if (d := _d(r.get("date_applied")))]
@@ -45,7 +48,7 @@ def numbers(rows: list[dict[str, Any]], today: date, follow_up_after_days: int) 
         "offers": ov["offers"],
         "rejected": ov["rejected"],
         "ghosted": ov["ghosted"],
-        "follow_ups_due": len(follow_ups_due(rows, today, follow_up_after_days)),  # exactly what the Today tile shows
+        "follow_ups_due": len(follow_ups_due(rows, due_day or today, follow_up_after_days)),  # exactly what the Today tile shows
         "best_platform": ranked[0][3] if ranked else None,
         "best_platform_reply_percent": round(100 * ranked[0][0]) if ranked else None,
         "best_platform_applications": ranked[0][2] if ranked else None,
@@ -98,12 +101,14 @@ def build_prompt(n: dict[str, Any]) -> str:
     return load_prompt("insight", "v1").replace("{numbers}", json.dumps(n, indent=1))
 
 
-def get_insight(store, rows, today: date, follow_up_after_days: int, ai=None, *, refresh: bool = False) -> dict[str, Any]:
+def get_insight(
+    store, rows, today: date, follow_up_after_days: int, ai=None, *, refresh: bool = False, due_day: date | None = None
+) -> dict[str, Any]:
     """The cached insight for this week, or a new one (AI if available, else the template)."""
     from .ai import ask_json
 
     monday = week_start(today).isoformat()
-    n = numbers(rows, today, follow_up_after_days)
+    n = numbers(rows, today, follow_up_after_days, due_day)
     cached = store.get_state(KEY)
     if cached and cached.get("week") == monday and cached.get("numbers") == n and not refresh:
         return cached
