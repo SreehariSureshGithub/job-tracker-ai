@@ -7,7 +7,10 @@ How much a reading may do:
 - a complete template from a verified sender (or on a tracked thread) may attach, change a status and create;
 - a known sender's unexpected layout may only ask;
 - words (rules or AI) may act on an application they are tied to by thread, contact or company domain, and otherwise
-  ask. From a sender nothing tracked points to, they only ask.
+  ask. From a sender nothing tracked points to, they only ask;
+- a verified sender whose own domain is the company the mail names (trust.own_domain_company) is no such stranger. It
+  speaks for that company only: it acts on no other company's application, and a job that is not on the list is
+  proposed, never added.
 """
 import re
 from dataclasses import dataclass, field, replace
@@ -33,11 +36,13 @@ from .noise import is_delivery_notice
 from .schemas import SHORT_TEXT
 from .senders import sender_is_human
 from .status_rules import APPLY, REVIEW, decide_status, needs_status_actor
-from .trust import interview_time_is_plausible, sender_verified
+from .trust import interview_time_is_plausible, own_domain_company, sender_verified
 
 _TZ = ZoneInfo(DISPLAY_TZ)
 LINKABLE = HUMAN_REPLY_CLASSES | {"Application Confirmation", "Auto-ack"}
 _CONFIRMING = ("Application Confirmation", "Auto-ack")
+_NEWS = ("Rejection", "Interview", "Assessment")  # what moves an application, so it has to be the right one
+_PROPOSABLE = (*_CONFIRMING, *_NEWS)  # words that are about one application of yours
 _STRONG_LINKS = ("thread", "contact_email", "contact_domain", "company_domain")  # what an unknown sender needs to write
 _JOB_BOARDS = ("LinkedIn", "Indeed", "Naukrigulf", "Bayt")  # their unrecognised mail is mostly notifications
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -695,27 +700,57 @@ def resolve_link(
     return app, None
 
 
-def _draft_from_words(m: _Mail, job: JobEvent | None) -> dict[str, Any]:
-    """Best-effort fields for a confirmation that matches nothing: only what its wording states."""
-    company = job.company if job else None
+def _draft_from_words(m: _Mail, job: JobEvent | None, own: str | None = None) -> dict[str, Any]:
+    """Best-effort fields for a job that matches nothing: only what its wording states. `own`: the company whose own
+    domain wrote, which also earns the draft the requisition number the title or the subject states."""
+    company = (job.company if job else None) or own
     if company is None:
         found = re.search(r"(?:submitted|sent) to\s+(.{2,60}?)\s*(?:[.!\n]|$)", m.reading.text, re.I)
         company = stated_name(found.group(1)) if found else None
+    role = job.role if job else None
+    refs = requisitions(role=role, subject=m.meta.subject) if own else None
     return {
         "company": company,
-        "role": job.role if job else None,
+        "role": role,
         "platform": platform_of(m.meta.from_header),
         "date_applied": m.received.isoformat(),
         "subject": m.meta.subject[:200],
+        **({"job_ref": min(refs).upper()} if refs else {}),
     }
+
+
+def _propose(m: _Mail, job: JobEvent | None, own: str, refs: frozenset[str]) -> None:
+    """The employer's own domain wrote about a job that is not on the list: offered as an application, never added,
+    since words are no complete template. News after a receipt that still waits for the same job takes that receipt's
+    day, so that adding both from the list adds one application (review._already_listed)."""
+    event, status = CLASS_EVENT[m.cls.classification], STATUS_FOR_CLASS[m.cls.classification]
+    draft = _draft_from_words(m, job, own)
+    if status:
+        draft["status"] = status
+    company, role = draft["company"], draft["role"]
+    if event not in CONFIRMING_EVENTS:
+        waiting = [i["payload"]["draft"] for i in _waiting_drafts(m, company, role)
+                   if i["payload"].get("group") != "unconfirmed" and not i["payload"].get("similar_app_code")]
+        days = [d["date_applied"] for d in waiting if d.get("date_applied") and not other_number(refs, d)]
+        draft["date_applied"] = min(days, default=draft["date_applied"])
+    about = {"event": event, "company": company, "role": role}
+    similar = folding.open_question(m.store, m.idx, {**about, "from": m.meta.from_header, "subject": m.meta.subject,
+                                                     "thread_id": m.meta.thread_id})
+    if not similar:  # a title or a name that may be one on the list
+        found = match_job(m.idx, company, role, draft["platform"], event=event, refs=refs,
+                          applied_on=date.fromisoformat(draft["date_applied"]))
+        similar = found.app_code or next(iter(found.candidates), None)
+    calm = "duplicate" if similar else "other"
+    group = calm if event in (*CONFIRMING_EVENTS, "rejected") else "answer"
+    m.ask("new_application",
+          m.payload(group, **about, draft=draft, **({"similar_app_code": similar} if similar else {})),
+          f"It may be {similar}." if similar else "About a job that is not on your list.")
 
 
 def _from_words(m: _Mail) -> None:
     cls, meta, idx, body = m.cls, m.meta, m.idx, m.reading.text
     job = m.reading.jobs[0] if m.reading.jobs else None
     on_thread = meta.thread_id in idx.by_thread
-    # "unknown": nothing tracked points to this sender, so its words may suggest and nothing more.
-    unknown = not on_thread and prefilter(idx, meta.thread_id, meta.from_header, meta.subject, meta.snippet) in (None, "unknown")
     # A "Recruiter Reply" counts when a person sent it (or a job board relayed one), or when a mailbox somebody reads
     # asks you something on a tracked thread. An automated mail read as a reply changes nothing.
     person = sender_is_human(meta.from_header, meta.subject) or (m.reading.asks and on_thread)
@@ -726,8 +761,29 @@ def _from_words(m: _Mail) -> None:
     # Irrelevant mail (alerts, marketing, notifications) is never matched, linked or used to touch an application.
     match = (Match(None, "none") if cls.classification == "Irrelevant"
              else match_email(idx, meta.thread_id, meta.from_header, meta.subject, body))
+    # The employer's own domain, verified, for the company the mail names. A thread or a tracked contact needs no such
+    # proof, and keeps what it may do.
+    own = None
+    if not on_thread and match.method not in ("contact_email", "contact_domain") and m.verified:
+        own = own_domain_company(meta.from_header, job.company if job else None, meta.subject, body)
+    # "unknown": nothing tracked points to this sender, so its words may suggest and nothing more. A domain that only
+    # resembles a tracked company's points to nothing.
+    route = prefilter(idx, meta.thread_id, meta.from_header, meta.subject, meta.snippet)
+    unknown = not own and (route in (None, "unknown") or match.method == "company_lookalike")
     app, role_conflict = resolve_link(idx, cls, match, meta, body, person, job.role if job else None)
     if unknown and match.method not in _STRONG_LINKS:
+        app = None
+    if own:  # it speaks for its own company only, whatever else the mail names
+        app, role_conflict = (a if a and compare_company(own, a.get("company")) == SAME else None
+                              for a in (app, role_conflict))
+        theirs = [a for a in idx.apps.values() if compare_company(own, a.get("company")) == SAME]
+        if job and job.role and cls.classification in _NEWS and theirs \
+                and all(compare_role(job.role, a.get("role")) == DIFFERENT for a in theirs):
+            app, match = None, Match(None, "none")  # about a job there that is not on the list
+    # Two employers that are not one another never get each other's status, whatever domain or address led there. Only a
+    # thread says more than the name the mail states.
+    if app and match.method != "thread" and job and job.company \
+            and compare_company(job.company, app.get("company")) == DIFFERENT:
         app = None
     # Another requisition number is another job: nothing is linked or suggested on the strength of the company alone.
     refs = _stated_refs(m, job)
@@ -739,12 +795,12 @@ def _from_words(m: _Mail) -> None:
         role_conflict, match = None, Match(numbered, "company_body")  # suggested, never acted on
     waits = human_reply and (cls.classification in ("Interview", "Assessment") or m.reading.action_needed
                              or bool(m.ai and m.ai.action_needed))
-    about = {"company": job.company if job else None, "role": job.role if job else None,
-             "event": job.event if job else None}
+    company = (job.company if job else None) or own
+    about = {"company": company, "role": job.role if job else None, "event": job.event if job else None}
 
     # The company and title are one application's and the number another's: asked, naming the former first.
     ours = app["app_code"] if app else next(
-        (a["app_code"] for a in named_alike(idx, job.company, job.role) if not other_number(refs, a)), None) if job else None
+        (a["app_code"] for a in named_alike(idx, company, job.role) if not other_number(refs, a)), None) if job else None
     if held and ours and ours not in held and cls.classification != "Irrelevant":
         m.counters.bump("unmatched")
         if cls.confident and human_reply:
@@ -808,13 +864,16 @@ def _from_words(m: _Mail) -> None:
     noise = (from_platform and not cls.confident) or (automated_reply and not m.reading.asks)
     if role_conflict is not None:
         # Same company, different role: most likely a NEW application, so offer it as a draft.
-        draft = _draft_from_words(m, job)
+        draft = _draft_from_words(m, job, own)
         draft["company"] = draft["company"] or role_conflict["company"]
         m.ask("new_application", m.payload(group, **about, draft=draft, similar_app_code=role_conflict["app_code"]),
               f"Confirmation for {role_conflict['company']}, but the role differs from "
               f"{role_conflict['app_code']} ({role_conflict['role']}): probably a new application.")
         return
     if noise and not (unknown and not automated_reply):
+        return
+    if own and cls.confident and cls.classification in _PROPOSABLE and not (match.app_code or match.ambiguous):
+        _propose(m, job, own, refs)
         return
     tracked = idx.apps.get(match.app_code or "")
     names_another = bool(job and job.company) and (tracked is None or compare_company(job.company, tracked["company"]) != SAME)
@@ -826,6 +885,8 @@ def _from_words(m: _Mail) -> None:
     if match.app_code:  # weak (body-only / approximate) match, or an unknown sender: suggest, don't act
         payload["suggested_app_code"] = match.app_code
         reason = ("The sender is new: confirm before it is attached." if unknown else
+                  "It names another company than this application's: confirm before it is attached."
+                  if job and job.company and compare_company(job.company, tracked["company"]) == DIFFERENT else
                   "Only a weak company-name match (body text or approximate spelling); confirm before it is attached.")
     elif match.ambiguous:
         reason = "Fits several applications equally well."

@@ -8,6 +8,9 @@
 2. Is an interview time believable? It must fall between the day before the e-mail and 180 days after it, and its
    date must actually be written in the e-mail ("27 November", "Nov 27", "27/11", "2026-11-27", "Thursday" for a date
    within the week, "today", "tomorrow"). A time the e-mail does not state is not stored.
+3. Is the sender the employer the e-mail names? Only when the name part of the sender's registrable domain IS that
+   name (matcher.label_names). A display name, an address, a link or a longer look-alike domain proves nothing. The
+   answer counts only for a verified sender (check 1), and only for that company.
 """
 from __future__ import annotations
 
@@ -16,7 +19,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .constants import DISPLAY_TZ
-from .matcher import domain_of, split_from
+from .matcher import (
+    GENERIC_MAIL_DOMAINS, domain_label, domain_of, is_placeholder_company, is_platform_sender, label_names, norm_company,
+    split_from,
+)
 
 _TZ = ZoneInfo(DISPLAY_TZ)
 _RESULT = re.compile(r"\b(dmarc|dkim|spf)=([a-z]+)\b([^;]*)", re.I)
@@ -48,6 +54,44 @@ def sender_verified(from_header: str | None, auth_results: str | None) -> bool:
             if method == "spf" and prop == "smtp.mailfrom" and _aligned(value, domain):
                 return True
     return False
+
+
+# The mailbox providers under any ending: yahoo.co.uk is as little an employer's own domain as yahoo.com.
+_MAILBOXES = frozenset(domain_label(d) for d in GENERIC_MAIL_DOMAINS)
+# an e-mail address, a link or a bare web address is not somebody writing a name
+_NOT_PROSE = re.compile(r"\S+@\S+|\b(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b(?:/\S*)?", re.I)
+# a name does not run across these
+_BREAK = re.compile(r"[\n,;:|()\[\]{}<>\"\u201c\u201d!?]|\.(?!\S)|(?<!\S)[-\u2013\u2014](?!\S)")
+
+
+def _written(label: str, text: str | None) -> str | None:
+    """The 1 to 5 consecutive words of `text` that together are `label`, the first starting with a capital or a digit."""
+    for part in _BREAK.split(_NOT_PROSE.sub("\n", text or "")):
+        words = [w for raw in part.split() if (w := re.sub(r"['\u2019]s$", "", raw.strip("'\u2018\u2019*_.-/#&+")))]
+        for i, first in enumerate(words):
+            if not (first[0].isupper() or first[0].isdigit()):
+                continue
+            joined = ""
+            for n, word in enumerate(words[i : i + 5], 1):
+                joined += "".join(re.findall(r"[^\W_]+", word.lower()))
+                if joined == label:
+                    return " ".join(words[i : i + n])
+    return None
+
+
+def own_domain_company(from_header: str | None, stated: str | None, subject: str | None, text: str | None) -> str | None:
+    """The company the e-mail names, as written, when the sender's own domain is that name; else None. When the reading
+    `stated` a company only that one is compared, so a mail naming another employer is never confirmed. Each mail is
+    judged alone. Whether the sender is who the From says is sender_verified's question, not this one's."""
+    domain = domain_of(split_from(from_header)[1])
+    label = domain_label(domain)
+    if not label or is_platform_sender(domain) or domain in GENERIC_MAIL_DOMAINS or label in _MAILBOXES:
+        return None
+    wanted = label.replace("-", "")
+    name = stated or (len(wanted) >= 3 and (_written(wanted, subject) or _written(wanted, text))) or None
+    if not name or not label_names(name, label) or is_placeholder_company(norm_company(name)):
+        return None
+    return name
 
 
 _MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",

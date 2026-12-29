@@ -1,7 +1,8 @@
 """Which application does an email belong to? Plus the cheap pre-filter that decides whether to look at it at all.
 
 Pure functions over the already-fetched applications (spec section 6, steps 2-3). Matching order:
-thread ID -> contact e-mail / domain -> company name (sender domain, subject, sender name, body start).
+thread ID -> contact e-mail / domain -> company name (sender domain, subject, sender name, body start). The sender's
+domain is evidence only when it is the company's name (label_names); one that merely resembles it only suggests.
 An email that fits several applications equally well is reported as ambiguous, never guessed.
 """
 import re
@@ -36,7 +37,7 @@ _GENERIC_ROLE_WORDS = {
 _ROLE_STOPWORDS = {"of", "and", "the", "for", "at", "in", "a", "an", "to", "with", "or", "ii", "iii", "i"}
 _SECOND_LEVEL = {"co", "com", "org", "net", "gov", "ac", "edu"}
 _TERMINAL = {"Rejected", "Withdrawn"}
-WEAK_METHODS = frozenset({"company_body", "company_fuzzy"})
+WEAK_METHODS = frozenset({"company_body", "company_fuzzy", "company_lookalike"})
 
 
 # ---- normalisation ---------------------------------------------------------------------------------------------
@@ -79,6 +80,15 @@ def domain_label(domain: str) -> str:
     if len(parts) >= 3 and parts[-2] in _SECOND_LEVEL:
         return parts[-3]
     return parts[-2] if len(parts) >= 2 else (parts[0] if parts else "")
+
+
+def label_names(company: str | None, label: str) -> bool:
+    """Is a domain's name part this company's name, and not merely like it? Equal once case, spaces, punctuation and
+    hyphens are gone, with or without the name's legal words. A longer or shorter domain is another domain, an
+    abbreviation is not the name, and a letter outside a-z is kept, so that it never drops out to make two names equal."""
+    name = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", (company or "").split("|")[0])
+    words = re.findall(r"[^\W_]+", name.lower())
+    return label.replace("-", "") in {"".join(words), "".join(w for w in words if w not in _LEGAL_WORDS)} - {""}
 
 
 def _contact_emails(contact: str | None) -> list[str]:
@@ -142,7 +152,9 @@ def prefilter(
 
     Job-alert and marketing mail is dropped here (before anything is fetched or linked) unless it sits on a tracked
     thread or comes from a tracked contact's exact address. "unknown" is mail that reads like it is about an application
-    from a sender nothing tracked points to: it may only suggest. "bounce" is the mail system reporting on your mail."""
+    from a sender nothing tracked points to: it may only suggest. "company-domain" is a domain that is a tracked
+    company's name or only resembles it: both are read, and match_email tells them apart. "bounce" is the mail system
+    reporting on your mail."""
     if thread_id in idx.by_thread:
         return "thread"
     _, addr = split_from(from_header)
@@ -165,14 +177,15 @@ def prefilter(
 
 
 def _company_for_domain(idx: Index, domain: str) -> list[str]:
-    """Normalised companies whose compact name matches the sender's registrable domain label."""
+    """Normalised companies the sender's registrable domain names or resembles: enough to read the mail."""
     label = domain_label(domain)
     if len(label) < 3:
         return []
     out = []
     for c in idx.companies:
         compact = c.replace(" ", "")
-        if compact == label or (len(compact) >= 5 and (compact in label or (len(label) >= 5 and label in compact))):
+        if (compact == label or (len(compact) >= 5 and (compact in label or (len(label) >= 5 and label in compact)))
+                or any(label_names(idx.apps[a].get("company"), label) for a in idx.by_company[c])):
             out.append(c)
     return out
 
@@ -183,8 +196,8 @@ def _company_for_domain(idx: Index, domain: str) -> list[str]:
 @dataclass
 class Match:
     app_code: str | None
-    # thread | contact_email | contact_domain | company_domain | company_text | company_body (weak)
-    # | company_fuzzy (weak) | none
+    # thread | contact_email | contact_domain | company_domain | company_lookalike (weak) | company_text
+    # | company_body (weak) | company_fuzzy (weak) | none
     method: str
     candidates: list[str] = field(default_factory=list)  # set when ambiguous (app_code is None)
 
@@ -292,7 +305,9 @@ def match_email(
     if domain and domain not in GENERIC_MAIL_DOMAINS and not is_platform_sender(domain):
         comps = _company_for_domain(idx, domain)
         if comps:
-            m = _result(idx, [c for comp in comps for c in idx.by_company[comp]], "company_domain", hay_all)
+            codes = [c for comp in comps for c in idx.by_company[comp]]
+            exact = [c for c in codes if label_names(idx.apps[c].get("company"), domain_label(domain))]
+            m = _result(idx, exact or codes, "company_domain" if exact else "company_lookalike", hay_all)
             if m:
                 return m
     # A company named only in the body, or only approximately ("Careemo"), is weak evidence: the sync asks instead of writing.
