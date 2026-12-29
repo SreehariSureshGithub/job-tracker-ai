@@ -12,6 +12,7 @@ import secrets
 from functools import lru_cache
 from pathlib import Path
 
+from .mail_text import LINK
 from .matcher import addresses, domain_of, split_from
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
@@ -22,27 +23,85 @@ PURPOSE = f"{PROMPT_NAME}:{PROMPT_VERSION}"  # logged in ai_usage.purpose
 MAX_BODY_CHARS = 2000
 MAX_SUBJECT_CHARS = 200
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# An address as written, spelled out ("dana (at) globex (dot) example", "dana at globex dot com"), encoded or spaced.
+_LOCAL = r"(?:[\w.+'\u2019-]*[\w+-])"
+_AT = r"(?:[@\uff20]|%40)"
+_EMAIL = re.compile(
+    rf"{_LOCAL}{_AT}[\w-]+(?:\.[\w-]+)+"
+    rf"|{_LOCAL}[@\uff20][A-Za-z][\w-]*[A-Za-z0-9]"  # "dana@globex"
+    # spaced: only a lower-case local part, so that "Engineer @ Globex.io" keeps the job
+    r"|(?<![\w.+-])(?-i:[a-z0-9._+-]+)[ \t]+[@\uff20][ \t]+(?:[\w-]+\.)+[A-Za-z]{2,}"
+    rf"|{_LOCAL}\s*[\(\[{{<]\s*at\s*[\)\]}}>]\s*[\w-]+(?:(?:\.|\s*[\(\[{{<]\s*dot\s*[\)\]}}>]\s*|\s+dot\s+)[\w-]+)+"
+    rf"|{_LOCAL}\s+at\s+(?!(?:a|an|the|our|this|that|one)\b)[\w-]+(?:\s+dot\s+[\w-]+)*?\s+dot\s+(?:com|net|org|ae|in|io|co|uk|edu|gov|info|biz|example)\b",
+    re.I,
+)
+# A WhatsApp link is a phone number; it is masked before links are dropped.
+_WHATSAPP = re.compile(r"(?:https?://)?(?<![\w.])wa\.me/\+?\d{6,15}(?:\?\S*[^\s.,;)])?", re.I)
 # +971 50 123 4567, (04) 123-4567, 00971501234567, 050 123 4567 ... at least 8 digits overall
 _PHONE = re.compile(r"(?<![\w/])(?:\+|00)?\(?\d[\d\s().-]{6,}\d(?![\w])")
+# "04/4567890", and two numbers written as one: "0501234567/0559876543"
+_SLASHED = re.compile(r"(?<![\w/.])(?:0\d{1,2}/\d{6,8}|(?:(?:\+|0)\d[\d -]{6,}\d\s*/\s*)+(?:\+|0)\d[\d -]{6,}\d)(?![\w/])")
+_GLUED = re.compile(r"(?<=\b[MTPF])(?:\+|00[1-9]|0[1-9])\d{7,12}(?!\w)")  # "M0501234567"
+# Short ones count only with a word beside them that says what they are.
+_CUED = re.compile(
+    r"\b(?:(?:tel|telephone|phone|call(?: us)?(?: on| at)?)\b\.?[ \t]*(?:no\.?|number)?[ \t]*[:#-]?[ \t]*"
+    r"(\d[\d -]{4,}\d)|ext(?:ension|n)?\b\.?[ \t]*[:#-]?[ \t]*(\d{2,6}))(?![\w/]|[.-]\d)", re.I
+)
 # A match that STARTS with a date is a date (possibly followed by the hour of "2026-11-27 14:00"), not a phone number.
 _DATE_START = re.compile(r"^\s*\(?(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})(?!\d)")
+# What a long number is when it is not a phone number: the number of a job, an amount, a range of pay or years.
+_NUMBERED = re.compile(
+    r"(?:\b(?:job|req|requisition|vacancy|posting|ref|reference)\b(?:[ \t]*(?:id|no|number|code|ref))?\.?)[ \t]*[:#-]?[ \t]*$",  # "Job #", never a bare "#"
+    re.I,
+)
+_PAID = re.compile(r"\b(?:AED|USD|INR|SAR|EUR|GBP|salary|ctc)\b\.?[ \t]*(?:is|of|:|-)?[ \t]*$", re.I)  # right before
+_PAID_AFTER = re.compile(r"[ \t]*(?:AED|USD|INR|SAR|EUR|GBP)\b")
+_RANGE = re.compile(r"[1-9]\d{3,6}\s*-\s*[1-9]\d{3,6}")
 
 
 def _is_phone(m: "re.Match[str]") -> bool:
-    """8+ digits and not a date: interview dates and times must survive redaction."""
-    return len(re.sub(r"\D", "", m.group(0))) >= 8 and not _DATE_START.match(m.group(0))
+    """8+ digits and not a date, a job number, pay or a range: what says which job and when must survive redaction."""
+    found, before = m.group(0), m.string[max(0, m.start() - 40) : m.start()]
+    if len(re.sub(r"\D", "", found)) < 8 or _DATE_START.match(found):
+        return False
+    if found.startswith(("+", "0", "(")):
+        return True
+    return not (_NUMBERED.search(before) or _PAID.search(before) or _PAID_AFTER.match(m.string, m.end())
+                or _RANGE.fullmatch(found))
 
 
-def _redact_phone(m: "re.Match[str]") -> str:
-    return "[phone]" if _is_phone(m) else m.group(0)
+def _is_cued_phone(m: "re.Match[str]") -> bool:
+    number = m.group(m.lastindex)
+    return m.lastindex == 2 or (len(re.sub(r"\D", "", number)) >= 6 and not _DATE_START.match(number))
+
+
+_PHONE_RULES = (  # (pattern, whether a match is one); a pattern's group, if it has one, is the number
+    (_WHATSAPP, lambda m: True), (_SLASHED, lambda m: True), (_GLUED, lambda m: True), (_PHONE, _is_phone),
+    (_CUED, _is_cued_phone),
+)
+
+
+def _mask_phones(text: str) -> tuple[str, list[str]]:
+    found: list[str] = []
+    for pattern, is_one in _PHONE_RULES:
+        def mask(m, is_one=is_one):
+            if not is_one(m):
+                return m.group(0)
+            group, whole = m.lastindex or 0, m.group(0)
+            found.append(m.group(group))
+            return whole[: m.start(group) - m.start()] + "[phone]" + whole[m.end(group) - m.start() :]
+
+        text = pattern.sub(mask, text)
+    return text, found
 
 
 def find_phones(text: str) -> list[str]:
-    return [m.group(0) for m in _PHONE.finditer(text) if _is_phone(m)]
+    return _mask_phones(text)[1]
+
+
 _GREETING = re.compile(
     r"\b(Hi|Hello|Dear|Hey|Greetings|Good (?:morning|afternoon|evening))\b[ ,]+"
-    r"(?:(?:Mr|Mrs|Ms|Miss|Dr|Prof)\.?\s+)?[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){0,2}"
+    r"(?:(?:Mr|Mrs|Ms|Miss|Dr|Prof)\.?[ \t]+)?[A-Z][\w'’-]+(?:[ \t]+[A-Z][\w'’-]+){0,2}"  # ends with its line
 )
 _SIGNOFF = re.compile(
     r"^\s*(best regards|kind regards|warm regards|with regards|regards|sincerely|yours sincerely|yours faithfully|"
@@ -89,6 +148,11 @@ def _person_words(display: str | None) -> list[str]:
     return words
 
 
+def _display_name(name: str) -> str:
+    """A display name that is really an address or a domain names nobody: "com" is no part of anybody's name."""
+    return "" if re.search(r"[@\uff20]|%40|\.(?:com|net|org|ae|in|io|co|uk|example)\b", name or "", re.I) else name
+
+
 def _person_local_part(local: str) -> list[str]:
     """first.last@ / first_last@ / first-last@ reveal a name; info@, hr@, do-not-reply@, jobs-noreply@ do not."""
     m = re.fullmatch(r"([a-z]{2,})[._-]([a-z]{2,})", local.lower())
@@ -101,17 +165,19 @@ def known_names(own_names: list[str], from_header: str | None, to_header: str | 
     """Personal names we can see in the headers (display names and first.last addresses), plus the owner's own."""
     from email.utils import getaddresses
 
-    parts: list[str] = list(own_names)
+    parts: list[str] = [_display_name(n) for n in own_names]
     for display, addr in getaddresses([from_header or "", to_header or ""]):
-        parts.extend(_person_words(display))
+        parts.extend(_person_words(_display_name(display)))
         parts.extend(_person_local_part(addr.split("@")[0]))
     return name_tokens(*parts)
 
 
 def redact(text: str, names: list[str]) -> str:
-    """Remove e-mail addresses, phone numbers, known names, greeting names and signature blocks."""
+    """Remove links, e-mail addresses, phone numbers, known names, greeting names and signature blocks."""
+    text = _WHATSAPP.sub("[phone]", text)
+    text = re.sub(rf"[ \t]?(?:{LINK.pattern})", "", text)
     text = _EMAIL.sub("[email]", text)
-    text = _PHONE.sub(_redact_phone, text)
+    text = _mask_phones(text)[0]
     # signature block: a sign-off line followed by a few short lines to the end of the text
     lines = text.split("\n")
     for i, line in enumerate(lines):

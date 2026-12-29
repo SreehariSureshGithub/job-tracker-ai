@@ -180,6 +180,16 @@ def _only_small_print(text: str) -> bool:
     return had_footer and len(" ".join(own)) < 200 and not any(re.search(r"[.!?](\s|$)", x) for x in own)
 
 
+# A link, with or without "http": its path carries tracking tokens. Without "http" it takes a path to be one ("www.x.y/..."),
+# and without "www" a number in the path too, so that "Node.js/React" and "ASP.NET/C#" stay words.
+_PATH_END = r"(?:\S*[^\s.,;:!?)\]>\"'])?"
+_BARE_LINK = re.compile(
+    rf"(?<![\w@./-])(?:www\.[\w.-]+\.[a-z]{{2,}}/{_PATH_END}|"
+    rf"(?:[\w-]+\.)+(?:com|net|org|io|ly|ae|co|in|me|app|link|example)/(?=\S*\d){_PATH_END})"
+)
+LINK = re.compile(rf"https?://\S*[^\s.,;:!?)\]>\"']|{_BARE_LINK.pattern}")
+
+
 def clean_body(raw_text: str | None, raw_html: str | None) -> str:
     """Plain text preferred; the HTML is converted when the plain part is missing or is only a footer. Quotes,
     signatures and footers removed, whitespace collapsed."""
@@ -189,6 +199,7 @@ def clean_body(raw_text: str | None, raw_html: str | None) -> str:
     text = "".join(c for c in text if c not in _INVISIBLE and unicodedata.category(c) != "Cf")  # zero-width padding
     text = strip_quotes_and_signature(text)
     text = re.sub(r"https?://\S+", " ", text)  # tracking URLs are noise for classification
+    text = _BARE_LINK.sub(" ", text)
     text = re.sub(r"^[ \t]*[-=_*~#]{3,}[ \t]*$", "", text, flags=re.M)  # separator lines ("-------", "=====")
     text = re.sub(r"[-=_*~]{3,}", " ", text)  # separator runs glued to text
     text = re.sub(r"[ \t ​]+", " ", text)
@@ -233,10 +244,11 @@ _CODE_CUE = re.compile(
     r"\b(?:verification|security|confirmation|authentication|authori[sz]ation|access|log[- ]?in|sign[- ]?in|one[- ]?time|"
     r"temporary)[- ]+(?:pass[- ]?code|code|password|pin|token)\b"
     r"|\botp\b|\bpass[- ]?code\b|\byour pin\b"
-    r"|\b(?:your|this|the|following)\s+(?:(?!job\b|postal\b|zip\b|area\b|country\b|reference\b|promo\b|discount\b|"
+    r"|\b(?:your|interview|meeting|entry)\s+(?:\w+\s+)?pin\b(?![ -]?code)"
+    r"|\b(?:your|this|the|following)\s+(?:(?!pin\b|job\b|postal\b|zip\b|area\b|country\b|reference\b|promo\b|discount\b|"
     r"dress\b|source\b|error\b)\w+\s+)?code\b(?!\s+of)"
     r"|(?<!job )(?<!postal )(?<!zip )(?<!area )(?<!country )(?<!reference )(?<!ref )(?<!promo )(?<!discount )(?<!dress )"
-    r"(?<!source )(?<!error )\bcode\s*(?::|\bis\b)",
+    r"(?<!source )(?<!error )(?<!pin )\bcode\s*(?::|\bis\b)",
     re.I,
 )
 _USE_CODE = re.compile(r"(?<![\w-])(\d{4,8}) to (?:confirm|verify) your (?:identity|e-?mail|account)\b", re.I)
@@ -257,7 +269,7 @@ _BARE_CODE_LINE = re.compile(
 _LETS_YOU_IN = re.compile(
     r"\b(?:log|sign)(?:ging|ing)?[- ]?(?:in|on)\b|\b(?:your identity|it(?: i|'|\u2019)s (?:really )?you|one[- ]?time|pass[- ]?code|otp)\b|"
     r"\b(?:verification|security|access|confirmation|authentication|log[- ]?in|sign[- ]?in)[- ](?:code|password|pin|token)\b|"
-    r"\b(?:your|the|this) code\b|\byour pin\b", re.I
+    r"\b(?:your|the|this) code\b|\byour (?:\w+ )?pin\b", re.I
 )
 _CODE_BEFORE, _CODE_AFTER = 70, 250  # how far from the announcing words a code can sit
 _CODE_GIVEN = re.compile(r"\b(?:code|otp|pin|password)\s*(?:is|:)\s*$", re.I)  # "your code is <here>"
@@ -287,8 +299,49 @@ _STANDING_ALONE = re.compile(
 )
 _ABOUT_A_RECORD = re.compile(  # the number of something, not a code: "reference 55812", "candidate number: 88123"
     r"\b(job|req|requisition|ref|reference|vacancy|ticket|order)\b[^.!?\n]{0,20}$|"
-    r"\b(application|employee|candidate|phone|mobile|tel)\b( (number|no\.?|id))?( is)?[\s:#.]*$", re.I
+    r"\b(application|employee|candidate|phone|mobile|tel)\b( (number|no\.?|id))?( is)?[\s:#.]*$|"
+    r"\b(pin ?code|post(al)? ?code|zip( code)?)\b( is)?[\s:#.-]*$", re.I  # part of an address
 )
+# What is named right before the value: "Password: <it>", "OTP <it>", "confirm your identity: <it>"
+_ANNOUNCES = (
+    r"(?:(?:verification|security|confirmation|authentication|authori[sz]ation|access|log[- ]?in|sign[- ]?in|one[- ]?time|"
+    r"temporary)[- ]+(?:pass[- ]?code|code|password|pin|token)|pass[- ]?word|pass[- ]?code|otp|(?:confirm|verify) your identity)"
+)
+_ANNOUNCED = re.compile(rf"\b{_ANNOUNCES}\b[ \t]*(?:\bis\b[ \t]*:?|:|=)[ \t\r\n]*(\S{{4,64}})", re.I)
+_PREFIXED = (  # "G-482913": the shape of a requisition number too, so only where it is named as the code
+    re.compile(rf"\b{_ANNOUNCES}\b[ \t]*(?:\bis\b|:|=)?[ \t\r\n]*((?-i:[A-Z]{{1,3}})-\d{{4,8}})(?![\w-])", re.I),
+    re.compile(r"(?<![\w-])([A-Z]{1,3}-\d{4,8}) is your (?:(?!reference\b|job\b|application\b|ticket\b|order\b)[\w-]+ ){0,3}?"
+               r"(?:code|otp|pin|password)\b"),
+)
+_CAPITALS_NOT_A_CODE = frozenset(
+    "ABOVE ATTACHED BELOW CHANGED CONFIDENTIAL ENCLOSED EXPIRED HIDDEN IMPORTANT INVALID PASSWORD PENDING PROTECTED "
+    "REQUIRED UNCHANGED UPDATED WARNING".split()
+)
+
+
+def _announced_secrets(text: str) -> set[str]:
+    """Passwords and codes that do not look like numbers: taken only from right behind the words that name them, and only
+    if they could not be an ordinary word ("Password: reset it here" says nothing secret)."""
+    found = set()
+    for m in _ANNOUNCED.finditer(text):
+        value = m.group(1).strip("\"'()[]*<>.,;:!?")
+        if len(value) < 4 or "://" in value or value.startswith("www.") or re.search(r"@[\w-]+\.", value):
+            continue
+        letters, digits = re.search(r"[A-Za-z]", value), re.search(r"\d", value)
+        if digits and letters:
+            secret = not re.fullmatch(r"\d+[- ]?(?:st|nd|rd|th|h|hrs?|hours?|mins?|minutes?|days?|digits?|characters?)", value)
+        elif digits:
+            secret = value.isdigit() and len(value) <= 10 and not re.fullmatch(r"(19|20)\d\d", value)
+        else:
+            alone = not text[m.end(1) :].split("\n", 1)[0].strip(" \t\r.,;:!)")
+            secret = bool(
+                re.search(r"[!#$%^&*+~]", value)
+                or re.search(r"[a-z][A-Z]", value)  # "kTqRzW"
+                or (alone and re.fullmatch(r"[A-Z]{6,12}", value) and value not in _CAPITALS_NOT_A_CODE)
+            )
+        if secret:
+            found.add(value)
+    return found
 
 
 def _lone_codes(text: str) -> set[str]:
@@ -304,7 +357,8 @@ def _lone_codes(text: str) -> set[str]:
 def find_codes(text: str | None) -> set[str]:
     """The one-time codes in a piece of text, exactly as written there."""
     t = re.sub(r"https?://\S+", " ", text or "")
-    found: set[str] = {m.group(1) for rx in (_USE_CODE, _SIGN_IN_WITH) for m in rx.finditer(t)} | _lone_codes(t)
+    found: set[str] = {m.group(1) for rx in (_USE_CODE, _SIGN_IN_WITH, *_PREFIXED) for m in rx.finditer(t)}
+    found |= _lone_codes(t) | _announced_secrets(t)
     if prove := _PROVE_IT.search(t):
         found.update(c for c in _BARE_CODE_LINE.findall(t, prove.start()) if not re.fullmatch(r"(19|20)\d\d", c))
     for cue in _CODE_CUE.finditer(t):
