@@ -199,7 +199,7 @@ Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules
 
 **Dashboard (home):**
 - Stat cards: Total applications (+this week), Waiting, Replies (human replies) & response rate, In progress (Under Review / Next Stage / Interview), Rejected, Ghosted (no reply after GHOSTED_AFTER_DAYS)
-- Charts: applications per week; status funnel (Applied → Replied → Interview → Offer); response rate by platform; status breakdown donut; average days to first reply
+- Charts: applications per week; replies you got (bars for Rejected, Under review, Next stage or interview, Offer, as shares of all replies, with a line giving answered, no reply, ghosted and withdrawn); response rate by platform; status breakdown donut; average days to first reply
 - Action panel: follow-ups due (Direct Email apps with no reply after FOLLOW_UP_AFTER_DAYS since last contact), upcoming interviews, needs-review count
 - Weekly insight: one short Gemini-generated (or template-based when quota is out) insight from aggregated stats only
 
