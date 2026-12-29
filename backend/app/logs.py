@@ -6,10 +6,17 @@ addresses, tokens, keys, query strings (search text and company names travel in 
 """
 import logging
 import os
+import re
 import secrets
 import traceback
 
 log = logging.getLogger("jobtracker")
+_PERSON_PATH = re.compile(r"^(/people/)[^/]+")
+
+
+def safe_path(path: str) -> str:
+    """A request path as it may be logged: without the id of a person."""
+    return _PERSON_PATH.sub(r"\1{id}", path)
 
 
 class _NoQueryString(logging.Filter):
@@ -18,7 +25,7 @@ class _NoQueryString(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
-            record.args = (args[0], args[1], args[2].split("?", 1)[0], args[3], args[4])
+            record.args = (args[0], args[1], safe_path(args[2].split("?", 1)[0]), args[3], args[4])
         return True
 
 

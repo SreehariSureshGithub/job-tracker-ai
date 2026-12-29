@@ -1,12 +1,14 @@
-"""Server-side sign-in sessions and pending Google logins, kept in sync_state.
+"""Server-side sign-in sessions and pending Google logins, each a row of its own.
 
-The signed cookie holds only a random id. The record it points to (email, name, picture, when it was created and last
-used) lives in the database under a SHA-256 hash of that id, so:
-- logging out deletes the record, and a copy of the old cookie stops working (within CACHE_SECONDS on other
-  processes; immediately on this one);
+The signed cookie holds only a random id. The `sessions` row it points to is found by a SHA-256 hash of that id and
+belongs to one user, so:
+- logging out deletes the row, and a copy of the old cookie stops working (within CACHE_SECONDS on other processes;
+  immediately on this one);
 - a session ends ABSOLUTE_DAYS after sign-in however often it is used, or after IDLE_DAYS without use;
-- the cookie itself reveals nothing (no e-mail, no name, no PKCE verifier);
-- deleting the `auth_sessions` row in sync_state signs every device out.
+- blocking a person deletes their sessions, and a session of anybody not active is no session;
+- each person has at most MAX_SESSIONS; nobody's sign-ins push another person's devices out;
+- the cookie itself reveals nothing (no e-mail, no name, no PKCE verifier).
+A login in progress belongs to nobody yet: it is a row of `sign_ins`.
 """
 from __future__ import annotations
 
@@ -15,22 +17,27 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from . import state_repo
-from .db import get_client
+from .db import system_client
 
-KEY = "auth_sessions"
-OAUTH_KEY = "oauth_pending"
+if TYPE_CHECKING:
+    from .people import Person
+
+SESSIONS = "sessions"
+SIGN_INS = "sign_ins"
 ABSOLUTE_DAYS = 30
 IDLE_DAYS = 14
 TOUCH_EVERY = timedelta(hours=1)  # how often "last used" is written back
 MAX_SESSIONS = 10
+MAX_PENDING = 100  # sign-ins in progress, of everybody together
 OAUTH_TTL = timedelta(minutes=10)
 CACHE_SECONDS = 30
+MAX_CACHED = 1000
 
 _lock = threading.Lock()
-_cache: dict[str, tuple[dict[str, Any] | None, float]] = {}
+_cache: dict[str, tuple["Person | None", float]] = {}  # by session hash
+_forgotten = 0  # raised by every clearing, so that a lookup already under way does not put back what was cleared
 
 
 def _now() -> datetime:
@@ -41,73 +48,84 @@ def _hash(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _iso(d: datetime) -> str:
-    return d.isoformat()
-
-
 def _at(s: str) -> datetime:
     return datetime.fromisoformat(s)
 
 
-def _alive(rec: dict[str, Any], now: datetime) -> bool:
-    return now - _at(rec["created"]) < timedelta(days=ABSOLUTE_DAYS) and now - _at(rec["seen"]) < timedelta(days=IDLE_DAYS)
+def _alive(row: dict, now: datetime) -> bool:
+    return now - _at(row["created_at"]) < timedelta(days=ABSOLUTE_DAYS) and now - _at(row["seen_at"]) < timedelta(days=IDLE_DAYS)
 
 
-def _load(client) -> dict[str, dict[str, Any]]:
-    return dict((state_repo.get_state(client, KEY) or {}).get("sessions") or {})
+def forget(hashed: str | None = None) -> None:
+    """Drop one cached lookup, or all of them."""
+    global _forgotten
+    with _lock:
+        _forgotten += 1
+        if hashed is None:
+            _cache.clear()
+        else:
+            _cache.pop(hashed, None)
 
 
-def _save(client, sessions: dict[str, dict[str, Any]]) -> None:
-    state_repo.set_state(client, KEY, {"v": 1, "sessions": sessions})
-
-
-def create(email: str, name: str | None, picture: str | None) -> str:
-    """Start a session; returns the raw id for the cookie."""
+def create(user_id: str) -> str:
+    """Start a session for this person; returns the raw id for the cookie."""
     raw = secrets.token_urlsafe(32)
     now = _now()
-    client = get_client()
-    with _lock:
-        sessions = {k: v for k, v in _load(client).items() if _alive(v, now)}
-        sessions[_hash(raw)] = {"email": email, "name": name, "picture": picture, "created": _iso(now), "seen": _iso(now)}
-        if len(sessions) > MAX_SESSIONS:  # keep the newest devices
-            sessions = dict(sorted(sessions.items(), key=lambda kv: kv[1]["created"])[-MAX_SESSIONS:])
-        _save(client, sessions)
-        _cache.clear()
+    client = system_client()
+    client.table(SESSIONS).insert(
+        {"id_hash": _hash(raw), "user_id": user_id, "created_at": now.isoformat(), "seen_at": now.isoformat()}
+    ).execute()
+    rows = (client.table(SESSIONS).select("id_hash,created_at,seen_at").eq("user_id", user_id)
+            .order("created_at", desc=True).execute().data)
+    live = [r["id_hash"] for r in rows if _alive(r, now)][:MAX_SESSIONS]  # keep the newest devices
+    if stale := [r["id_hash"] for r in rows if r["id_hash"] not in live]:
+        client.table(SESSIONS).delete().eq("user_id", user_id).in_("id_hash", stale).execute()
+    forget()
     return raw
 
 
-def lookup(raw: str | None) -> dict[str, Any] | None:
-    """The live session record for a cookie id, or None."""
+def lookup(raw: str | None) -> "Person | None":
+    """The person of a live session, as their row is now, or None."""
+    from . import people
+
     if not raw or not isinstance(raw, str):
         return None
-    h, mono = _hash(raw), time.monotonic()
-    hit = _cache.get(h)
+    hashed, mono = _hash(raw), time.monotonic()
+    with _lock:
+        hit, seen_clearing = _cache.get(hashed), _forgotten
     if hit and mono - hit[1] < CACHE_SECONDS:
         return hit[0]
     now = _now()
-    client = get_client()
+    client = system_client()
+    rows = client.table(SESSIONS).select("user_id,created_at,seen_at").eq("id_hash", hashed).limit(1).execute().data
+    person = None
+    if rows and _alive(rows[0], now):
+        person = people.get(rows[0]["user_id"])
+        if person is not None and person.status != people.ACTIVE:
+            person = None
+        if person is not None and now - _at(rows[0]["seen_at"]) > TOUCH_EVERY:
+            client.table(SESSIONS).update({"seen_at": now.isoformat()}).eq("id_hash", hashed).execute()
     with _lock:
-        sessions = _load(client)
-        rec = sessions.get(h)
-        if rec and not _alive(rec, now):
-            rec = None
-        if rec and now - _at(rec["seen"]) > TOUCH_EVERY:
-            rec = {**rec, "seen": _iso(now)}
-            sessions[h] = rec
-            _save(client, {k: v for k, v in sessions.items() if _alive(v, now)})
-        _cache[h] = (rec, mono)
-    return rec
+        if seen_clearing == _forgotten:  # nobody was signed out or blocked while this was being read
+            if len(_cache) >= MAX_CACHED:
+                _cache.clear()
+            _cache[hashed] = (person, mono)
+    return person
 
 
 def revoke(raw: str | None) -> None:
     if not raw or not isinstance(raw, str):
         return
-    client = get_client()
-    with _lock:
-        sessions = _load(client)
-        if sessions.pop(_hash(raw), None) is not None:
-            _save(client, sessions)
-        _cache.pop(_hash(raw), None)
+    system_client().table(SESSIONS).delete().eq("id_hash", _hash(raw)).execute()
+    forget(_hash(raw))
+
+
+def end_all(user_id: str) -> None:
+    """Every device of one person."""
+    try:
+        system_client().table(SESSIONS).delete().eq("user_id", user_id).execute()
+    finally:
+        forget()
 
 
 # ---- a Google login in progress (state + PKCE verifier stay on the server) -----------------------------------------
@@ -118,22 +136,27 @@ class Pending(NamedTuple):
     verifier: str
     purpose: str  # "login" or "connect" (Gmail): kept here, never taken from the browser
     session: str | None  # for "connect": the hash of the session that started it
+    time_zone: str | None  # for "login": the browser's, used at a first sign-in
 
 
 def same_session(raw: str | None, hashed: str | None) -> bool:
     return bool(hashed) and isinstance(raw, str) and _hash(raw) == hashed
 
 
-def oauth_begin(state: str, verifier: str, purpose: str = "login", session: str | None = None) -> str:
+def oauth_begin(state: str, verifier: str, purpose: str = "login", session: str | None = None,
+                time_zone: str | None = None) -> str:
     raw = secrets.token_urlsafe(32)
     now = _now()
-    client = get_client()
-    with _lock:
-        items = {k: v for k, v in ((state_repo.get_state(client, OAUTH_KEY) or {}).get("items") or {}).items()
-                 if now - _at(v["created"]) < OAUTH_TTL}
-        items[_hash(raw)] = {"state": state, "verifier": verifier, "created": _iso(now), "purpose": purpose,
-                             "session": _hash(session) if session else None}
-        state_repo.set_state(client, OAUTH_KEY, {"items": dict(list(items.items())[-20:])})
+    client = system_client()
+    client.table(SIGN_INS).delete().lt("created_at", (now - OAUTH_TTL).isoformat()).execute()
+    client.table(SIGN_INS).insert({
+        "id_hash": _hash(raw), "state": state, "verifier": verifier, "purpose": purpose,
+        "session_hash": _hash(session) if session else None, "time_zone": time_zone, "created_at": now.isoformat(),
+    }).execute()
+    extra = (client.table(SIGN_INS).select("id_hash").order("created_at", desc=True)
+             .range(MAX_PENDING, MAX_PENDING + 99).execute().data)
+    if extra:
+        client.table(SIGN_INS).delete().in_("id_hash", [r["id_hash"] for r in extra]).execute()
     return raw
 
 
@@ -141,13 +164,10 @@ def oauth_take(raw: str | None) -> Pending | None:
     """This attempt, used once; None when unknown or older than OAUTH_TTL."""
     if not raw or not isinstance(raw, str):
         return None
-    now = _now()
-    client = get_client()
-    with _lock:
-        items = dict(((state_repo.get_state(client, OAUTH_KEY) or {}).get("items") or {}))
-        rec = items.pop(_hash(raw), None)
-        if rec is not None:
-            state_repo.set_state(client, OAUTH_KEY, {"items": items})
-    if rec is None or now - _at(rec["created"]) >= OAUTH_TTL:
+    # One statement, so that of two callbacks at the same moment only one gets it.
+    rows = system_client().table(SIGN_INS).delete().eq("id_hash", _hash(raw)).execute().data
+    if not rows or _now() - _at(rows[0]["created_at"]) >= OAUTH_TTL:
         return None
-    return Pending(rec["state"], rec["verifier"], rec.get("purpose") or "login", rec.get("session"))
+    rec = rows[0]
+    return Pending(rec["state"], rec["verifier"], rec.get("purpose") or "login", rec.get("session_hash"),
+                   rec.get("time_zone"))

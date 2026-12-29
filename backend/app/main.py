@@ -10,7 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import logs
 from .config import Settings, get_settings
 from .ratelimit import Limiter, client_ip
-from .routers import ai, applications, auth, extract, feed, gmail, review, stats, sync
+from .routers import ai, applications, auth, extract, feed, gmail, people, review, stats, sync
 
 SESSION_DAYS = 30  # the cookie's lifetime; the server-side record also ends after 30 days (see auth_sessions)
 BODY_LIMIT = 64_000  # bytes per request body
@@ -22,11 +22,12 @@ _ready_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ready")
 
 
 def _database_answers() -> bool:
-    """One tiny query (a single key from sync_state). False on any error or after READY_TIMEOUT; never raises."""
-    from .db import get_client
+    """One tiny query (a single id from users, so that a database without the accounts step says it is not ready).
+    False on any error or after READY_TIMEOUT; never raises."""
+    from .db import system_client
 
     def probe() -> None:
-        get_client().table("sync_state").select("key").limit(1).execute()
+        system_client().table("users").select("id").limit(1).execute()
 
     try:
         _ready_pool.submit(probe).result(timeout=READY_TIMEOUT)
@@ -112,7 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             return await call_next(request)
         except Exception as e:  # noqa: BLE001
-            eid = logs.failure(f"{request.method} {request.url.path}", e)
+            eid = logs.failure(f"{request.method} {logs.safe_path(request.url.path)}", e)
             return JSONResponse({"detail": f"Something went wrong on the server (error {eid}).", "error_id": eid}, status_code=500)
 
     if settings.demo_mode:
@@ -171,7 +172,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=[frontend],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH"],
-        allow_headers=["Content-Type", "X-Demo-Session"],
+        allow_headers=["Content-Type", "X-Demo-Session", "X-ApplTrack-User"],
         expose_headers=["Retry-After"],
     )
 
@@ -186,7 +187,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(sync.router)
         app.include_router(ai.router)
         app.include_router(extract.router)
-    # These work on whatever get_client() returns: the real database, or the visitor's in-memory demo copy.
+        app.include_router(people.router)
+    # These work on whatever user_db() returns: one person's view of the database, or the visitor's in-memory demo copy.
     app.include_router(applications.router)
     app.include_router(stats.router)
     app.include_router(review.router)
@@ -217,7 +219,7 @@ def _add_demo(app: FastAPI) -> None:
 
     @app.middleware("http")
     async def demo_session(request: Request, call_next):
-        """Pick the visitor's private copy, enforce per-visitor limits, and make get_client() return that copy."""
+        """Pick the visitor's private copy, enforce per-visitor limits, and make user_db() return that copy."""
         if request.method == "OPTIONS" or request.url.path in ("/health", "/health/ready"):
             return await call_next(request)
         pool, lim = app.state.demo_pool, app.state.demo_limits

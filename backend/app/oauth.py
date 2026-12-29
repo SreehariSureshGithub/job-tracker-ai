@@ -32,6 +32,7 @@ class OAuthResult:
     granted_scopes: set[str]
     picture: str | None = None  # Google profile photo URL, for the account chip
     access_token: str | None = None  # to withdraw the permission of a wrong account that gave no refresh token
+    google_id: str | None = None  # the account's permanent id (the `sub` claim)
 
 
 def _configure_transport(s: Settings) -> None:
@@ -71,8 +72,7 @@ def start(s: Settings) -> tuple[str, str, str]:
     flow = _flow(s, SIGN_IN_SCOPES)
     url, state = flow.authorization_url(
         access_type="online",  # no refresh token (the library asks for one unless told not to)
-        prompt="select_account",
-        login_hint=s.allowed_email or None,
+        prompt="select_account",  # no login_hint: it would show an address to whoever opens this page
     )
     return url, state, flow.code_verifier
 
@@ -109,6 +109,7 @@ def exchange_code(s: Settings, code: str, state: str, code_verifier: str) -> OAu
         refresh_token=creds.refresh_token,
         granted_scopes=_granted(creds),
         access_token=creds.token,
+        google_id=claims.get("sub"),
     )
 
 

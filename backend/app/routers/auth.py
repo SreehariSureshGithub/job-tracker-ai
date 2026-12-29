@@ -1,12 +1,13 @@
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field
 
-from .. import auth_sessions, crypto, gmail_link, oauth
-from ..auth import is_allowed, require_user
+from .. import auth_sessions, crypto, gmail_link, oauth, people, zone
+from ..auth import current_person, require_user
 from ..config import Settings, get_settings
-from ..db import get_client
+from ..db import user_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -15,13 +16,6 @@ def _to_frontend(path: str = "/", **params: str) -> RedirectResponse:
     base = get_settings().frontend_url.rstrip("/")
     qs = f"?{urlencode(params)}" if params else ""
     return RedirectResponse(f"{base}{path}{qs}", status_code=302)
-
-
-def _signed_in(request: Request) -> str | None:
-    try:
-        return require_user(request)
-    except HTTPException:
-        return None
 
 
 def _require_configured(s: Settings) -> None:
@@ -40,14 +34,15 @@ def _to_google(request: Request, start, s: Settings, **pending) -> RedirectRespo
 
 
 @router.get("/login")
-def login(request: Request):
-    """Sign in: asks Google who you are and nothing else. The Gmail connection is not touched."""
+def login(request: Request, tz: str | None = Query(None, max_length=64)):
+    """Sign in: asks Google who you are and nothing else. The Gmail connection is not touched. `tz` is the browser's
+    time zone, kept for a first sign-in."""
     s = get_settings()
     if s.auth_disabled:
         return _to_frontend("/")
     _require_configured(s)
     request.session.clear()
-    return _to_google(request, oauth.start, s)
+    return _to_google(request, oauth.start, s, time_zone=tz if people.is_time_zone(tz) else None)
 
 
 @router.get("/connect-gmail")
@@ -56,7 +51,7 @@ def connect_gmail(request: Request):
     s = get_settings()
     if s.auth_disabled:
         return _to_frontend("/settings")
-    if not _signed_in(request):
+    if not current_person(request):
         return _to_frontend("/login")
     _require_configured(s)
     return _to_google(request, oauth.start_connect, s, purpose="connect", session=request.session.get("sid"))
@@ -70,7 +65,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         return _finish_connect(request, s, pending, code, state, error)
     # Signing in starts by ending the session, so whoever still has one was connecting Gmail, too long ago to say more.
     stale = not pending or not state or state != pending.state
-    if stale and _signed_in(request):
+    if stale and current_person(request):
         return _to_frontend("/settings", gmail="expired")
 
     if error:  # e.g. user pressed Cancel on the consent screen
@@ -83,13 +78,19 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     except Exception:  # bad/expired code, token verification failure, network
         return _to_frontend("/login", error="exchange")
 
-    # Single-user app: only the owner may log in. Nothing is stored for anyone else.
-    if not result.email_verified or not is_allowed(result.email):
-        request.session.clear()
-        return _to_frontend("/login", error="not_allowed")
-
+    # Only people on the invite list. Nothing is stored for anyone else, and every refusal looks the same.
+    person = people.sign_in(
+        email=result.email, google_id=result.google_id, name=result.name, picture=result.picture,
+        time_zone=pending.time_zone,
+    ) if result.email_verified else None
     request.session.clear()  # fresh session on login
-    request.session["sid"] = auth_sessions.create(result.email, result.name, result.picture)
+    if person is None:
+        return _to_frontend("/login", error="not_allowed")
+    sid = auth_sessions.create(person.id)
+    if not people.is_active(person.id):  # blocked between the two steps
+        auth_sessions.end_all(person.id)
+        return _to_frontend("/login", error="not_allowed")
+    request.session["sid"] = sid
     return _to_frontend("/")
 
 
@@ -101,8 +102,8 @@ def _finish_connect(
     def answer(outcome: str) -> RedirectResponse:
         return _to_frontend("/settings", gmail=outcome)
 
-    signed_in = _signed_in(request)
-    if not signed_in:
+    person = current_person(request)
+    if not person:
         return _to_frontend("/login")
     if not auth_sessions.same_session(request.session.get("sid"), pending.session):
         return answer("expired")
@@ -115,17 +116,24 @@ def _finish_connect(
     except Exception:
         return answer("failed")
 
-    client = get_client()
-    expected = (gmail_link.record(client) or {}).get("email") or signed_in
-    if not result.email_verified or result.email.strip().lower() != expected.strip().lower():
+    client = user_db(person)
+    # A member connects their own mail only. The owner may reconnect the address that was connected before.
+    connected = (gmail_link.record(client) or {}).get("email") if person.is_owner else None
+    if (not result.email_verified
+            or people.email_key(result.email) != people.email_key(connected or person.email)
+            or (person.google_id and result.google_id != person.google_id)):
         token = result.refresh_token or result.access_token
-        withdrawn = bool(token) and oauth.revoke(token)
+        # Somebody else's account is not withdrawn: that would end THEIR connection.
+        theirs = people.belongs_to_another(result.email, result.google_id, person.id)
+        withdrawn = bool(token) and not theirs and oauth.revoke(token)
         return answer("wrong_account" if withdrawn else "wrong_account_not_withdrawn")
     # Right account without the permission: not withdrawn, that would end a connection it may already have.
     if oauth.GMAIL_SCOPE not in result.granted_scopes:
         return answer("not_ticked")
     if not result.refresh_token:
         return answer("no_refresh_token")
+    if not current_person(request):  # blocked or signed out while Google was answering
+        return _to_frontend("/login")
     gmail_link.connect(client, result.email, crypto.seal_token(result.refresh_token, s))
     return answer("connected")
 
@@ -138,7 +146,25 @@ def logout(request: Request) -> dict:
     return {"ok": True}
 
 
+def _me(person: people.Person, time_zone: str) -> dict:
+    return {"id": person.id, "email": person.email, "name": person.name, "picture": person.picture,
+            "role": people.OWNER if person.is_owner else people.MEMBER, "time_zone": time_zone}
+
+
 @router.get("/me")
-def me(request: Request, email: str = Depends(require_user)) -> dict:
-    rec = getattr(request.state, "user", None) or {}
-    return {"email": email, "name": rec.get("name"), "picture": rec.get("picture")}
+def me(person: people.Person = Depends(require_user)) -> dict:
+    return _me(person, person.time_zone)
+
+
+class MeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    time_zone: str = Field(max_length=64)
+
+
+@router.patch("/me")
+def update_me(body: MeIn, person: people.Person = Depends(require_user)) -> dict:
+    if not people.is_time_zone(body.time_zone):
+        raise HTTPException(422, "That is not a time zone.")
+    people.set_time_zone(person.id, body.time_zone)
+    zone.use(body.time_zone)
+    return _me(person, body.time_zone)
