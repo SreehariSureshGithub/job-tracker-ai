@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RefreshCw, TriangleAlert, X } from "lucide-react";
+import { Info, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
+import { memberAiText } from "@/components/ai-usage-card";
+import { useUser } from "@/components/auth-gate";
 import { useSettings } from "@/components/settings-context";
 import { useSync } from "@/components/sync-provider";
 import { buttonVariants } from "@/components/ui/button";
+import { clockTime, zoneLabel } from "@/lib/format";
 import { connectUrl } from "@/lib/gmail-status";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +22,8 @@ export function timeAgo(iso: string, now: number): string {
   if (h < 24) return `${h} h ago`;
   return `${Math.round(h / 24)} d ago`;
 }
+
+const QUEUED = "Your sync starts in a moment.";
 
 /** "Synced 5 min ago", kept current. The clock is only read in timers, never while rendering/prerendering. */
 function LastSynced({ iso }: { iso: string }) {
@@ -54,7 +59,10 @@ function aiNote(summary: NonNullable<ReturnType<typeof useSync>["lastSummary"]>)
   if (ai.stopped_reason) return `${ai.stopped_reason}. Mail was summarised by the quick rules instead.`;
   const left = summary.pending_left ?? 0;
   if (ai.daily_limit_hit && left > 0)
-    return `Daily AI limit reached; ${left} email${left === 1 ? "" : "s"} got quick summaries, AI will finish after ${ai.resets_at_dubai} (Dubai).`;
+    {
+    const after = ai.resets_at ? ` after ${clockTime(ai.resets_at)} (${zoneLabel()})` : " later";
+    return `Daily AI limit reached; ${left} email${left === 1 ? "" : "s"} got quick summaries, AI will finish${after}.`;
+  }
   return null;
 }
 
@@ -70,6 +78,7 @@ export function SyncStatus() {
 
   let text: React.ReactNode;
   if (s.offline) text = "Gmail not connected";
+  else if (s.syncing && s.queued) text = QUEUED;
   else if (s.syncing && s.aiWait) text = <AiWaitText wait={s.aiWait} />;
   else if (s.syncing)
     text = s.progress ? (s.progress.total === 0 ? "Nothing new" : `Syncing ${s.progress.done} of ${s.progress.total}`) : "Checking Gmail…";
@@ -99,17 +108,25 @@ export function SyncStatus() {
 export function SyncNotice() {
   const s = useSync();
   const [hidden, setHidden] = useState<string | null>(null);
+  const member = useUser()?.role === "member";
   let message: string | null = null;
-  let tone: "error" | "warn" = "warn";
+  let tone: "error" | "warn" | "info" = "warn";
   if (s.offline) message = null; // also nothing from an old sync's summary
   else if (s.error) {
     tone = "error";
     message = s.error.reconnect ? "Gmail needs to be reconnected before the next sync." : `Sync problem: ${s.error.message}`;
   } else if (!s.syncing && s.warning) message = s.warning;
   else if (!s.syncing && s.lastSummary?.partial) message = "Gmail rate limit: the rest will sync next time.";
-  else if (!s.syncing && s.lastSummary) message = aiNote(s.lastSummary);
+  else if (!s.syncing && member && s.aiWaiting > 0) {
+    tone = "info"; // nothing is wrong
+    message = memberAiText(s.aiWaiting);
+  } else if (!s.syncing && s.lastSummary) message = aiNote(s.lastSummary);
   // on phones the header has no room for progress text, so show it here while syncing
-  const progress = !s.offline && s.syncing && s.progress && s.progress.total > 0 ? `Syncing ${s.progress.done} of ${s.progress.total} e-mails…` : null;
+  let progress: string | null = null;
+  if (!s.offline && s.syncing) {
+    if (s.queued) progress = QUEUED;
+    else if (s.progress && s.progress.total > 0) progress = `Syncing ${s.progress.done} of ${s.progress.total} e-mails…`;
+  }
 
   return (
     <>
@@ -119,10 +136,12 @@ export function SyncNotice() {
           role={tone === "error" ? "alert" : "status"}
           className={cn(
             "flex items-center gap-2 border-b px-4 py-2 text-xs md:px-6",
-            tone === "error" ? "bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200",
+            tone === "error" && "bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200",
+            tone === "warn" && "bg-amber-50 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200",
+            tone === "info" && "bg-muted/60 text-foreground",
           )}
         >
-          <TriangleAlert className="size-3.5 shrink-0" />
+          {tone === "info" ? <Info className="size-3.5 shrink-0 text-muted-foreground" /> : <TriangleAlert className="size-3.5 shrink-0" />}
           <span className="min-w-0 flex-1">{message}</span>
           {s.error?.reconnect && (
             <a href={connectUrl(s.gmail)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-11 bg-background md:h-7")}>

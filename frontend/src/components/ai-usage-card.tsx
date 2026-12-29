@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Sparkles, TriangleAlert } from "lucide-react";
 
+import { useUser } from "@/components/auth-gate";
 import { ChartCard, ChartTooltip } from "@/components/dashboard/chart-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { clockTime, zoneLabel } from "@/lib/format";
 import type { AiUsage } from "@/lib/types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -18,6 +20,13 @@ function resetsIn(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.round((seconds % 3600) / 60);
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
+}
+
+/** What a member is told in place of the quota: there is no AI for them yet. */
+export function memberAiText(waiting: number): string {
+  if (!waiting) return "Reading e-mails with AI is not available for your account yet.";
+  const [mails, them] = waiting === 1 ? ["e-mail is", "it"] : ["e-mails are", "them"];
+  return `${waiting} ${mails} waiting. Reading ${them} with AI is not available for your account yet.`;
 }
 
 function Meter({ u }: { u: AiUsage }) {
@@ -33,7 +42,7 @@ function Meter({ u }: { u: AiUsage }) {
           <span className="text-base font-normal text-muted-foreground"> / {limit} today</span>
         </p>
         <p className="text-sm text-muted-foreground">
-          resets in {resetsIn(u.today.resets_in_seconds)} ({u.today.resets_at_dubai} Dubai)
+          resets in {resetsIn(u.today.resets_in_seconds)} ({clockTime(u.today.resets_at)} {zoneLabel()})
         </p>
       </div>
       <div
@@ -59,6 +68,7 @@ function Meter({ u }: { u: AiUsage }) {
 export function AiUsageCard() {
   const [usage, setUsage] = useState<AiUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const member = useUser()?.role === "member"; // no meter, history or model for them
 
   const load = useCallback(() => {
     api<AiUsage>("/ai/usage")
@@ -92,25 +102,26 @@ export function AiUsageCard() {
           </>
         )}
         {!usage && !error && <Skeleton className="h-20 w-full" />}
+        {usage && member && <p className="text-sm text-muted-foreground">{memberAiText(usage.waiting ?? 0)}</p>}
         {usage?.demo && (
           <p className="rounded-md bg-primary/[0.06] px-3 py-2 text-xs text-muted-foreground">
             Sample data: the demo never calls Gemini, so this history is invented.
           </p>
         )}
-        {usage && !usage.configured && (
+        {usage && !member && !usage.configured && (
           <p className="text-sm text-muted-foreground">
             AI is off (no <code>GEMINI_API_KEY</code>, or <code>GEMINI_RPD_LIMIT=0</code>). Sync still works: emails the quick rules
             are unsure about wait as <em>Pending</em> until AI is on.
           </p>
         )}
-        {usage?.configured && <Meter u={usage} />}
-        {usage && (
+        {usage?.configured && !member && <Meter u={usage} />}
+        {usage && !member && (
           <p className="text-xs text-muted-foreground">
             Model <code>{usage.model}</code> · {usage.today.tokens_in.toLocaleString()} tokens in, {usage.today.tokens_out.toLocaleString()} out today ·
             day ends at midnight Los Angeles time
           </p>
         )}
-        {usage?.last_error && (
+        {usage?.last_error && !member && (
           <p className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
             <span>
@@ -121,7 +132,7 @@ export function AiUsageCard() {
         )}
       </section>
 
-      {usage && (
+      {usage && !member && (
         <ChartCard
           title="AI calls per day"
           description="Last 7 days (days end at midnight Los Angeles time)"

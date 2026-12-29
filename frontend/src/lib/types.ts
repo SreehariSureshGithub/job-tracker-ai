@@ -110,7 +110,7 @@ export type SyncSummary = {
     resolved?: number;
     daily_limit_hit?: boolean;
     stopped_reason?: string | null;
-    resets_at_dubai?: string;
+    resets_at?: string;
   };
 };
 
@@ -126,11 +126,14 @@ export type AiUsage = {
     tokens_in: number;
     tokens_out: number;
     resets_in_seconds: number;
-    resets_at_dubai: string;
+    resets_at: string;
   };
   days: { date: string; calls: number; failed: number }[];
   last_error: { at: string; message: string } | null;
   day_boundary: string;
+  /** false: there is no AI for this person; `waiting` e-mails stay unread by it */
+  available?: boolean;
+  waiting?: number;
   /** demo build: invented sample history, no AI calls */
   demo?: boolean;
 };
@@ -139,6 +142,8 @@ export type AiUsage = {
 export type SyncJob = {
   id: string;
   running: boolean;
+  /** waiting for its turn: the server runs only a few syncs at once */
+  queued?: boolean;
   started_at: string;
   finished_at: string | null;
   first_run: boolean;
@@ -159,6 +164,8 @@ export type SyncStatus = {
   last_error?: { at: string; message: string; error_id: string | null } | null;
   away: AwayItem[];
   job?: SyncJob | null;
+  /** absent on a backend from before separate accounts */
+  ai?: { available: boolean; waiting: number };
   /** absent on a backend that cannot disconnect Gmail yet */
   gmail?: SyncGmail;
 };

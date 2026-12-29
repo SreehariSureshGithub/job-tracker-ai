@@ -20,6 +20,10 @@ export type SyncCtx = {
   /** null until the number of emails to process is known */
   progress: { done: number; total: number } | null;
   firstRun: boolean;
+  /** the sync waits for its turn on the server */
+  queued: boolean;
+  /** e-mails waiting because this person has no AI; 0 when there is AI */
+  aiWaiting: number;
   lastSyncAt: string | null;
   lastSummary: SyncSummary | null;
   error: { message: string; reconnect: boolean } | null;
@@ -56,6 +60,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [progress, setProgress] = useState<SyncCtx["progress"]>(null);
   const [firstRun, setFirstRun] = useState(false);
+  const [queued, setQueued] = useState(false);
+  const [aiWaiting, setAiWaiting] = useState(0);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [lastSummary, setLastSummary] = useState<SyncSummary | null>(null);
   const [error, setError] = useState<SyncCtx["error"]>(null);
@@ -92,6 +98,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const show = useCallback(
     (job: SyncJob): boolean => {
       setFirstRun(job.first_run);
+      setQueued(job.running && !!job.queued);
       setProgress(job.progress);
       setWarning(job.warning);
       setAiWait(job.ai_wait ? { seconds: job.ai_wait.seconds, at: Date.now(), reason: job.ai_wait.reason } : null);
@@ -116,6 +123,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
   const applyStatus = useCallback((s: SyncStatus) => {
     setLastSyncAt(s.last_sync_at);
+    setAiWaiting(s.ai && !s.ai.available ? s.ai.waiting : 0);
     setLastSummary(notConnected(s.gmail?.state) ? null : s.last_summary);
     if (s.gmail) setGmailLink(s.gmail.state);
     if (s.gmail?.first_sync_pending) catchingUp.current = true;
@@ -154,6 +162,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       } finally {
         watching.current = null;
         setSyncing(false);
+        setQueued(false);
         setProgress(null);
         setAiWait(null);
       }
@@ -208,6 +217,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       syncing,
       progress,
       firstRun,
+      queued,
+      aiWaiting,
       lastSyncAt,
       lastSummary,
       error,
@@ -217,7 +228,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       offline,
       syncNow: run,
     }),
-    [syncing, progress, firstRun, lastSyncAt, lastSummary, error, warning, aiWait, link, offline, run],
+    [syncing, progress, firstRun, queued, aiWaiting, lastSyncAt, lastSummary, error, warning, aiWait, link, offline, run],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
