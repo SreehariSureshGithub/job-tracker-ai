@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useAddApplication, APPLICATIONS_CHANGED } from "@/components/add-application";
 import { InsightLine, TodayStrip } from "@/components/dashboard/today-strip";
-import { FunnelChart, PlatformChart, StatusBars, WeeklyChart, type ChartsData } from "@/components/dashboard/charts";
+import { PlatformChart, RepliesChart, StatusBars, WeeklyChart, type ChartsData } from "@/components/dashboard/charts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
@@ -150,7 +150,7 @@ export function DashboardView() {
         {c ? (
           <>
             <WeeklyChart data={c.per_week} />
-            <FunnelChart data={c.funnel} />
+            <RepliesChart data={c.status_breakdown} />
             <PlatformChart data={c.by_platform} />
             <StatusBars data={c.status_breakdown} />
           </>

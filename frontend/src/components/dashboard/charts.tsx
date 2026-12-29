@@ -1,8 +1,9 @@
 "use client";
 
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { ChartCard, ChartTooltip } from "@/components/dashboard/chart-card";
+import { repliesSummary } from "@/components/dashboard/replies";
 
 export type ChartsData = {
   per_week: { week_start: string; count: number }[];
@@ -55,39 +56,34 @@ export function WeeklyChart({ data }: { data: ChartsData["per_week"] }) {
   );
 }
 
-// ---- Funnel (ordered stages: one-hue ordinal ramp) ---------------------------------------------------------
+// ---- Replies you got: what the answered applications were told, coloured like their statuses -----------------------
 
-export function FunnelChart({ data }: { data: ChartsData["funnel"] }) {
-  const top = data[0]?.count || 1;
-  const rows = data.map((d) => ({ ...d, label: `${d.count} · ${pct(d.count / top)}` }));
+export function RepliesChart({ data }: { data: ChartsData["status_breakdown"] }) {
+  const { replies, sentence, bars, max } = repliesSummary(data);
   return (
     <ChartCard
-      title="Status funnel"
-      description="Applied → Replied → Interview → Offer, from current statuses"
-      table={{ columns: ["Stage", "Applications", "% of applied"], rows: data.map((d) => [d.stage, d.count, pct(d.count / top)]) }}
+      title="Replies you got"
+      description={sentence}
+      table={replies ? { columns: ["Reply", "Applications", "Share of replies"], rows: bars.map((b) => [b.label, b.count, pct(b.share)]) } : undefined}
     >
-      <div className="h-64" role="img" aria-label="Funnel of applications by stage">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 88, bottom: 4, left: 0 }} barCategoryGap={10}>
-            <XAxis type="number" hide domain={[0, top]} />
-            <YAxis type="category" dataKey="stage" tick={{ ...AXIS, fill: "var(--viz-ink-2)" }} axisLine={false} tickLine={false} width={72} />
-            <Tooltip
-              cursor={HOVER}
-              content={({ active, payload }) =>
-                active && payload?.length ? (
-                  <ChartTooltip title={payload[0].payload.stage} lines={[payload[0].payload.label]} />
-                ) : null
-              }
-            />
-            <Bar dataKey="count" radius={[0, 4, 4, 0]} minPointSize={3} isAnimationActive={false}>
-              {rows.map((_, i) => (
-                <Cell key={i} fill={`var(--ord-${i + 1})`} />
-              ))}
-              <LabelList dataKey="label" position="right" fill="var(--viz-ink-2)" fontSize={13} />
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      {replies ? (
+        // Label and numbers sit above their bar, so neither is cut short on a narrow screen.
+        <ul className="grid gap-3" aria-label="Replies by kind">
+          {bars.map((b) => (
+            <li key={b.label} className="grid gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--viz-grid)]/50">
+              <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                <span className="text-[var(--viz-ink-2)]">{b.label}</span>
+                <span className="tabular-nums">
+                  {b.count} <span className="text-[var(--viz-ink-2)]">· {pct(b.share)}</span>
+                </span>
+              </span>
+              <span className="block h-5 rounded-r-[4px]" style={{ width: `${(b.count / max) * 100}%`, minWidth: 4, background: b.color }} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="py-6 text-center text-sm text-[var(--viz-ink-2)]">No replies yet. They will show up here as they arrive.</p>
+      )}
     </ChartCard>
   );
 }

@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 
 export type TableData = { columns: string[]; rows: (string | number)[][] };
 
-/** Card with a title, a chart/table toggle (the table view is the accessible text alternative). */
+/** Card with a title, a chart/table toggle (the table view is the accessible text alternative).
+ *  Without `table` there is nothing to tabulate, and no toggle. */
 export function ChartCard({
   title,
   description,
@@ -17,7 +18,7 @@ export function ChartCard({
 }: {
   title: string;
   description?: string;
-  table: TableData;
+  table?: TableData;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -29,18 +30,20 @@ export function ChartCard({
           <h2 className="section-title">{title}</h2>
           {description && <p className="text-xs text-[var(--viz-ink-2)]">{description}</p>}
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-11 text-muted-foreground md:size-8"
-          aria-pressed={asTable}
-          aria-label={asTable ? `Show ${title} as chart` : `Show ${title} as table`}
-          onClick={() => setAsTable((v) => !v)}
-        >
-          {asTable ? <BarChart3 /> : <Table2 />}
-        </Button>
+        {table && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-11 text-muted-foreground md:size-8"
+            aria-pressed={asTable}
+            aria-label={asTable ? `Show ${title} as chart` : `Show ${title} as table`}
+            onClick={() => setAsTable((v) => !v)}
+          >
+            {asTable ? <BarChart3 /> : <Table2 />}
+          </Button>
+        )}
       </div>
-      {asTable ? (
+      {table && asTable ? (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
