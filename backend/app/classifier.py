@@ -179,6 +179,8 @@ _ASKED_NOW = re.compile(
 )
 _DOWNGRADED = {"Rejection", "Interview", "Assessment", "Recruiter Reply"}
 _CONDITIONAL_WEIGHT = 0.55
+# an employer may sign off with its newsletter: that word alone does not hide a mail that speaks of your application
+_OF_YOURS = re.compile(r"\b(your (job )?(application|candidacy)|you(['\u2019]ve| have)? applied|applying (to|for))\b", re.I)
 _CONFIRMING_DOMAINS = ("linkedin.com", "indeed.com", "indeedapply.com")
 
 
@@ -318,7 +320,9 @@ def classify(subject: str | None, body: str | None, from_address: str | None = N
     # Noise senders (job-alert mailers) are irrelevant unless the text carries a strong employer signal.
     employer_strong = {c: s for c, s in strong.items() if c != "Irrelevant"}
     if not employer_strong and (noise_sender or "Irrelevant" in strong):
-        if not noise_sender and invites(text):  # "you are invited ..., have a look at our newsletter": not to be dropped
+        newsletter = [p for w, p in found.get("Irrelevant", []) if w >= CONFIDENT] == ["newsletter"]
+        yours = newsletter and _OF_YOURS.search(text) and not is_advert(text)
+        if not noise_sender and (invites(text) or yours):  # "you are invited ..., see our newsletter": not to be dropped
             return Classification("Unknown", 0.5, hits=hits)
         return Classification("Irrelevant", max(strong.get("Irrelevant", 0), 0.9 if noise_sender else 0), hits=hits)
 

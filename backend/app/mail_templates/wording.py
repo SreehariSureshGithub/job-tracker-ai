@@ -342,11 +342,15 @@ _MONTH = (r"(?:January|February|March|April|May|June|July|August|September|Octob
           r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)")
 _PLACE = (r"(?:Dubai|Abu Dhabi|Sharjah|Ajman|Ras Al Khaimah|UAE|United Arab Emirates|Riyadh|Jeddah|Saudi Arabia|KSA|Doha|"
           r"Qatar|Muscat|Oman|Bahrain|Kuwait|India|Bangalore|Bengaluru|Chennai|Hyderabad|Mumbai|Pune|Delhi|London)")
+_DATE = (rf"(?:the )?(?:{_DAY}\b|\d{{1,2}}(?:st|nd|rd|th)\b|\d{{1,2}} {_MONTH}\b|{_MONTH}\.? \d{{1,2}}(?:st|nd|rd|th)?\b|"
+         r"\d+[/.-]\d)")
+_DUE = r"(?:by|before|until|till) "
 _WHEN_OR_WHERE = re.compile(
-    rf",?\s+(?=on (?:the )?(?:{_DAY}\b|\d{{1,2}}(?:st|nd|rd|th)\b|\d{{1,2}} {_MONTH}\b|{_MONTH}\.? \d{{1,2}}(?:st|nd|rd|th)?\b|\d+[/.-]\d)"
+    rf",?\s+(?=(?:on |{_DUE}){_DATE}"
+    rf"|{_DUE}(?:tomorrow|today|(?:next|this) (?:{_DAY}|week|month))\b"
     r"|at (?:\d{1,2}(?:[:.]\d\d\b| ?[aApP]\.?[mM]\b)|noon\b|midday\b)"
     rf"|(?:next|last) (?:{_DAY}|week|month|year)\b|this (?:morning|afternoon|week)\b|(?:yesterday|today|tomorrow)\b"
-    rf"|in (?:the )?{_PLACE}(?=$|[,.(]| (?:on|at|next|last) ))"
+    rf"|in (?:the )?{_PLACE}(?=$|[,.(]| (?:on|at|next|last) | {_DUE}{_DATE}))"
 )
 
 

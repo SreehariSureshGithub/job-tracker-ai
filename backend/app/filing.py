@@ -26,7 +26,7 @@ from .emails_repo import item_message_id
 from .gmail import MailMeta
 from .intake import ACTION_EVENTS, CLASS_EVENT, CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, stated_name
 from .mail_templates import JobEvent
-from .mail_text import summarize
+from .mail_text import mask_codes, summarize
 from .matcher import (
     CONFIRM_DAYS, DIFFERENT, SAME, Index, JobMatch, Match, app_requisitions, compare_company, compare_role, confirms, domain_of, index_app,
     is_placeholder_company, is_platform_sender, match_email, match_job, norm_company, norm_text, other_number,
@@ -231,15 +231,19 @@ def event_summary(
 def _say_what_happened(
     m: _Mail, event: str | None, job: JobEvent | None, app: dict[str, Any] | None = None, own: str | None = None
 ) -> None:
-    """Make the summary ours, for news or a task that a template or the rules are sure of. The AI's summary and an
-    unsure reading stay. Names: what the mail states, then the company whose own domain wrote, then the application the
+    """Make the summary ours, for news or a task that a template or the rules are sure of. An unsure reading stays,
+    and so does the AI's summary, except that a rejection says so first: the AI's own words may not. Names: what the mail states, then the company whose own domain wrote, then the application the
     e-mail is linked to (`app`): never one that is only suggested."""
-    if m.ai or not m.cls.confident or event not in _TOLD:
+    if not m.cls.confident or event not in _TOLD or (m.ai and event != "rejected"):
         return
     linked = {k: v for k, v in (app or {}).items() if v and str(v).lower() != _NO_ROLE}
-    m.summary = event_summary(
+    said = event_summary(
         event, (job.company if job else None) or own or linked.get("company"), (job.role if job else None) or linked.get("role"),
         subject=m.meta.subject, text=m.reading.text, platform=platform_of(m.meta.from_header), deadline=m.reading.deadline)
+    if m.ai:  # from the answer itself, not from m.summary: this runs again once the application is known
+        theirs = mask_codes((m.ai.summary or "").replace("\x00", ""))
+        said = _cut(f"{said} {theirs}".strip(), _SUMMARY_MAX)
+    m.summary = said
 
 
 def _read_event(cls: Classification, job: JobEvent | None) -> str | None:
