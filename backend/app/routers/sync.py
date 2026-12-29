@@ -101,7 +101,7 @@ def sync_status(_user: str = Depends(require_user)) -> dict[str, Any]:
         "last_summary": last.get("summary"),
         "last_error": last_error,
         "away": digest.get("items", []),
-        "job": job.public() if job else None,
+        "job": gmail_link.shown_job(job, info),
         "gmail": info,
     }
 

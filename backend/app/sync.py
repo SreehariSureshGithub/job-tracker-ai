@@ -586,42 +586,48 @@ def _run(
         done_n = base + k + len(chunk)
         yield {"type": "progress", "done": done_n, "total": total}
 
-    with unit():
-        still_connected()  # before the cursor moves
+    # Follow-ups are counted once, from complete data. A run cut short by a rate limit has unprocessed mail of unknown
+    # threads, so nothing is counted and everything stays remembered. Otherwise every application is counted except
+    # those with an e-mail that failed on one of their threads (a reply might be missing there); those wait, so one
+    # persistently failing e-mail cannot block follow-up counting for everything else.
+    clean = not partial and not counters.get("errors", 0)
+    pending_fu = touched | dirty
+    blocked: set[str] | None = None  # None: nothing was counted
+    if not partial and pending_fu:
+        blocked = {c for c in pending_fu if c in idx.apps and set(idx.apps[c].get("gmail_thread_ids") or []) & failed_threads}
+        still_connected()
+        # Counting can take long, so it is not one unit: each write is its own, and a disconnect stops it half-way. The
+        # whole list is remembered first, so that the next sync counts again.
+        if gate is not None and touched:
+            remember_dirty()
+        finalize_follow_ups(store, idx, pending_fu - blocked, counters)
 
-        # Follow-ups are counted once, from complete data. A run cut short by a rate limit has unprocessed mail of unknown
-        # threads, so nothing is counted and everything stays remembered. Otherwise every application is counted except
-        # those with an e-mail that failed on one of their threads (a reply might be missing there); those wait, so one
-        # persistently failing e-mail cannot block follow-up counting for everything else.
-        clean = not partial and not counters.get("errors", 0)
-        pending_fu = touched | dirty
-        if not partial and pending_fu:
-            blocked = {c for c in pending_fu if c in idx.apps and set(idx.apps[c].get("gmail_thread_ids") or []) & failed_threads}
-            finalize_follow_ups(store, idx, pending_fu - blocked, counters)
+    errors = counters.get("errors", 0) + (1 if partial else 0)
+    summary = {
+        "partial": partial,
+        "in_mailbox": len(refs),
+        "new_messages": len(fresh),
+        "relevant": len(order),
+        "ignored": len(fresh) - len(order),
+        **{k: counters.get(k, 0) for k in
+           ("matched", "unmatched", "irrelevant", "automated_replies_ignored", "sent", "sent_matched", "followups_updated", "followups_skipped_locked",
+            "applications_updated", "status_changes", "review_items", "conflicts", "by_rules", "by_ai", "pending",
+            "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "created", "bounces",
+            "templates", "incomplete_layouts", "errors")},
+        "templates_by_sender": counters.layouts["templates"],
+        "incomplete_by_sender": counters.layouts["incomplete_layouts"],
+        "sent_backfill": {"ran": backfill, "listed": backfill_listed, "completed": bool(backfill and clean)},
+        "ai": ai.stats() if ai is not None else {"configured": False},
+        "pending_left": store.count_pending(),
+    }
+    with unit():  # what says how far this run got: all of it, or none
+        still_connected()  # before the cursor moves
+        if blocked is not None:
             store.set_state(KEY_FU_DIRTY, {"codes": sorted(blocked)})
         elif partial and touched:
             remember_dirty()
         if clean and backfill:
             store.set_state(KEY_SENT_BACKFILL, {"at": now.isoformat(), "since": backfill_since.isoformat(), "listed": backfill_listed})
-
-        errors = counters.get("errors", 0) + (1 if partial else 0)
-        summary = {
-            "partial": partial,
-            "in_mailbox": len(refs),
-            "new_messages": len(fresh),
-            "relevant": len(order),
-            "ignored": len(fresh) - len(order),
-            **{k: counters.get(k, 0) for k in
-               ("matched", "unmatched", "irrelevant", "automated_replies_ignored", "sent", "sent_matched", "followups_updated", "followups_skipped_locked",
-                "applications_updated", "status_changes", "review_items", "conflicts", "by_rules", "by_ai", "pending",
-                "backlog_resolved", "backlog_irrelevant", "unverified_senders", "interview_times_rejected", "created", "bounces",
-                "templates", "incomplete_layouts", "errors")},
-            "templates_by_sender": counters.layouts["templates"],
-            "incomplete_by_sender": counters.layouts["incomplete_layouts"],
-            "sent_backfill": {"ran": backfill, "listed": backfill_listed, "completed": bool(backfill and clean)},
-            "ai": ai.stats() if ai is not None else {"configured": False},
-            "pending_left": store.count_pending(),
-        }
         # Advance the cursor only on a clean run, so a failed email is retried next time instead of being skipped.
         if not errors:
             store.set_state(KEY_LAST_SYNC, {"at": now.isoformat(), "summary": summary})

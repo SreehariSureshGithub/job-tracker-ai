@@ -152,8 +152,9 @@ def sync_status(request: Request, _user: str = Depends(require_user)) -> dict[st
     db = get_client()
     last = state_repo.get_state(db, "last_sync_at") or {}
     job = JOBS.get("demo:" + request.state.demo_sid)
+    info = gmail_link.sync_info(db)
     return {"syncing": bool(job and job.running), "last_sync_at": last.get("at"), "last_summary": last.get("summary"),
-            "last_error": None, "away": [], "job": job.public() if job else None, "gmail": gmail_link.sync_info(db)}
+            "last_error": None, "away": [], "job": gmail_link.shown_job(job, info), "gmail": info}
 
 
 # ---- AI usage: sample history, no AI at all -------------------------------------------------------------------------

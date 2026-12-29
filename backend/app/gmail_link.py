@@ -98,6 +98,17 @@ def sync_info(client) -> dict[str, Any]:
     return {"state": name, "since": _since(rec), "first_sync_pending": pending}
 
 
+def shown_job(job: Job | None, info: dict[str, Any]) -> dict[str, Any] | None:
+    """The job as GET /sync/status shows it (`info` is sync_info): without Gmail, a failure from before the disconnect
+    shows nowhere."""
+    if job is None:
+        return None
+    out = job.public()
+    if info["state"] != CONNECTED:
+        out.update(error=None, warning=None)
+    return out
+
+
 def refused_sync(client) -> dict[str, Any]:
     """The answer to POST /sync without Gmail: a job that is already over and holds nothing. It is not kept, and there is
     no error to record."""
