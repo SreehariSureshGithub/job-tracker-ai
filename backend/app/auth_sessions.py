@@ -30,7 +30,7 @@ ABSOLUTE_DAYS = 30
 IDLE_DAYS = 14
 TOUCH_EVERY = timedelta(hours=1)  # how often "last used" is written back
 MAX_SESSIONS = 10
-MAX_PENDING = 100  # sign-ins in progress, of everybody together
+MAX_PENDING = 1000  # sign-ins in progress, of everybody together: high, so that one address cannot push out the others
 OAUTH_TTL = timedelta(minutes=10)
 CACHE_SECONDS = 30
 MAX_CACHED = 1000
@@ -153,10 +153,10 @@ def oauth_begin(state: str, verifier: str, purpose: str = "login", session: str 
         "id_hash": _hash(raw), "state": state, "verifier": verifier, "purpose": purpose,
         "session_hash": _hash(session) if session else None, "time_zone": time_zone, "created_at": now.isoformat(),
     }).execute()
-    extra = (client.table(SIGN_INS).select("id_hash").order("created_at", desc=True)
-             .range(MAX_PENDING, MAX_PENDING + 99).execute().data)
-    if extra:
-        client.table(SIGN_INS).delete().in_("id_hash", [r["id_hash"] for r in extra]).execute()
+    last = (client.table(SIGN_INS).select("created_at").order("created_at", desc=True)
+            .range(MAX_PENDING - 1, MAX_PENDING - 1).execute().data)
+    if last:  # everything older than the MAX_PENDING-th goes, however much that is
+        client.table(SIGN_INS).delete().lt("created_at", last[0]["created_at"]).execute()
     return raw
 
 
