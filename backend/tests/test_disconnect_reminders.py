@@ -266,6 +266,18 @@ def test_connecting_after_the_permission_expired_is_not_a_pause(world):  # noqa:
     assert world.gmail()["reminders_paused_on"] is None and look(world) == (GHOSTED_LATER, DUE_LATER)
 
 
+def test_an_earlier_pause_does_not_come_back(world):  # noqa: F811
+    """A pause that ended stays over, also when the permission expires later and you connect again."""
+    world.fill(*search()).connected()
+    world.disconnect()
+    world.connect()
+    world.clean_sync()
+    world.google.end_permission(OWNER)
+    world.later(days=60)
+    assert world.connect() == "connected"
+    assert world.gmail()["reminders_paused_on"] is None and look(world) == (GHOSTED_LATER, DUE_LATER)
+
+
 def test_the_days_of_a_pause_are_whole_days(world):  # noqa: F811
     """Connected again within the same day: the pause was no pause, and nothing changes either way."""
     then = paused(world)

@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 from disconnect_support import (
-    AWAY, CONNECTION, CURSOR, ERROR, FRONT, OWNER, TOKEN, four_mails, logged, tracked_two, world, writes_state,  # noqa: F401
+    AWAY, CONNECTION, CURSOR, ERROR, FRONT, OWNER, TOKEN, four_mails, logged, rows_of, tracked_two, world, writes_state,  # noqa: F401
 )
+from fastapi.testclient import TestClient
 
 from app import config, gmail
 
@@ -175,6 +176,44 @@ def test_two_disconnects_from_a_standing_start(world, round_):  # noqa: F811
     [t.join() for t in both]
     assert len(answers) == 2 and answers[0] == answers[1] == world.gmail()
     assert len(world.google.asked("revoke")) == 1
+
+
+def test_a_connection_being_stored_while_you_disconnect_does_not_outlive_it(world):  # noqa: F811
+    """One tab comes back from Google, another disconnects: whichever is answered last is how it stays."""
+    world.connected()
+    params, tabs, out = world.google.consent(world.start_connect()), [world.same_browser(), world.same_browser()], {}
+    point = world.db.hold("before", lambda st: any(r.get("key") == TOKEN and r["value"] for r in rows_of(st)) and st.op != "select")
+    connecting = threading.Thread(target=lambda: out.update(connect=world.come_back(params, http=tabs[0])))
+    leaving = threading.Thread(target=lambda: out.update(disconnect=world.disconnect(tabs[1])))
+    connecting.start()
+    point.wait()
+    leaving.start()
+    leaving.join(0.5)
+    assert leaving.is_alive(), "answered although a token was about to be written"
+    point.release()
+    connecting.join()
+    leaving.join()
+    assert world.code(out["connect"]) == "connected" and out["disconnect"]["state"] == "disconnected"
+    assert world.gmail()["state"] == "disconnected" and not world.db.state(TOKEN)
+    assert not world.google.accounts[OWNER]
+
+
+def test_a_sync_that_failed_before_the_disconnect_shows_nowhere(world):  # noqa: F811
+    world.connected()
+    world.google.down = True
+    assert world.sync()["job"]["error"] and world.get("/sync/status")["last_error"]
+    world.google.down = False
+    world.assert_calm(world.disconnect())
+
+
+@pytest.mark.xfail(strict=True, reason="answered with a 500 although the token is deleted and the permission withdrawn")
+def test_only_the_note_that_google_confirmed_cannot_be_written(world):  # noqa: F811
+    world.connected()
+    world.db.refuse(lambda st: st.op != "select" and any(r.get("key") == CONNECTION and r["value"].get("withdrawn") for r in rows_of(st)))
+    http = TestClient(world.app, headers={"Origin": FRONT}, cookies=dict(world.http.cookies), raise_server_exceptions=False)
+    r = http.post("/gmail/disconnect")
+    assert not world.token() and not world.google.accounts[OWNER]
+    assert r.status_code == 200 and r.json()["state"] == "disconnected", r.text
 
 
 def test_an_old_sync_error_goes_with_the_connection(world):  # noqa: F811

@@ -11,6 +11,8 @@ from disconnect_support import (
     logged, unsure, world, writes, writes_state,  # noqa: F401
 )
 
+from app import gmail, sync
+
 MAILS = ["m1", "m2", "m3", "m4"]
 
 
@@ -60,12 +62,13 @@ def test_the_mail_being_written_is_finished_and_no_other_is_begun(world, where):
     assert world.db.state(CURSOR) is None and world.db.state(CAUGHT_UP) is None
 
 
+def sent(mid, day, subject, company="initech"):
+    return mail(mid, f"Alex Morgan <{OWNER}>", subject, "Dear team, please find my CV attached.", thread=f"t-{company}", labels=("SENT",),
+                to=f"jobs@{company}.example", files=("Alex_Morgan_CV.pdf",), at=f"{day}T06:00:00+00:00")
+
+
 def test_a_sent_follow_up_is_still_counted_after_connecting_again(world):  # noqa: F811
     """What a mail leaves to be done at the end of the sync is remembered with the mail."""
-    def sent(mid, day, subject):
-        return mail(mid, f"Alex Morgan <{OWNER}>", subject, "Dear team, please find my CV attached.", thread="t-initech", labels=("SENT",),
-                    to="jobs@initech.example", files=("Alex_Morgan_CV.pdf",), at=f"{day}T06:00:00+00:00")
-
     ready(world, sent("s1", "2026-12-21", "Application for AI Engineer"), sent("s2", "2026-12-28", "Re: Application for AI Engineer"))
     point = world.db.hold("after", writes("emails", gmail_message_id="s2"))
     world.start_sync()
@@ -75,6 +78,41 @@ def test_a_sent_follow_up_is_still_counted_after_connecting_again(world):  # noq
     world.connect()
     world.clean_sync()
     assert (world.db.apps["APP-002"]["follow_up_count"], world.db.apps["APP-002"]["last_follow_up_date"]) == (1, "2026-12-28")
+
+
+def test_counting_follow_ups_stops_half_way_and_is_done_again(world):  # noqa: F811
+    """After the last mail: each count is a write of its own, and the ones that did not happen are remembered."""
+    ready(world, *(sent(f"{c}{n}", day, subject, c) for c in ("globex", "initech")
+                   for n, day, subject in ((1, "2026-12-21", "Application for AI Engineer"), (2, "2026-12-28", "Re: Application for AI Engineer"))))
+    point = world.db.hold("after", writes("applications", follow_up_count=1))
+    world.start_sync()
+    answer, _, _ = world.disconnect_during(point, answer_within=0.2)
+    world.assert_calm(answer)
+    assert sorted(a["follow_up_count"] for a in world.db.apps.values()) == [0, 1] and world.db.state(CURSOR) is None
+    world.connect()
+    world.clean_sync()
+    assert [(a["follow_up_count"], a["last_follow_up_date"]) for a in world.db.apps.values()] == [(1, "2026-12-28")] * 2
+
+
+def test_clearing_old_junk_stops_too(world):  # noqa: F811
+    """Before the first mail: stored mail that waits for the AI and turns out to be junk is closed, one write each."""
+    ready(world)
+    world.clean_sync()
+    for mid in ("m3", "m4"):
+        world.db.emails[mid]["subject"] = "10 new jobs for you: your daily job alert"
+    point = world.db.hold("after", writes("emails", classification="Irrelevant"))
+    world.start_sync()
+    world.assert_calm(world.disconnect_during(point, answer_within=0.2)[0])
+    assert sorted(world.db.emails[mid]["summary_source"] for mid in ("m3", "m4")) == ["pending", "rules"]
+
+
+def test_how_far_a_sync_got_is_written_whole_or_not_at_all(world):  # noqa: F811
+    ready(world)
+    point = world.db.hold("after", writes_state(CURSOR))
+    world.start_sync()
+    _, early, _ = world.disconnect_during(point, answer_within=0.2)
+    assert not early and world.db.state("last_history_id") and world.db.state(CAUGHT_UP)
+    assert mails_done(world, world.db.everything()) == 4
 
 
 # ---- while the sync waits for Gmail ----------------------------------------------------------------------------------
@@ -117,6 +155,28 @@ def test_a_gmail_that_never_answers_does_not_hold_up_the_disconnect(world):  # n
 
 
 # ---- while the AI is asked -------------------------------------------------------------------------------------------
+
+
+def test_the_sync_is_over_when_the_disconnect_is_answered(world):  # noqa: F811
+    """If Gmail answers in time. So that the page does not say "not connected" and "syncing" at once."""
+    ready(world)
+    point = world.google.hold("fetch")
+    world.start_sync()
+    point.wait()
+    tab, out = world.same_browser(), {}
+
+    def disconnect():
+        out["r"] = tab.post("/gmail/disconnect")
+        out["running"] = sync.is_running()
+
+    t = threading.Thread(target=disconnect)
+    t.start()
+    until(lambda: (world.db.state(CONNECTION) or {}).get("disconnected_at"), "the disconnect was never written down")
+    t.join(0.3)
+    assert t.is_alive() and world.google.asked("revoke") == [], "it did not wait for the sync"
+    point.release()
+    t.join()
+    assert out["r"].json()["state"] == "disconnected" and out["running"] is False
 
 
 def test_the_ais_answer_comes_too_late(world):  # noqa: F811
@@ -248,6 +308,65 @@ def test_a_disconnect_handled_by_another_process_is_noticed(world, where):  # no
     assert world.db.state(CURSOR) is None
 
 
+def gone_elsewhere(w):
+    """Another process disconnects: all this one can see of it is the record."""
+    with w.db.lock:
+        w.db.put_state(TOKEN, {})
+        w.db.put_state(CONNECTION, {**w.db.state(CONNECTION), "disconnected_at": w.clock.now.isoformat(), "paused_on": w.clock.day, "withdrawn": True})
+
+
+def test_another_processs_disconnect_is_noticed_before_the_follow_ups_are_counted(world):  # noqa: F811
+    ready(world, sent("s1", "2026-12-21", "Application for AI Engineer"), sent("s2", "2026-12-28", "Re: Application for AI Engineer"))
+    point = world.db.hold("after", writes("emails", gmail_message_id="s2"))
+    world.start_sync()
+    point.wait()
+    gone_elsewhere(world)
+    point.release()
+    world.join_sync()
+    assert world.db.apps["APP-002"]["follow_up_count"] == 0 and world.db.state("followups_dirty")["codes"] == ["APP-002"]
+    world.assert_calm(world.gmail())
+
+
+def test_another_processs_disconnect_is_noticed_before_old_mail_is_read_again(world):  # noqa: F811
+    ready(world)
+    world.clean_sync()  # without AI: m3 and m4 wait for it
+    world.use_ai()
+    world.google.calls.clear()
+    world.google.in_flight = True
+    point = world.google.hold("list")
+    world.start_sync()
+    point.wait()
+    gone_elsewhere(world)
+    point.release()
+    world.join_sync()
+    assert world.google.asked("fetch") == [] and world.google.asked("gemini") == []
+    world.assert_calm(world.gmail())
+
+
+def test_the_refusal_after_another_processs_disconnect_is_no_error(world):  # noqa: F811
+    """This process was not told: it only sees Google refuse the token that the other one withdrew."""
+    ready(world)
+    point = world.google.hold("fetch")
+    world.start_sync()
+    point.wait()
+    gone_elsewhere(world)
+    world.google.end_permission(OWNER)
+    point.release()
+    world.join_sync()
+    assert world.db.emails == {}
+    world.assert_calm(world.gmail())
+
+
+@pytest.mark.xfail(strict=True, reason="recording a sync's error is not covered by the gate (sync._record_error)")
+def test_an_error_being_recorded_while_you_disconnect(world):  # noqa: F811
+    """The sync has failed by itself; its error must not arrive after the disconnect, to be shown with the next connection."""
+    ready(world)
+    world.mp.setattr(gmail.GmailSource, "list_refs", lambda *a, **k: 1 / 0)
+    point = world.db.hold("before", writes_state(ERROR))
+    world.start_sync()
+    world.disconnect_during(point)
+
+
 # ---- afterwards ------------------------------------------------------------------------------------------------------
 
 
@@ -295,6 +414,7 @@ def test_a_sync_vouches_only_for_the_connection_it_began_with(world):  # noqa: F
     world.join_sync()
     assert world.get("/sync/status")["gmail"]["first_sync_pending"] is True
     assert world.gmail()["reminders_paused_on"] == world.clock.day
+    assert world.db.state(CURSOR) is None and world.db.state(CAUGHT_UP) is None
 
 
 def test_a_stopped_sync_says_nothing_about_itself_in_the_log(world, logged):  # noqa: F811
