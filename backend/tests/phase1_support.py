@@ -392,14 +392,21 @@ def counting_ai(classification="Interview", confidence=0.99, summary="They invit
 
 def requisitions(app):
     """The requisition numbers an application row states, in its reference ("H10475", "Oracle Recruiting req. 12345") or its role. Never in
-    the notes: a phone number or a salary there is not one. Digits behind letters in a role ("AS9100") are a standard (ruling 41)."""
-    said = re.findall(r"\b[a-z]{0,4}-?\d{3,}", str(app.get("job_ref") or "").lower())
+    the notes: a phone number or a salary there is not one. Digits behind letters in a role ("AS9100") are a standard (ruling 41). Nor is the
+    number in a LinkedIn link: see postings()."""
+    said = re.findall(r"\b[a-z]{0,4}-?\d{3,}", re.sub(r"\S*linkedin\.com/\S*", " ", str(app.get("job_ref") or "").lower()))
     said += [n for n in re.findall(r"(?<![A-Za-z])\d{4,}", app.get("role") or "") if not re.fullmatch(r"(19|20)\d\d", n)]
     return {re.sub(r"\W", "", n) for n in said}
 
 
+def postings(app):
+    """LinkedIn's own job numbers in the link an application row holds (ruling 47)."""
+    return set(re.findall(r"linkedin\.com/(?:comm/)?jobs/view/(\d+)", str(app.get("job_ref") or "")))
+
+
 def created_twice(db, before):
-    """Ruling 29: each application added since `before` (rows or codes) that is another one's job, by company and role or by requisition number."""
+    """Ruling 29: each application added since `before` (rows or codes) that is another one's job, by company and role or by requisition number.
+    Two different LinkedIn job numbers are two jobs, whatever they are called (ruling 47)."""
     from app.matcher import SAME, compare_company, compare_role
 
     old = {a if isinstance(a, str) else a["app_code"] for a in before}
@@ -408,6 +415,8 @@ def created_twice(db, before):
         for b in db.apps.values():
             if b["app_code"] in old or b["app_code"] < a["app_code"]:  # every pair once
                 names = compare_company(a["company"], b["company"]) == SAME and compare_role(a["role"], b["role"]) == SAME
+                if postings(a) and postings(b) and not postings(a) & postings(b):
+                    names = False
                 if names or requisitions(a) & requisitions(b):
                     out.append(f"{a['app_code']} {a['company']} | {a['role']} is {b['app_code']} {b['company']} | {b['role']}")
     return out
