@@ -9,10 +9,13 @@ Built by Sreehari Suresh to run his own AI-engineer job search in the UAE (170+ 
 A personal job-search tracker that reads your Gmail, works out what each recruiter e-mail means, and keeps every
 application's status, follow-ups and next steps up to date on its own. Cheap deterministic rules handle most mail,
 and Gemini is asked only when the rules are unsure. It shares its data safely with Claude, which edits the same tracker.
+The owner can invite other people, who each get their own, separate tracker on the same installation.
 
 **Highlights**
 - **Rules-first AI:** 84% of real job mail is classified by rules, with no LLM call; Gemini only sees what the rules
   are unsure about.
+- **Separate accounts, by invitation:** every row belongs to one person, the database keys and links carry that person,
+  and the backend can only reach personal tables through a view tied to them.
 - **Safe coexistence with an AI agent:** Claude edits the same database as the app; optimistic concurrency and a
   trigger-written audit trail mean neither silently overwrites the other.
 - **Quota-aware Gemini rate limiter:** per-minute and per-day budgets, backoff on 429s, and the sync never fails
@@ -86,7 +89,9 @@ decides those for free and only when it is sure. Everything else is stored as **
   number not in the input is rejected.
 
 ### Rate limiter
-Gemini's free tier has per-minute and per-day quotas. The limiter tracks calls per minute in memory and per day from
+Gemini's free tier has per-minute and per-day quotas. The key is the owner's and is used for the owner only: invited people have no AI for now, and
+nothing of theirs is sent with that key (their unclear mails wait and are counted). The limiter tracks calls per minute
+in memory and per day from
 the `ai_usage` table, with the day resetting at midnight Los Angeles time (Google's quota day, including the 25-hour
 day when daylight saving ends). Hitting the minute limit pauses the sync and shows "resuming in 0:42" in the UI.
 Hitting the daily limit stops AI calls for the day. A 429 is retried with backoff (honouring the server's delay), then
@@ -109,13 +114,29 @@ E-mail is untrusted input. The tests assume the worst, a Gemini that obeys every
 The same `applications` table is edited by the app, by you in the UI, and by Claude through the Supabase connector.
 - Every write records who made it (`updated_by`: `app`, `user` or `claude`), and a database trigger writes an
   `activity_log` row with the exact field-by-field diff.
-- Writes are atomic optimistic-concurrency updates (`… WHERE app_code = $1 AND updated_at = $2`). If the row changed
+- Writes are atomic optimistic-concurrency updates (`… WHERE user_id = $0 AND app_code = $1 AND updated_at = $2`). If the row changed
   in between, the automated write is dropped and becomes a **conflict** review item instead.
 - Automation never moves a status backwards, never touches a locked row, never writes "Ghosted" (it is computed from
   21 days of silence), and asks first before letting a rejection overwrite an interview or offer that you or Claude
   set. These rules are checked exhaustively in the tests.
 - Anything uncertain (an e-mail matching two applications, a detected new application, a blocked status change)
   waits in **Needs review** instead of being guessed.
+- Application codes are per person, so a hand-written query must always name the owner's `user_id` (`spec.md`, section 5).
+
+### Separate accounts
+Nobody can see, change or guess at another person's data; in doubt the backend refuses and writes nothing.
+- Only the owner (`ALLOWED_EMAIL`) and the addresses the owner adds under **Settings → People** can sign in. A refusal
+  looks the same whether or not an address is on the list. The owner sees who has joined and can block and unblock, and
+  sees nothing of anybody's applications or mail. Blocking ends that person's sessions and running sync at once.
+- `user_id` is part of every key and every link between tables, so the database itself refuses to connect two people's
+  rows. Everybody's codes start at `APP-001`.
+- Request and sync code gets a client already tied to one person, which adds the user to every read, change and delete
+  and sets it on every insert. The unscoped client is limited to sign-in, sessions, the People list, the readiness probe
+  and scripts. Another person's code or id gets the same 404 as one that does not exist.
+- Gmail connections, sync jobs, AI limits and time zones are per person. At most two syncs run at once; others wait in
+  line. The browser keeps nothing of one person after they sign out.
+- The backend uses the service key, so this separation is enforced by the backend and the keys above, not by
+  row-level-security policies.
 
 ### Follow-up detection
 Sent mail has its own path and never counts as a reply. A follow-up is a message you sent in the original
@@ -130,7 +151,7 @@ Signing in asks Google only who you are. Reading mail is a second step, **Connec
 undone: **Disconnect Gmail** stops a running sync between two e-mails, deletes the stored token and withdraws the
 permission at Google. Someone who has been hired can stop the app reading their mail and keep their account, applications
 and history. While disconnected nothing syncs and nothing is reported as an error, and follow-up reminders and "Ghosted"
-stand as they were on the day of disconnection. Connecting again (the same address only) reads everything that arrived
+stand as they were on the day of disconnection. Connecting again (your own address only) reads everything that arrived
 since the last completed sync, and reminders resume when that sync has finished.
 
 ### Demo mode isolation
@@ -146,14 +167,15 @@ The public demo is a separate deployment of the same code, not a mode of the rea
   limits. Sync is scripted, the insight is the template, and link extraction only works for four sample links.
 
 ### Security
-- **Sign-in:** Google OAuth with PKCE, asking only for identity; only `ALLOWED_EMAIL` (verified) gets a session. The cookie (HttpOnly, Secure,
+- **Sign-in:** Google OAuth with PKCE, asking only for identity; only `ALLOWED_EMAIL` and invited people (verified
+  address, same Google account every time) get a session. The cookie (HttpOnly, Secure,
   SameSite=Lax) holds only a random id; the session lives on the server, ends on logout (a copied cookie stops
   working), after 14 days unused, and 30 days after sign-in at the latest.
 - **One origin:** the browser calls `/api` on the frontend's own domain, which Vercel rewrites to the backend, so the
   cookie is first-party. Every state-changing request must carry the frontend's `Origin`.
 - **Secrets:** outside localhost the backend refuses to start with a missing, short or placeholder `SESSION_SECRET`
   or `TOKEN_ENCRYPTION_KEY`. The Gmail refresh token is encrypted with its own key and never logged or returned.
-  Only the address connected before (or the signed-in one) can be connected.
+  A person can connect only their own address.
 - **Fetching job links (SSRF):** http(s) on standard ports only; the host must resolve only to public addresses
   (IPv4 hidden in IPv6 included); the connection goes to the address that was checked, so DNS rebinding cannot swap
   in an internal one; every redirect is re-checked; 15 s and 1.5 MB at most.
@@ -190,10 +212,12 @@ Reply" examples yet: those are the e-mails that usually go to Gemini, so Gemini'
 
 You need a Supabase project, a Google Cloud project and (optionally) a Gemini API key.
 
-1. **Database:** apply the files in `supabase/migrations/` to your Supabase project in order.
+1. **Database:** apply the files in `supabase/migrations/` to your Supabase project in order. (A database that already
+   holds data from the single-user version is moved with the script below instead.)
 2. **Google:** enable the Gmail API and create an OAuth client (type Web application) with the redirect URI
    `http://localhost:8000/auth/callback`. Consent screen: External, Testing, with your account as a test user;
-   scopes `openid`, `email`, `profile`, `gmail.readonly`. After signing in, connect Gmail in Settings. (Testing-mode
+   scopes `openid`, `email`, `profile`, `gmail.readonly`. To invite somebody, add their address under Settings → People
+   **and** as a test user here, then send them the link (the app sends no e-mail). After signing in, connect Gmail in Settings. (Testing-mode
    tokens expire after about 7 days, after which Settings shows "Reconnect Gmail".)
 3. **Backend:**
    ```bash
@@ -215,6 +239,23 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
    ```
 
 Never commit `.env*` files other than the `.env.example` templates.
+
+### Upgrading a single-user database
+
+Two steps, each in one transaction that checks the old data is unchanged, and each with a way back:
+
+```bash
+cd backend
+# DB_URL holds the database connection string; the owner's address comes from ALLOWED_EMAIL
+python -m scripts.migrate_accounts status --db-env DB_URL
+python -m scripts.migrate_accounts step1 --db-env DB_URL --host-confirm <host>                                   # dry run
+python -m scripts.migrate_accounts step1 --db-env DB_URL --host-confirm <host> --apply --backup-dir <folder>
+# deploy the new backend and frontend, check sign-in and a sync, then:
+python -m scripts.migrate_accounts step2 --db-env DB_URL --host-confirm <host> --apply --backup-dir <folder>
+```
+
+The old backend keeps working after step 1. Nobody can be invited before step 2. To go back use `back2`, then `back1`;
+both refuse once anybody but the owner exists.
 
 ## Deploy (Render + Vercel)
 
@@ -323,7 +364,9 @@ menu restores the original data.
 
 - **Gemini's accuracy isn't measured yet.** The hand-labelled set has no "Recruiter Reply" e-mails, which are the ones
   that usually go to Gemini. Next: a labelled set of anonymised replies to score the AI path.
-- **Single-user by design.** One allowed Google account; the schema has no per-user separation.
+- **Invited people have no AI yet.** The Gemini key is the owner's; giving each person their own key, a privacy page,
+  data export and account deletion are still to do.
+- **Built for a small group** (about 20 people). Limits are held in memory, so it runs as one backend process.
 - **Gmail testing-mode tokens expire after about 7 days**, so Gmail needs reconnecting weekly until the Google app is
   verified for production.
 - **Sign-in through the Vercel rewrite is verified only locally** (Next's own proxy). The first production deploy
