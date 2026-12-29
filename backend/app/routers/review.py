@@ -6,10 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import gmail, gmail_link, logs, review
 from ..auth import require_user
 from ..config import get_settings
-from ..db import get_client
+from ..db import user_db
 from ..emails_repo import item_message_id
 from ..logic import today_local
 from ..mail_text import MAX_BODY_CHARS, clean_body, mask_codes
+from ..people import Person
 from ..schemas import ApplicationCreate
 from ..textclean import tidy
 from .applications import computed_after_write
@@ -45,8 +46,8 @@ def open_items(client) -> list[dict[str, Any]]:
 
 
 @router.get("")
-def list_review(_user: str = Depends(require_user)) -> dict[str, Any]:
-    items = open_items(get_client())
+def list_review(person: Person = Depends(require_user)) -> dict[str, Any]:
+    items = open_items(user_db(person))
     counts: dict[str, int] = {}
     groups = dict.fromkeys(review.GROUPS, 0)
     for i in items:
@@ -56,8 +57,8 @@ def list_review(_user: str = Depends(require_user)) -> dict[str, Any]:
 
 
 @router.get("/count")
-def count_review(_user: str = Depends(require_user)) -> dict[str, int]:
-    res = get_client().table("review_items").select("id", count="exact").eq("status", "open").limit(1).execute()
+def count_review(person: Person = Depends(require_user)) -> dict[str, int]:
+    res = user_db(person).table("review_items").select("id", count="exact").eq("status", "open").limit(1).execute()
     return {"open": int(res.count or 0)}
 
 
@@ -68,9 +69,9 @@ class Bulk(BaseModel):
 
 
 @router.post("/bulk")
-def bulk_resolve(body: Bulk, _user: str = Depends(require_user)) -> dict[str, Any]:
+def bulk_resolve(body: Bulk, person: Person = Depends(require_user)) -> dict[str, Any]:
     """Create the complete drafts, or dismiss, several items at once. The answer says what happened to each."""
-    results = review.bulk(review.SupabaseReviewStore(get_client()), body.ids, body.action, today=today_local())
+    results = review.bulk(review.SupabaseReviewStore(user_db(person)), body.ids, body.action, today=today_local())
     done = sum(r["ok"] for r in results)
     return {"results": results, "done": done, "failed": len(results) - done}
 
@@ -92,10 +93,10 @@ def _from_gmail(client, message_id: str) -> dict[str, Any]:
 
 
 @router.get("/{item_id}/email")
-def item_email(item_id: int, _user: str = Depends(require_user)) -> dict[str, Any]:
+def item_email(item_id: int, person: Person = Depends(require_user)) -> dict[str, Any]:
     """The e-mail behind a review item, to read beside the form. If Gmail cannot give it, the stored summary.
     `gmail_connected` false: it was not asked."""
-    client = get_client()
+    client = user_db(person)
     store = review.SupabaseReviewStore(client)
     item = store.get_item(item_id)
     if item is None:
@@ -119,8 +120,8 @@ class Resolve(BaseModel):
 
 
 @router.post("/{item_id}/resolve")
-def resolve_item(item_id: int, body: Resolve, _user: str = Depends(require_user)) -> dict[str, Any]:
-    client = get_client()
+def resolve_item(item_id: int, body: Resolve, person: Person = Depends(require_user)) -> dict[str, Any]:
+    client = user_db(person)
     application = None
     if body.application is not None:
         application = body.application.model_dump(mode="json", exclude_none=True)

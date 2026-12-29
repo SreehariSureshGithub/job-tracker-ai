@@ -6,40 +6,41 @@ from .. import applications_repo as repo
 from .. import gmail_link, stats
 from ..auth import require_user
 from ..config import get_settings
-from ..db import get_client
+from ..db import user_db
 from ..logic import today_local
+from ..people import Person
 from .applications import computed
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
 
-def _rows() -> tuple[list[dict], date, date]:
+def _rows(person: Person) -> tuple[list[dict], date, date]:
     """(rows, the day reminders stand at, today). Weekly numbers count to today; follow-ups to the reminder day."""
-    client = get_client()
+    client = user_db(person)
     day = gmail_link.reminder_day(client)
     return computed(client, repo.fetch_all_applications(client), day), day, today_local()
 
 
 @router.get("/overview")
-def overview(_user: str = Depends(require_user)) -> dict:
-    rows, _, today = _rows()
+def overview(person: Person = Depends(require_user)) -> dict:
+    rows, _, today = _rows(person)
     return {**stats.overview(rows, today), "ghosted_after_days": get_settings().ghosted_after_days}
 
 
 @router.get("/charts")
-def charts(_user: str = Depends(require_user)) -> dict:
-    rows, _, today = _rows()
+def charts(person: Person = Depends(require_user)) -> dict:
+    rows, _, today = _rows(person)
     return stats.charts(rows, today)
 
 
 @router.get("/actions")
-def actions(_user: str = Depends(require_user)) -> dict:
+def actions(person: Person = Depends(require_user)) -> dict:
     """Dashboard action panel: follow-ups due, upcoming interviews, open review items."""
     from .. import actions as act
 
-    rows, day, _ = _rows()
+    rows, day, _ = _rows(person)
     s = get_settings()
-    open_n = get_client().table("review_items").select("id", count="exact").eq("status", "open").limit(1).execute().count
+    open_n = user_db(person).table("review_items").select("id", count="exact").eq("status", "open").limit(1).execute().count
     return {
         "follow_ups_due": act.follow_ups_due(rows, day, s.follow_up_after_days),
         "follow_up_after_days": s.follow_up_after_days,
@@ -49,18 +50,18 @@ def actions(_user: str = Depends(require_user)) -> dict:
 
 
 @router.get("/insight")
-def insight(_user: str = Depends(require_user)) -> dict:
+def insight(person: Person = Depends(require_user)) -> dict:
     """This week's one-line insight (cached per week). Built from aggregated numbers only."""
-    return _insight(refresh=False)
+    return _insight(person, refresh=False)
 
 
 @router.post("/insight/refresh")
-def refresh_insight(_user: str = Depends(require_user)) -> dict:
+def refresh_insight(person: Person = Depends(require_user)) -> dict:
     """A fresh insight (may spend one AI call): a POST, so a link on another site cannot trigger it."""
-    return _insight(refresh=True)
+    return _insight(person, refresh=True)
 
 
-def _insight(*, refresh: bool) -> dict:
+def _insight(person: Person, *, refresh: bool) -> dict:
     from .. import insights, state_repo
     from ..ai import AiService
 
@@ -74,9 +75,9 @@ def _insight(*, refresh: bool) -> dict:
         def set_state(self, k, v):
             state_repo.set_state(self.c, k, v)
 
-    rows, day, today = _rows()
+    rows, day, today = _rows(person)
     s = get_settings()
-    client = get_client()
-    ai = AiService.from_settings(client, s, [])
+    client = user_db(person)
+    ai = AiService.from_settings(client, s, [], person)
     ai.begin()
     return insights.get_insight(_State(client), rows, today, s.follow_up_after_days, ai, refresh=refresh, due_day=day)

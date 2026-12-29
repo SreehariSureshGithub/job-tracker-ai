@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import applications_repo, feed, gmail_link, state_repo
 from ..auth import require_user
 from ..config import get_settings
-from ..db import get_client
+from ..db import user_db
+from ..people import Person
 from .applications import computed
 
 router = APIRouter(tags=["feed"])
@@ -21,8 +22,8 @@ def _apps(client, day: date | None = None) -> tuple[dict[str, dict], list[dict]]
 
 
 @router.get("/notifications")
-def notifications(_user: str = Depends(require_user)) -> dict[str, Any]:
-    client = get_client()
+def notifications(person: Person = Depends(require_user)) -> dict[str, Any]:
+    client = user_db(person)
     day = gmail_link.reminder_day(client)
     apps, rows = _apps(client, day)
     since = (feed.utcnow() - feed.timedelta(days=feed.RECENT_DAYS)).isoformat()
@@ -53,8 +54,8 @@ class ReadIn(BaseModel):
 
 
 @router.post("/notifications/read")
-def mark_read(body: ReadIn, _user: str = Depends(require_user)) -> dict[str, Any]:
-    client = get_client()
+def mark_read(body: ReadIn, person: Person = Depends(require_user)) -> dict[str, Any]:
+    client = user_db(person)
     now = feed.utcnow()
     read = feed.prune_read((state_repo.get_state(client, feed.READ_KEY) or {}).get("ids", {}), now)
     for i in body.ids:
@@ -65,11 +66,11 @@ def mark_read(body: ReadIn, _user: str = Depends(require_user)) -> dict[str, Any
 
 @router.get("/activity")
 def activity(
-    limit: int = Query(80, ge=1, le=300), before: datetime | None = None, _user: str = Depends(require_user)
+    limit: int = Query(80, ge=1, le=300), before: datetime | None = None, person: Person = Depends(require_user)
 ) -> dict[str, Any]:
     """Everything that happened, newest first: application changes (with who made them), e-mails in and out, review
     decisions. Page with ?before=<the last item's `at`>."""
-    client = get_client()
+    client = user_db(person)
     apps, _ = _apps(client)
 
     def page(q, col):

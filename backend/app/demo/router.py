@@ -18,7 +18,9 @@ from ..ai_limiter import LA, la_date
 from ..ai_usage_repo import SupabaseUsage
 from ..auth import require_user
 from ..config import get_settings
-from ..db import get_client
+from ..db import user_db
+from ..emails_repo import count_pending
+from ..people import Person
 from ..routers.ai import DAYS, usage_summary
 from ..sync_job import JOBS
 from . import seed
@@ -31,7 +33,7 @@ SYNC_KEY = "demo_sync_script"
 
 # ---- who is signed in -----------------------------------------------------------------------------------------------
 @router.get("/auth/me")
-def me(_user: str = Depends(require_user)) -> dict:
+def me(person: Person = Depends(require_user)) -> dict:
     return {**seed.DEMO_USER, "picture": None, "demo": True}
 
 
@@ -56,24 +58,24 @@ def _gmail_view(db: DemoDB) -> dict[str, Any]:
 
 
 @router.get("/gmail/status")
-def gmail_status(_user: str = Depends(require_user)) -> dict:
-    return _gmail_view(get_client())
+def gmail_status(person: Person = Depends(require_user)) -> dict:
+    return _gmail_view(user_db(person))
 
 
 @router.post("/gmail/disconnect")
-def disconnect(request: Request, _user: str = Depends(require_user)) -> dict:
-    db = get_client()
+def disconnect(request: Request, person: Person = Depends(require_user)) -> dict:
+    db = user_db(person)
     gmail_link.disconnect(db, seed.DEMO_USER["email"], withdraw=lambda _row: True,
                           sync_key="demo:" + request.state.demo_sid)
     return _gmail_view(db)
 
 
 @router.post("/gmail/connect")
-def connect(_user: str = Depends(require_user)) -> dict:
+def connect(request: Request, person: Person = Depends(require_user)) -> dict:
     """Only in the demo, where connecting is a button: the real app goes to Google (GET /auth/connect-gmail)."""
-    db = get_client()
+    db = user_db(person)
     if gmail_link.state(db)[0] != gmail_link.CONNECTED:
-        gmail_link.connect(db, seed.DEMO_USER["email"], dict(seed.DEMO_TOKEN))
+        gmail_link.connect(db, seed.DEMO_USER["email"], dict(seed.DEMO_TOKEN), sync_key="demo:" + request.state.demo_sid)
     return _gmail_view(db)
 
 
@@ -138,8 +140,8 @@ def _sync_job(db: DemoDB, key: str) -> Iterator[dict[str, Any]]:
 
 
 @router.post("/sync", status_code=202)
-def start_sync(request: Request, _user: str = Depends(require_user)) -> dict[str, Any]:
-    db = get_client()  # captured now: the job runs after this request's context has been released
+def start_sync(request: Request, person: Person = Depends(require_user)) -> dict[str, Any]:
+    db = user_db(person)  # captured now: the job runs after this request's context has been released
     if gmail_link.state(db)[0] != gmail_link.CONNECTED:
         return gmail_link.refused_sync(db)
     key = "demo:" + request.state.demo_sid
@@ -148,23 +150,25 @@ def start_sync(request: Request, _user: str = Depends(require_user)) -> dict[str
 
 
 @router.get("/sync/status")
-def sync_status(request: Request, _user: str = Depends(require_user)) -> dict[str, Any]:
-    db = get_client()
+def sync_status(request: Request, person: Person = Depends(require_user)) -> dict[str, Any]:
+    db = user_db(person)
     last = state_repo.get_state(db, "last_sync_at") or {}
     job = JOBS.get("demo:" + request.state.demo_sid)
     info = gmail_link.sync_info(db)
     return {"syncing": bool(job and job.running), "last_sync_at": last.get("at"), "last_summary": last.get("summary"),
-            "last_error": None, "away": [], "job": gmail_link.shown_job(job, info), "gmail": info}
+            "last_error": None, "away": [], "job": gmail_link.shown_job(job, info), "gmail": info,
+            "ai": {"available": True, "waiting": count_pending(db)}}  # as the sample usage card says
 
 
 # ---- AI usage: sample history, no AI at all -------------------------------------------------------------------------
 @router.get("/ai/usage")
-def ai_usage(_user: str = Depends(require_user)) -> dict[str, Any]:
+def ai_usage(person: Person = Depends(require_user)) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     since = datetime.combine(la_date(now) - timedelta(days=DAYS - 1), dtime.min, tzinfo=LA).astimezone(timezone.utc)
-    rows = SupabaseUsage(get_client()).calls_since(since)
+    db = user_db(person)
+    rows = SupabaseUsage(db).calls_since(since)
     out = usage_summary(rows, now, rpd=200, rpm=8, model="gemini-3.5-flash-lite", configured=True)
-    return {**out, "demo": True}
+    return {**out, "available": True, "waiting": count_pending(db), "demo": True}
 
 
 # ---- job-link extraction: pre-written samples only -------------------------------------------------------------------
@@ -178,7 +182,7 @@ DISABLED = "Link extraction is disabled in the demo. Try one of the sample links
 
 
 @router.post("/extract-job")
-def extract_job(body: ExtractIn, _user: str = Depends(require_user)) -> dict[str, Any]:
+def extract_job(body: ExtractIn, person: Person = Depends(require_user)) -> dict[str, Any]:
     url = (body.url or "").strip().rstrip("/")
     if url and url in seed.SAMPLE_LINKS:
         return {"fields": dict(seed.SAMPLE_LINKS[url]), "source": "page",

@@ -8,7 +8,7 @@ from .. import emails_repo, gmail_link, logs
 from ..auth import require_user
 from ..config import get_settings
 from ..constants import PLATFORMS, STATUSES
-from ..db import get_client
+from ..db import user_db
 from ..followups import mail_facts
 from ..logic import (
     SORTABLE,
@@ -19,6 +19,7 @@ from ..logic import (
     today_local,
     with_computed,
 )
+from ..people import Person
 from ..schemas import ApplicationCreate, ApplicationUpdate
 from ..textclean import tidy
 
@@ -55,7 +56,7 @@ def computed_after_write(client, row: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/meta")
-def meta(_user: str = Depends(require_user)) -> dict:
+def meta(person: Person = Depends(require_user)) -> dict:
     return {"statuses": STATUSES, "platforms": PLATFORMS}
 
 
@@ -71,11 +72,11 @@ def list_applications(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     due: str | None = Query(None, pattern="^followup$"),
-    _user: str = Depends(require_user),
+    person: Person = Depends(require_user),
 ) -> dict:
     if sort not in SORTABLE:
         raise HTTPException(422, f"sort must be one of {sorted(SORTABLE)}")
-    client = get_client()
+    client = user_db(person)
     day = gmail_link.reminder_day(client)
     rows = computed(client, repo.fetch_all_applications(client), day)
     rows = filter_applications(
@@ -92,10 +93,10 @@ def list_applications(
 
 @router.get("/check-duplicates")
 def check_duplicates(
-    company: str, role: str, _user: str = Depends(require_user)
+    company: str, role: str, person: Person = Depends(require_user)
 ) -> dict:
     """Warning only. Saving is never blocked (3 company+role pairs already exist)."""
-    matches = find_duplicates(repo.fetch_all_applications(get_client()), company, role)
+    matches = find_duplicates(repo.fetch_all_applications(user_db(person)), company, role)
     return {
         "matches": [
             {k: m[k] for k in ("app_code", "company", "role", "status", "date_applied")} for m in matches
@@ -104,20 +105,20 @@ def check_duplicates(
 
 
 @router.post("", status_code=201)
-def create_application(body: ApplicationCreate, _user: str = Depends(require_user)) -> dict:
+def create_application(body: ApplicationCreate, person: Person = Depends(require_user)) -> dict:
     data = body.model_dump(mode="json", exclude_none=True)
     # DB CURRENT_DATE is UTC; default to the user's local (Dubai) day instead.
     today = today_local().isoformat()
     data.setdefault("date_applied", today)
     data.setdefault("last_update_date", today)
-    client = get_client()
+    client = user_db(person)
     row = repo.insert_application(client, data, actor="user")
     return with_computed(row, _day_after_write(client), get_settings().ghosted_after_days)  # no mail about it yet
 
 
 @router.get("/{app_code}")
-def get_application(app_code: str, _user: str = Depends(require_user)) -> dict:
-    client = get_client()
+def get_application(app_code: str, person: Person = Depends(require_user)) -> dict:
+    client = user_db(person)
     row = repo.get_application(client, app_code)
     if not row:
         raise HTTPException(404, "Application not found")
@@ -126,9 +127,9 @@ def get_application(app_code: str, _user: str = Depends(require_user)) -> dict:
 
 @router.patch("/{app_code}")
 def update_application(
-    app_code: str, body: ApplicationUpdate, _user: str = Depends(require_user)
+    app_code: str, body: ApplicationUpdate, person: Person = Depends(require_user)
 ) -> dict:
-    client = get_client()
+    client = user_db(person)
     changes = body.model_dump(mode="json", exclude={"expected_updated_at"}, exclude_unset=True)
     if not changes:
         raise HTTPException(422, "No fields to update")
@@ -151,8 +152,8 @@ def update_application(
 
 
 @router.get("/{app_code}/timeline")
-def timeline(app_code: str, _user: str = Depends(require_user)) -> dict:
-    client = get_client()
+def timeline(app_code: str, person: Person = Depends(require_user)) -> dict:
+    client = user_db(person)
     if repo.get_application(client, app_code) is None:
         raise HTTPException(404, "Application not found")
     activity = (

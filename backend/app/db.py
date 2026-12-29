@@ -37,14 +37,6 @@ def owner_db() -> UserDB:
     return user_db(person)
 
 
-def get_client():
-    if get_settings().demo_mode:
-        from .demo.sessions import current_store
-
-        return current_store()
-    return _real_client()
-
-
 @lru_cache
 def _real_client():
     from supabase import create_client

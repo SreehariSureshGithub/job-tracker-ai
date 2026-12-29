@@ -7,7 +7,8 @@ from .. import extract as ex
 from ..ai import AiService
 from ..auth import require_user
 from ..config import get_settings
-from ..db import get_client
+from ..db import user_db
+from ..people import Person
 
 router = APIRouter(tags=["extract"])
 
@@ -19,11 +20,11 @@ class ExtractIn(BaseModel):
 
 
 @router.post("/extract-job")
-def extract_job(body: ExtractIn, _user: str = Depends(require_user)) -> dict[str, Any]:
+def extract_job(body: ExtractIn, person: Person = Depends(require_user)) -> dict[str, Any]:
     """Paste a job link or the posting text -> prefill fields. Nothing is saved."""
     s = get_settings()
-    client = get_client()
-    ai = AiService.from_settings(client, s, [s.own_name])
+    client = user_db(person)
+    ai = AiService.from_settings(client, s, [s.own_name] if person.is_owner else [], person)
     ai.begin()
     try:
         return ex.extract(url=body.url or None, text=body.text or None, ai=ai)
