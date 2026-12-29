@@ -23,8 +23,7 @@ export function LoginView() {
       <div>
         <h1 className="text-2xl font-semibold">Job Tracker AI</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Private job-search tracker. Signing in also grants read-only access to Gmail so replies can be matched to
-          your applications.
+          Private job-search tracker. Replies in Gmail can be matched to your applications, with read-only access.
         </p>
       </div>
       {error && (
