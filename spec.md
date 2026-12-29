@@ -11,7 +11,7 @@ Goals:
 - Entirely free to run (free tiers only)
 
 Key principles:
-- **Sync on open** (no background jobs in v1): when the user opens or logs in, the app syncs Gmail and shows what changed
+- **Sync on open** (no background jobs in v1): when the user opens or logs in, the app syncs Gmail (if connected) and shows what changed
 - **Supabase is the single source of truth.** The database already exists and contains 169 applications. Do NOT recreate or drop tables
 - Claude (via the Supabase connector) also edits the same data; the app must coexist with it (see section 5)
 
@@ -20,7 +20,7 @@ Key principles:
 - **Frontend:** Next.js (App Router) + TypeScript + Tailwind + shadcn/ui; Recharts for charts
 - **Database:** Supabase Postgres (an existing project; its URL and keys live only in `backend/.env` and the host's settings)
 - **AI:** Gemini API free tier (Flash / Flash-Lite model, configurable)
-- **Auth:** Google OAuth (same flow grants Gmail read access). Single-user app: only the owner's email may log in
+- **Auth:** Google OAuth. Signing in and connecting Gmail are separate steps. Single-user app: only the owner's email may log in
 - **Hosting (after local works):** Vercel (frontend), Render free tier (backend)
 - Frontend never talks to Supabase or Gemini directly; everything goes through the backend
 
@@ -46,7 +46,20 @@ Frontend `.env.local`: `NEXT_PUBLIC_API_URL=http://localhost:8000`
 
 Google OAuth: Cloud project is owned by the dev account; the consent screen is External / Testing with the
 official Gmail as test user. Scopes: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/gmail.readonly`.
-Testing-mode refresh tokens expire after ~7 days, so handle `invalid_grant` with a "Reconnect Gmail" prompt.
+Both steps below come back to the one registered redirect URI; the server, never the browser, keeps which one was started
+(with its state and PKCE verifier).
+- **Sign in** (`GET /auth/login`): `openid`, `email`, `profile` only, no offline access. It creates the session and neither
+  reads nor writes the Gmail connection.
+- **Connect Gmail** (`GET /auth/connect-gmail`, signed-in users): account chooser, then the permission screen, with those
+  scopes plus `gmail.readonly` and offline access. It never ends the session and goes back to Settings with the outcome. Only
+  the address connected before can be connected again (the signed-in address if there was none); for any other, nothing is
+  stored and the permission is withdrawn. If Gmail access is not ticked, nothing changes.
+- **Disconnect** (`POST /gmail/disconnect`): stops a running sync between two e-mails, deletes the stored token, records
+  the date and withdraws the permission at Google (if Google cannot be reached the token is deleted anyway, and Settings says
+  how to remove the access in the Google account). The account, applications and history stay.
+
+Testing-mode refresh tokens expire after ~7 days, so handle `invalid_grant` with a "Reconnect Gmail" prompt. Disconnected
+on purpose is a different state from expired: no warning and no error.
 Tell the user exactly which redirect URIs to add in Google Cloud Console.
 
 ## 4. Database (already exists in Supabase; inspect before coding)
@@ -91,7 +104,10 @@ confidence numeric(3,2), summary, summary_source (ai/rules/pending), needs_revie
 id, called_at, model, purpose, gmail_message_id, tokens_in, tokens_out, latency_ms, success, error.
 
 ### sync_state (app-owned key/value)
-Keys to use: `last_sync_at`, `last_history_id`, `gmail_refresh_token` (encrypt at rest with SESSION_SECRET-derived key).
+Keys to use: `last_sync_at`, `last_history_id`, `gmail_refresh_token` (encrypted at rest with a key derived from
+`TOKEN_ENCRYPTION_KEY`; `{}` once disconnected), `gmail_connection` (the address connected, when, and if disconnected since
+when) and `gmail_caught_up` (the connection whose first sync has finished). The token and the connection are written in one
+statement.
 
 RLS is enabled on all tables with no policies: only the backend (secret key) can access. Keep it that way.
 Any schema change must be a new migration file in `supabase/migrations/`; never drop existing data.
@@ -118,7 +134,8 @@ These do not exist yet and are required by the spec:
 5. Status progression order for "less advanced": Waiting for Reply < Under Review < Moved to Next Stage < Interview Scheduled < Offer. Rejected/Withdrawn are terminal; Ghosted can be overridden by any real reply.
    **Ghosted is computed, not written by automation:** an application counts as ghosted in stats/UI when status is
    Waiting for Reply and there has been no reply for `GHOSTED_AFTER_DAYS` since `last_update_date`. Only the user
-   (or Claude) may set `status = 'Ghosted'` explicitly.
+   (or Claude) may set `status = 'Ghosted'` explicitly. While Gmail is disconnected, this and the follow-up reminders are
+   calculated as of the day of disconnection, on every page, until the first sync after reconnecting has finished.
 6. Only update the specific columns that change; never rewrite whole rows.
 7. Dedup emails by `gmail_message_id`; skip any already in `emails`.
 
@@ -131,6 +148,9 @@ These do not exist yet and are required by the spec:
 4. Classify (section 7), store in `emails`, update the application per section 5: status, `latest_reply_summary`, `last_update_date`, append thread ID.
 5. "Application Confirmation" emails with no matching application → create a draft suggestion in Needs review (user confirms → new application row).
 6. Save new sync state. Return a summary for the "While you were away" panel.
+No sync starts while Gmail is not connected; asking for one answers that it is not connected and records nothing. The first
+sync after reconnecting reads from the last completed sync, however long ago (the `after:` query does not depend on Gmail's
+change history), so nothing is skipped or stored twice. Mail waiting for the AI stays waiting meanwhile.
 Strip signatures, quoted replies and HTML before processing. Never store full email bodies; store summary only.
 
 ## 7. Classification
@@ -189,12 +209,13 @@ Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules
 
 **Add application:** manual form with all fields; duplicate warning (same company + similar role; note 3 duplicate company+role pairs already exist, so the warning must not block saving); optional "paste job URL/text" → Gemini extracts company, role, location, platform to prefill.
 
-**Needs review:** unmatched emails, suggested status changes blocked by rules, conflicts, detected new applications. Each has Approve / Reassign / Dismiss.
+**Needs review:** unmatched emails, suggested status changes blocked by rules, conflicts, detected new applications. Each has Approve / Reassign / Dismiss. The e-mail beside the form is read from Gmail; without a connection it is the stored summary, and says so.
 
-**Settings:** Gmail connection status + Reconnect, AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export.
+**Settings:** Gmail connection (status; Connect, Reconnect, Disconnect with a confirmation; "Gmail not connected since <date>"), AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export.
 
 ## 10. API (FastAPI)
-- `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
+- `GET /auth/login`, `GET /auth/connect-gmail`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
+- `GET /gmail/status` (connected, disconnected, not_connected, reconnect or unreachable), `POST /gmail/disconnect`
 - `POST /sync` (starts a background sync job), `GET /sync/status` (the job's progress, polled every 2 s; last error)
 - `GET /applications` (filters, search, pagination), `POST /applications`, `GET /applications/{code}`, `PATCH /applications/{code}`
 - `GET /applications/{code}/timeline`
@@ -207,14 +228,14 @@ All endpoints require an authenticated session whose email = ALLOWED_EMAIL (exce
 
 ## 11. Security, demo mode, quality
 - Secrets only in env vars; secret key and Gemini key never reach the browser; CORS limited to FRONTEND_URL
-- Gmail scope read-only; store only the refresh token (encrypted) and summaries
+- Gmail scope read-only; store only the refresh token (encrypted) and summaries; disconnecting deletes the token and withdraws the permission
 - **Demo mode:** a SEPARATE deployment (demo backend + demo frontend build) showing an invented seven-week UAE AI-engineer job search, so the app can be shown to recruiters safely. The real site's `/demo` only links to it.
   - **Switching it on:** the demo backend runs with `DEMO_MODE=true` in its own environment; the demo frontend is built with `NEXT_PUBLIC_DEMO=true` and points only at the demo backend. Demo mode is never a fallback: a real backend with missing Supabase settings fails to start.
   - **No way to real services:** a demo process never reads `backend/.env` and refuses to start if any real credential is set (Supabase, Gemini, Google client, `ALLOWED_EMAIL`, `SESSION_SECRET`, `OWN_NAME`). `get_client()` returns an in-memory store; the real Supabase client, Gmail, Google sign-in, Gemini and URL fetching all raise in demo mode, and the real auth/Gmail/sync/AI/extraction routes are not mounted. A test runs every endpoint in demo mode with network connections and `supabase.create_client` blocked.
   - **Seed (`backend/app/demo/seed.py`):** 64 applications over seven weeks (Waiting 30, Ghosted 6, Rejected 13, Under Review 6, Next Stage 3, Interview 3 with 2 timed, Offer 1, Withdrawn 2; 2 locked), about 55 invented companies and 18 invented recruiters, about 130 e-mails, 6 open review items (every group has at least one) and 6 resolved ones, and about 125 history rows (an import by Claude, sync updates, the user's edits, Claude's corrections). Only `*.example` domains and `+971 50 000 0xxx` numbers; dates relative to today. A local-only test (skipped in CI and without credentials) reads the real data at run time and fails if any invented name also occurs there; nothing real is stored in the repo.
   - **Edits and reset:** each browser sends a random visitor id; the backend keeps a private in-memory copy per visitor (dropped after 1 hour idle, at most 200 kept, least recently used first). "Reset demo data" restores the seed; a restart or the host sleeping resets everyone.
   - **Limits per visitor:** 240 requests/min (600/min per address), 15 new applications/hour, 6 syncs/hour, 6 resets/hour, 30 link extractions/hour, 120 edits/hour, 60 review decisions/hour, 100 new visitor ids per address per hour (the limits lift by themselves when their window passes; the page retries), at most 150 applications per copy.
-  - **AI and Gmail in the demo:** no Gemini calls ever. The weekly insight is the built-in template from the demo's own numbers; the AI usage card shows invented sample history, labelled as such. "Sync now" plays a scripted sync that adds two pre-written e-mails once per visitor. Link extraction returns pre-written results for four sample `.example` links and "link extraction is disabled in the demo" for anything else; nothing is fetched.
+  - **AI and Gmail in the demo:** no Gemini calls ever. Disconnect and Connect work on the visitor's sample data (`POST /gmail/connect` stands in for Google's screen). The weekly insight is the built-in template from the demo's own numbers; the AI usage card shows invented sample history, labelled as such. "Sync now" plays a scripted sync that adds two pre-written e-mails once per visitor. Link extraction returns pre-written results for four sample `.example` links and "link extraction is disabled in the demo" for anything else; nothing is fetched.
   - Every portfolio screenshot, README image and public demo comes from demo mode, never from the real data.
 - Tests: unit tests for rule classifier, matcher, rate limiter, status-precedence rules; a small labelled fixture set of anonymised emails for classifier accuracy
 - README: architecture diagram, screenshots, setup steps, design decisions (rules-first AI, rate limiting, coexistence with Claude), metrics (% handled by rules, AI calls/day, classifier accuracy)

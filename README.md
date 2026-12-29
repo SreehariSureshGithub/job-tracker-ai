@@ -125,6 +125,14 @@ drafts and scheduled-but-unsent mail never count. The count is derived from stor
 **due** for Direct Email applications with no reply 7 days after your last message, and recording one takes two
 clicks so it can't happen by accident.
 
+### Sign-in and Gmail are separate
+Signing in asks Google only who you are. Reading mail is a second step, **Connect Gmail** in Settings, and it can be
+undone: **Disconnect Gmail** stops a running sync between two e-mails, deletes the stored token and withdraws the
+permission at Google. Someone who has been hired can stop the app reading their mail and keep their account, applications
+and history. While disconnected nothing syncs and nothing is reported as an error, and follow-up reminders and "Ghosted"
+stand as they were on the day of disconnection. Connecting again (the same address only) reads everything that arrived
+since the last completed sync, and reminders resume when that sync has finished.
+
 ### Demo mode isolation
 The public demo is a separate deployment of the same code, not a mode of the real one.
 - `DEMO_MODE=true` is explicit and never a fallback: a real backend with missing settings fails to start.
@@ -132,18 +140,20 @@ The public demo is a separate deployment of the same code, not a mode of the rea
   Google client, allowed e-mail, session secret, owner name).
 - Its database client is an in-memory store that mirrors the real schema's defaults and triggers. Supabase, Gmail,
   Google sign-in, Gemini and URL fetching all raise in demo mode, and the real sign-in/Gmail/sync/AI routes are not
-  mounted. A test runs every endpoint in demo mode with network connections blocked.
+  mounted. Disconnect and Connect Gmail work on the sample data and never call Google. A test runs every endpoint in
+  demo mode with network connections blocked.
 - Each visitor gets a private copy of the seed (reset on demand, dropped after an hour idle), with per-visitor rate
   limits. Sync is scripted, the insight is the template, and link extraction only works for four sample links.
 
 ### Security
-- **Sign-in:** Google OAuth with PKCE; only `ALLOWED_EMAIL` (verified) gets a session. The cookie (HttpOnly, Secure,
+- **Sign-in:** Google OAuth with PKCE, asking only for identity; only `ALLOWED_EMAIL` (verified) gets a session. The cookie (HttpOnly, Secure,
   SameSite=Lax) holds only a random id; the session lives on the server, ends on logout (a copied cookie stops
   working), after 14 days unused, and 30 days after sign-in at the latest.
 - **One origin:** the browser calls `/api` on the frontend's own domain, which Vercel rewrites to the backend, so the
   cookie is first-party. Every state-changing request must carry the frontend's `Origin`.
 - **Secrets:** outside localhost the backend refuses to start with a missing, short or placeholder `SESSION_SECRET`
   or `TOKEN_ENCRYPTION_KEY`. The Gmail refresh token is encrypted with its own key and never logged or returned.
+  Only the address connected before (or the signed-in one) can be connected.
 - **Fetching job links (SSRF):** http(s) on standard ports only; the host must resolve only to public addresses
   (IPv4 hidden in IPv6 included); the connection goes to the address that was checked, so DNS rebinding cannot swap
   in an internal one; every redirect is re-checked; 15 s and 1.5 MB at most.
@@ -158,7 +168,8 @@ The public demo is a separate deployment of the same code, not a mode of the rea
 - The git history was rewritten early on so that no real names, companies or addresses appear in any commit.
 - A local-only test reads the real data at run time (never in CI) and fails if an invented demo name happens to
   match a real one; it stores nothing.
-- Gmail access is read-only; the refresh token is stored encrypted; only summaries are kept, never full bodies.
+- Gmail access is read-only and can be disconnected at any time; the refresh token is stored encrypted and deleted on
+  disconnect; only summaries are kept, never full bodies.
 
 ## Metrics
 
@@ -182,8 +193,8 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
 1. **Database:** apply the files in `supabase/migrations/` to your Supabase project in order.
 2. **Google:** enable the Gmail API and create an OAuth client (type Web application) with the redirect URI
    `http://localhost:8000/auth/callback`. Consent screen: External, Testing, with your account as a test user;
-   scopes `openid`, `email`, `profile`, `gmail.readonly`. (Testing-mode tokens expire after about 7 days, after
-   which Settings shows "Reconnect Gmail".)
+   scopes `openid`, `email`, `profile`, `gmail.readonly`. After signing in, connect Gmail in Settings. (Testing-mode
+   tokens expire after about 7 days, after which Settings shows "Reconnect Gmail".)
 3. **Backend:**
    ```bash
    cd backend
