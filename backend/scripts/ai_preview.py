@@ -1,4 +1,4 @@
-"""Preview what WOULD be sent to Gemini, without calling it. Reads Gmail (read-only) and Supabase.
+"""Preview what WOULD be sent to Gemini, without calling it. Reads the owner's Gmail (read-only) and rows.
 
     cd backend && python -m scripts.ai_preview [N] [--show]
 
@@ -9,9 +9,9 @@ subject and the first lines of each body so you can judge the redaction yourself
 """
 import sys
 
-from app import emails_repo, gmail
+from app import emails_repo, gmail, people
 from app.config import get_settings
-from app.db import get_client
+from app.db import owner_db
 from app.mail_text import clean_body
 from app.prompting import build_prompt, email_part, known_names, leaks
 
@@ -21,14 +21,15 @@ def main() -> int:
     n = int(args[0]) if args else 20
     show = "--show" in sys.argv
     s = get_settings()
-    client = get_client()
+    client = owner_db()  # only the owner's mail ever goes to Gemini, so only his is previewed
     rows = emails_repo.pending_emails(client, n)
     if not rows:
         print("No pending e-mails.")
         return 0
     service = gmail.gmail_service(gmail.get_credentials(client, s))
     full = gmail.GmailSource(service).fetch_full([r["gmail_message_id"] for r in rows])
-    own = [s.own_name, s.allowed_email.split("@")[0], emails_repo.own_display_name(client) or ""]
+    own = [s.own_name, people.owner().name or "", s.allowed_email.split("@")[0],
+           emails_repo.own_display_name(client) or ""]
     totals = {"email_addresses": 0, "phone_numbers": 0, "known_names": 0}
     sizes = []
     for r in rows:

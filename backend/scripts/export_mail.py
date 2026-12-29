@@ -449,10 +449,10 @@ def main(argv: list[str] | None = None) -> int:
     out = safe_out_folder(args.out)  # before anything is read from Gmail
 
     from app.config import get_settings
-    from app.db import get_client
+    from app.db import owner_db
 
     try:
-        service = gmail_service(get_credentials(get_client(), get_settings()))
+        service = gmail_service(get_credentials(owner_db(), get_settings()))
         own = service.users().getProfile(userId="me").execute().get("emailAddress", "")
         result = export(GmailSource(service), out, own_address=own, everything=args.all)
     except ReconnectRequired as e:

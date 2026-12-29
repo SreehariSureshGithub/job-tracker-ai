@@ -3,10 +3,13 @@
 The script knows no application, company or message: what to change comes from a private JSON file (--items), and its
 output holds real data, so both stay outside the repository. It is a dry run unless --apply is given.
 
+It works on the owner's tracker and nobody else's: the owner is the row of `users` with role 'owner' and the address in
+ALLOWED_EMAIL. Every row read, written, checked, backed up or restored here is the owner's.
+
     cd backend
     # dry run: reads over the API (or Postgres with --database-url-env), writes FOLDER/dry-run.md and FOLDER/plan.json
     python -m scripts.repair_apply --items ITEMS.json --out FOLDER [--database-url-env NAME]
-    # apply that plan: one transaction, a full backup first, stops if anything it touches changed since the dry run
+    # apply that plan: one transaction, a backup of the owner's rows first, stops if anything it touches changed
     python -m scripts.repair_apply --items ITEMS.json --apply --plan FOLDER/plan.json --database-url-env NAME
         --backup-dir DIR [--host-confirm HOST]
     # show what putting a backup back would change; with --apply, do it
@@ -36,6 +39,7 @@ from psycopg.types.json import Jsonb
 
 from app import sync
 from app.applications_repo import WRITABLE_COLUMNS
+from app.config import get_settings
 from app.constants import PLATFORMS, STATUSES
 from app.emails_repo import item_message_ids
 from app.matcher import SAME, compare_company, same_opening
@@ -609,38 +613,32 @@ def render(plan: dict, spec: dict, rows: dict) -> str:
 
 def read_rows(client, tables: dict = TABLES) -> dict:
     """Every row of `tables` ({name: primary key}), over anything that answers like the Supabase client."""
-    out = {}
-    for table, pk in tables.items():
-        rows: list = []
-        while True:
-            page = client.table(table).select("*").order(pk).range(len(rows), len(rows) + 999).execute().data
-            rows += page
-            if len(page) < 1000:
-                break
-        out[table] = rows
-    return out
+    return {table: export_backup.rows_of(client, table, (pk,)) for table, pk in tables.items()}
 
 
 class PgTables:
     """What read_rows and export_backup ask of a client, answered by one Postgres connection, with rows shaped as
-    PostgREST sends them (to_jsonb, the session in UTC)."""
+    PostgREST sends them (to_jsonb, the session in UTC). With `owner`, one person's rows and nothing else."""
 
-    def __init__(self, conn):
-        self.conn = conn
+    def __init__(self, conn, owner: str | None = None):
+        self.conn, self.owner = conn, owner
 
     def table(self, name):
-        return _PgSelect(self.conn, name)
+        return _PgSelect(self.conn, name, self.owner)
+
+    def has_table(self, name) -> bool:
+        return self.conn.execute("select to_regclass(%s) is not null", ["public." + name]).fetchone()[0]
 
 
 class _PgSelect:
-    def __init__(self, conn, table):
-        self.conn, self.name, self.pk, self.span = conn, table, None, None
+    def __init__(self, conn, table, owner):
+        self.conn, self.name, self.owner, self.by, self.span = conn, table, owner, [], None
 
     def select(self, _columns):
         return self
 
-    def order(self, pk):
-        self.pk = pk
+    def order(self, column):
+        self.by.append(column)
         return self
 
     def range(self, first, last):
@@ -648,9 +646,13 @@ class _PgSelect:
         return self
 
     def execute(self):
-        query = sql.SQL("select to_jsonb(t) from {} t order by t.{} offset %s limit %s").format(
-            sql.Identifier(self.name), sql.Identifier(self.pk))
-        return SimpleNamespace(data=[r[0] for r in self.conn.execute(query, self.span)])
+        where, values = sql.SQL(""), []
+        if self.owner:
+            column = "id" if self.name == "users" else "user_id"
+            where, values = sql.SQL("where t.{} = %s").format(sql.Identifier(column)), [self.owner]
+        query = sql.SQL("select to_jsonb(t) from {} t {} order by {} offset %s limit %s").format(
+            sql.Identifier(self.name), where, sql.SQL(", ").join(sql.SQL("t.{}").format(sql.Identifier(c)) for c in self.by))
+        return SimpleNamespace(data=[r[0] for r in self.conn.execute(query, [*values, *self.span])])
 
 
 @contextmanager
@@ -672,8 +674,20 @@ def connect(variable: str, *, write: bool):
         conn.close()
 
 
-def state_of(conn) -> dict:
-    state = read_rows(PgTables(conn), RESTORE_TABLES)
+def owner_id(conn) -> str:
+    """The owner in this database. Both must hold, the role and the address, or nobody is the owner."""
+    if conn.execute("select to_regclass('public.users') is null").fetchone()[0]:
+        raise Stop("this database has no users table: the accounts migration (step 1) comes first")
+    address = get_settings().allowed_email.strip()
+    row = conn.execute("select id::text from users where role = 'owner' and email_key = public.email_key(%s)",
+                       [address]).fetchone() if address else None
+    if not row:
+        raise Stop("no owner: users has no row with role 'owner' whose address is ALLOWED_EMAIL")
+    return row[0]
+
+
+def state_of(conn, owner: str) -> dict:
+    state = read_rows(PgTables(conn, owner), RESTORE_TABLES)
     state["sync_state"] = [r for r in state["sync_state"] if r["key"] in SYNC_KEYS]
     return state
 
@@ -694,9 +708,10 @@ def lock(conn, tables) -> None:
     conn.execute(sql.SQL("lock table {} in exclusive mode").format(sql.SQL(", ").join(map(sql.Identifier, tables))))
 
 
-def backup(conn, folder: Path) -> Path:
-    """export_backup over this connection, read back and compared: no write without a backup that holds these rows."""
-    client = PgTables(conn)
+def backup(conn, folder: Path, owner: str | None = None) -> Path:
+    """export_backup over this connection, read back and compared: no write without a backup that holds these rows.
+    With `owner`, that person's rows only."""
+    client = PgTables(conn, owner)
     try:
         had = set(folder.iterdir()) if folder.is_dir() else set()
         try:
@@ -705,32 +720,39 @@ def backup(conn, folder: Path) -> Path:
             time.sleep(1)
             counts = export_backup.export(client, folder)
         made = next(iter(set(folder.iterdir()) - had))
-        for table, pk in export_backup.TABLES.items():
+        for table, order in export_backup.tables_for(client).items():
             saved = json.loads((made / f"{table}.json").read_text(encoding="utf-8"))
-            held = conn.execute(sql.SQL("select count(*) from {}").format(sql.Identifier(table))).fetchone()[0]
-            if not (len(saved) == counts[table] == held) or saved != read_rows(client, {table: pk})[table]:
+            held = export_backup.rows_of(client, table, order)
+            total = len(held) if owner else conn.execute(
+                sql.SQL("select count(*) from {}").format(sql.Identifier(table))).fetchone()[0]
+            if not (len(saved) == counts[table] == total) or saved != held:
                 raise Stop(f"the backup of {table} is not what the database holds")
     except (Exception, SystemExit) as e:
         raise Stop(f"the backup failed, nothing was written: {e}") from e
     return made
 
 
-def _put(conn, table: str, values: dict, key=None):
-    """Insert a row, or change the one with primary key `key`, typed by the table itself. Returns its primary key."""
+def _put(conn, table: str, values: dict, owner: str, key=None):
+    """Insert a row of the owner's, or change his row with primary key `key`, typed by the table itself. Returns its
+    primary key."""
+    if key is None:
+        values = {**values, "user_id": owner}
     names = {"t": sql.Identifier(table), "pk": sql.Identifier(TABLES[table]),
              "cols": sql.SQL(", ").join(map(sql.Identifier, values))}
     source = sql.SQL("select {cols} from jsonb_populate_record(null::{t}, %s)").format(**names)
     if key is None:
         query = sql.SQL("insert into {t} ({cols}) {source} returning {pk}").format(source=source, **names)
         return conn.execute(query, [Jsonb(values)]).fetchone()[0]
-    query = sql.SQL("update {t} set ({cols}) = ({source}) where {pk} = %s returning {pk}").format(source=source, **names)
-    if conn.execute(query, [Jsonb(values), key]).fetchone() is None:
+    query = sql.SQL("update {t} set ({cols}) = ({source}) where {pk} = %s and user_id = %s returning {pk}").format(
+        source=source, **names)
+    if conn.execute(query, [Jsonb(values), key, owner]).fetchone() is None:
         raise Stop(f"a row of {table} to be changed is gone")
     return key
 
 
-def write(conn, changes: list[dict]) -> list[tuple[str, object, dict]]:
-    """The planned writes, in order; applications get their codes from the sequence here. Returns what was written."""
+def write(conn, changes: list[dict], owner: str) -> list[tuple[str, object, dict]]:
+    """The planned writes, in order; applications get their codes from the owner's counter here. Returns what was
+    written."""
     codes: dict[str, str] = {}
     now = conn.execute("select to_jsonb(now())").fetchone()[0]
     written = []
@@ -738,12 +760,12 @@ def write(conn, changes: list[dict]) -> list[tuple[str, object, dict]]:
         table = op["table"]
         values = {c: now if v == NOW else codes.get(v, v) if c == "app_code" else v for c, v in op["after"].items()}
         if op["op"] == "insert":
-            key = _put(conn, table, values)
+            key = _put(conn, table, values, owner)
             if table == "applications":
                 codes[op["key"]] = key
         else:
             key = codes.get(op["key"], op["key"]) if table == "applications" else op["key"]
-            _put(conn, table, values, key)
+            _put(conn, table, values, owner, key)
         written.append((table, key, values))
     return written
 
@@ -773,18 +795,7 @@ def check(before: dict, after: dict, written: list) -> None:
         raise Stop("an activity entry of the repair is not as planned")
 
 
-# ---- app_code_seq does not roll back with the transaction ------------------------------------------------------
-
-_CHECK_CODES = ("To check: select last_value from app_code_seq; select max(app_code) from applications; numbers in between "
-                "go unused, and select setval('app_code_seq', <the highest number in use>) closes the gap.")
-
-
-def _sequence(conn) -> tuple:
-    return conn.execute("select last_value, is_called from app_code_seq").fetchone()
-
-
-def _set_sequence(conn, value: int, called: bool) -> None:
-    conn.execute("select setval('app_code_seq', %s, %s)", [value, called])
+# ---- committing ------------------------------------------------------------------------------------------------
 
 
 def _lost(conn) -> bool:
@@ -796,48 +807,6 @@ def _lost(conn) -> bool:
         return True
 
 
-def _after_failed_apply(conn, before: tuple, taken: tuple | None, committing: bool, creates: bool, error) -> None:
-    """Put the code sequence back where that is safe. Returns only if nothing at all has changed; otherwise says what is
-    known. `taken`: where the sequence stood after the writes."""
-    why = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"
-    skipped = f" The next application code may skip numbers. {_CHECK_CODES}" if creates else ""
-    try:
-        if not committing:  # the lock still keeps everybody else from taking a code
-            conn.execute("rollback to savepoint writes")
-            _set_sequence(conn, *before)
-            return
-        conn.rollback()
-        lock(conn, ["applications"])
-        now = _sequence(conn)
-        if now == before:
-            return
-        if now == taken:
-            _set_sequence(conn, *before)
-            conn.commit()
-            return
-    except psycopg.Error:
-        if _lost(conn):
-            if committing:
-                raise Stop(f"the connection was lost while committing ({why}): whether the repair was applied is not known. "
-                           "Run the dry run again: what it lists as already done was applied. If it lists nothing as done, "
-                           f"no row changed.{skipped}") from error
-            raise Stop(f"the connection was lost before the commit ({why}): no row changed.{skipped}") from error
-    stage = "the commit" if committing else "the apply"
-    raise Stop(f"{stage} failed ({why}): no row changed, but the code sequence was left as it is.{skipped}") from error
-
-
-def _wind_back_codes(conn) -> None:
-    """After a restore: the sequence to the highest code in use. Only once the rows are committed, under a lock and from
-    the table itself, so that it can never hand out a code that is taken."""
-    try:
-        lock(conn, ["applications"])
-        highest = conn.execute("select coalesce(max(split_part(app_code, '-', 2)::int), 0) from applications").fetchone()[0]
-        _set_sequence(conn, highest or 1, bool(highest))
-        conn.commit()
-    except psycopg.Error as e:
-        print(f"The rows are restored, but app_code_seq was not wound back ({type(e).__name__}). {_CHECK_CODES}")
-
-
 def apply(spec: dict, plan_file: Path, variable: str, backup_dir: Path, host_confirm: str | None) -> None:
     outside_repo(backup_dir)
     if not plan_file.is_file():
@@ -846,7 +815,8 @@ def apply(spec: dict, plan_file: Path, variable: str, backup_dir: Path, host_con
     with connect(variable, write=True) as conn:
         check_host(conn.info, host_confirm)
         lock(conn, TABLES)
-        rows = read_rows(PgTables(conn))
+        owner = owner_id(conn)
+        rows = read_rows(PgTables(conn, owner))
         plan = make_plan(spec, rows)
         if not plan["changes"] and {c["item"] for c in saved["changes"]} <= set(plan["done"]):
             print("Nothing to change: every item of this plan has been applied, or it planned nothing.")
@@ -854,19 +824,19 @@ def apply(spec: dict, plan_file: Path, variable: str, backup_dir: Path, host_con
         if plan != saved:
             raise Stop("the database is not what the dry run saw, nothing was written. Run the dry run again.\n  "
                        + "\n  ".join(plan_differences(saved, plan)))
-        folder = backup(conn, backup_dir)
-        before, taken, committing = _sequence(conn), None, False
-        conn.execute("savepoint writes")
-        try:
-            written = write(conn, plan["changes"])
-            taken = _sequence(conn)
-            check(rows, read_rows(PgTables(conn)), written)
-            left = state_of(conn)
+        folder = backup(conn, backup_dir, owner)
+        committing = False
+        try:  # anything that fails before the commit leaves nothing behind, the code counter included
+            written = write(conn, plan["changes"], owner)
+            check(rows, read_rows(PgTables(conn, owner)), written)
+            left = state_of(conn, owner)
             committing = True
             conn.commit()
-        except BaseException as error:
-            creates = any(c["table"] == "applications" and c["op"] == "insert" for c in plan["changes"])
-            _after_failed_apply(conn, before, taken, committing, creates, error)
+        except psycopg.Error as error:
+            if committing and _lost(conn):
+                raise Stop(f"the connection was lost while committing ({type(error).__name__}): whether the repair was "
+                           "applied is not known. Run the dry run again: what it lists as already done was applied. If it "
+                           "lists nothing as done, no row changed.") from error
             raise
     (folder / AFTER).write_text(json.dumps(left, ensure_ascii=False), encoding="utf-8")
     items = len({c["item"] for c in plan["changes"]})
@@ -876,16 +846,34 @@ def apply(spec: dict, plan_file: Path, variable: str, backup_dir: Path, host_con
 # ---- restore ----------------------------------------------------------------------------------------------------
 
 
-def load_backup(folder: Path) -> dict:
+def _owned(state: dict, owner: str) -> dict:
+    """The same rows, each marked as the owner's: a backup or record made before the accounts has no user_id, and then
+    everything in it was his."""
+    return {t: [{**r, "user_id": owner} for r in rows] for t, rows in state.items()}
+
+
+def load_backup(folder: Path, owner: str) -> dict:
+    """The owner's rows of a backup, whether it holds his alone or everybody's."""
     try:
         counts = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))["rows"]
         state = {t: json.loads((folder / f"{t}.json").read_text(encoding="utf-8")) for t in RESTORE_TABLES}
+        people = folder / "users.json"
+        users = json.loads(people.read_text(encoding="utf-8")) if people.is_file() else None
     except (OSError, ValueError, KeyError) as e:
         raise Stop(f"{folder} is not a complete backup: {e}") from e
     if any(len(state[t]) != counts.get(t) for t in state):
         raise Stop(f"{folder}: the files do not hold the rows its manifest counts")
+    if users is None:
+        if any("user_id" in r for rows in state.values() for r in rows):
+            raise Stop(f"{folder} is not a complete backup: its rows name users and it has no users.json")
+    else:
+        # filtering by another database's owner would find nothing, and restoring nothing would delete everything
+        if [u.get("id") for u in users if u.get("role") == "owner"] != [owner]:
+            raise Stop(f"{folder}: its owner is not this database's owner. A whole database is restored with "
+                       "scripts/restore_backup.py")
+        state = {t: [r for r in rows if r.get("user_id") == owner] for t, rows in state.items()}
     state["sync_state"] = [r for r in state["sync_state"] if r["key"] in SYNC_KEYS]
-    return state
+    return _owned(state, owner)
 
 
 def differences(old: dict, new: dict) -> list[str]:
@@ -909,11 +897,11 @@ def differences(old: dict, new: dict) -> list[str]:
     return lines
 
 
-def _replace(conn, target: dict) -> None:
+def _replace(conn, target: dict, owner: str) -> None:
     conn.execute("alter table applications disable trigger user")  # they would stamp updated_at and log the insert
     for table in ("review_items", "emails", "activity_log", "applications"):
-        conn.execute(sql.SQL("delete from {}").format(sql.Identifier(table)))
-    conn.execute("delete from sync_state where key = any(%s)", [list(SYNC_KEYS)])
+        conn.execute(sql.SQL("delete from {} where user_id = %s").format(sql.Identifier(table)), [owner])
+    conn.execute("delete from sync_state where user_id = %s and key = any(%s)", [owner, list(SYNC_KEYS)])
     for table in ("applications", "emails", "activity_log", "review_items", "sync_state"):
         if rows := target[table]:
             names = {"t": sql.Identifier(table), "cols": sql.SQL(", ").join(map(sql.Identifier, rows[0]))}
@@ -923,23 +911,38 @@ def _replace(conn, target: dict) -> None:
     conn.execute("alter table applications enable trigger user")
 
 
+def _wind_back_codes(conn, folder: Path, owner: str) -> None:
+    """The owner's code counter as the backup has it, and never below a code in use: codes the repair handed out and the
+    restore took away are free again. A backup from before the accounts has no counter: the highest code in use then."""
+    saved = folder / "app_code_counters.json"
+    was = next((r["last_number"] for r in json.loads(saved.read_text(encoding="utf-8")) if r.get("user_id") == owner),
+               0) if saved.is_file() else 0
+    conn.execute(
+        "insert into app_code_counters (user_id, last_number) select %(owner)s::uuid, greatest(%(was)s::int, "
+        "coalesce(max(substr(app_code, 5)::int), 0)) from applications "
+        "where user_id = %(owner)s::uuid and app_code ~ '^APP-[0-9]{1,9}$' "
+        "on conflict (user_id) do update set last_number = excluded.last_number", {"owner": owner, "was": was})
+
+
 def restore(folder: Path, variable: str, *, write_it: bool, discard: bool, backup_dir: Path | None,
             host_confirm: str | None) -> None:
     if write_it:  # the state before the restore is backed up, by default beside the backup that is restored
         outside_repo(backup_dir or folder.parent)
-    target = load_backup(folder)
     with connect(variable, write=write_it) as conn:
         if write_it:
             check_host(conn.info, host_confirm)
             lock(conn, RESTORE_TABLES)
-        current = state_of(conn)
+        owner = owner_id(conn)
+        target = load_backup(folder, owner)
+        current = state_of(conn, owner)
         changes = differences(current, target)
         if not changes:
             print("Nothing to restore: the database already matches the backup.")
             return
         print(f"Restoring {folder} would change {len(changes)} rows:", *changes, sep="\n  ")
         record = folder / AFTER
-        later = differences(json.loads(record.read_text(encoding="utf-8")), current) if record.is_file() else None
+        later = differences(_owned(json.loads(record.read_text(encoding="utf-8")), owner),
+                            current) if record.is_file() else None
         if later:
             print(f"{len(later)} rows were added or changed after the repair and would be lost:", *later, sep="\n  ")
         elif later is None:
@@ -949,11 +952,12 @@ def restore(folder: Path, variable: str, *, write_it: bool, discard: bool, backu
             return
         if later != [] and not discard:
             raise Stop("nothing was written. To give those changes up, add --discard-later-changes")
-        saved = backup(conn, backup_dir or folder.parent)
+        saved = backup(conn, backup_dir or folder.parent, owner)
         committing = False
         try:
-            _replace(conn, target)
-            if differences(state_of(conn), target):
+            _replace(conn, target, owner)
+            _wind_back_codes(conn, folder, owner)
+            if differences(state_of(conn, owner), target):
                 raise Stop("the rows after restoring are not the backup's, nothing was changed")
             committing = True
             conn.commit()
@@ -963,7 +967,6 @@ def restore(folder: Path, variable: str, *, write_it: bool, discard: bool, backu
                            "restored is not known. Run --restore again without --apply: it says whether rows still differ. "
                            f"The state before is in {saved}") from error
             raise
-        _wind_back_codes(conn)
     print(f"Restored. The state before this restore is in {saved}")
 
 
@@ -974,11 +977,15 @@ def dry_run(spec: dict, out: Path, variable: str | None) -> None:
     outside_repo(out)
     if variable:
         with connect(variable, write=False) as conn:
-            rows = read_rows(PgTables(conn))
+            rows = read_rows(PgTables(conn, owner_id(conn)))
     else:
-        from app.db import get_client
+        from app.db import owner_db
 
-        rows = read_rows(ReadOnly(get_client()))
+        try:
+            client = owner_db()
+        except RuntimeError as e:
+            raise Stop(str(e)) from e
+        rows = read_rows(ReadOnly(client))
     plan = make_plan(spec, rows)
     out.mkdir(parents=True, exist_ok=True)
     (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")

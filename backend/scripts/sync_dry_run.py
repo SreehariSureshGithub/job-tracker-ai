@@ -1,7 +1,7 @@
 """Preview what a sync WOULD do, without writing anything.
 
-Reads applications and sync state from Supabase and mail from Gmail (read-only), runs the real pipeline, and
-records the writes it would make instead of making them. The Supabase client it holds can only select, and the AI is
+Reads the owner's applications and sync state from Supabase and his mail from Gmail (read-only), runs the real
+pipeline, and records the writes it would make instead of making them. The Supabase client it holds can only select, and the AI is
 never called.
 
     cd backend && python -m scripts.sync_dry_run [--replay] [--assume-cleaned] [--mail-dir FOLDER [--include-holdout]]
@@ -17,9 +17,9 @@ never called.
 import sys
 from collections import Counter
 
-from app import emails_repo, gmail, sync
+from app import emails_repo, gmail, people, sync, zone
 from app.config import get_settings
-from app.db import get_client
+from app.db import owner_db
 from app.folder_source import FolderSource
 from app.followups import follow_ups
 from app.matcher import split_from
@@ -32,6 +32,10 @@ class ReadOnly:
 
     def __init__(self, client):
         self._client = client
+
+    @property
+    def user_id(self):  # whose data this is, when the client is one person's
+        return getattr(self._client, "user_id", None)
 
     def table(self, name):
         return _ReadOnlyTable(self._client.table(name))
@@ -274,7 +278,8 @@ def main() -> int:
     sys.stdout.reconfigure(errors="replace")  # a console that cannot print a name prints "?" rather than stopping
     replay = "--replay" in sys.argv
     s = get_settings()
-    client = ReadOnly(get_client())
+    client = ReadOnly(owner_db())
+    zone.use(people.owner().time_zone)  # the replay's dates are the owner's
     source, own = _source(client, s)
     source = Recording(source)
     store = DryRunStore(client, replay=replay, assume_cleaned="--assume-cleaned" in sys.argv)

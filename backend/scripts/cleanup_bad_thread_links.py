@@ -16,7 +16,7 @@ import sys
 from typing import Any
 
 from app import applications_repo
-from app.db import get_client
+from app.db import owner_db
 
 # app_code -> thread IDs the first sync wrongly appended (from activity_log rows 174-192).
 BAD_LINKS: dict[str, list[str]] = {
@@ -114,7 +114,7 @@ def apply(client, steps: list[dict[str, Any]]) -> None:
 
 
 def main() -> int:
-    client = get_client()
+    client = owner_db()  # the codes in BAD_LINKS are the owner's: nobody else's row is read or changed
     try:
         steps = plan(client)
     except Abort as e:
