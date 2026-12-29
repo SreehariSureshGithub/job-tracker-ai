@@ -110,7 +110,7 @@ def _app_or_fail(store: Store, app_code: str | None) -> dict[str, Any]:
         raise ReviewError("Choose an application first.")
     app = store.get_app(app_code)
     if app is None:
-        raise ReviewError(f"{app_code} does not exist.", 404)
+        raise ReviewError("That application does not exist.", 404)  # the same words for every code that is not yours
     return app
 
 
