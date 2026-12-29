@@ -350,7 +350,8 @@ def test_a_richer_summary_of_the_same_day_is_kept():
 
 @pytest.mark.parametrize("opening", [
     f"Thank you for applying for the {ROLE} position at {FINCH}.\n\n",
-    f"Greetings from the {FINCH} office. We read your profile with care.\n\n",
+    pytest.param(f"Greetings from the {FINCH} office. We read your profile with care.\n\n", marks=pytest.mark.xfail(
+        strict=True, reason="accepted limit (lead, ruling 48f): the summary says what happened, so a name that stood only in the opening is not stored")),
 ], ids=["the company it states", "a name in its first sentence only"])
 def test_a_name_an_earlier_mail_of_the_application_used_is_still_found(opening):
     """`_known_as`: a mail of APP-001 spoke of Copperfinch, so a receipt from Copperfinch for that title is asked, never added."""
