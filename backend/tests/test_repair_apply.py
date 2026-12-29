@@ -7,6 +7,7 @@ and drops it again, so nothing that is already there is touched.
 import copy
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -557,3 +558,123 @@ def test_restore_does_not_give_up_later_changes_unasked(database, tmp_path, caps
     assert run.restore(run.backup(), "--apply", "--discard-later-changes") == 0
     after = snapshot(database)
     assert after == before and len(list(run.backups.iterdir())) == 2  # the state given up is kept too
+
+
+# ---- a backup never lands in the repository -----------------------------------------------------------------------
+
+
+@postgres
+def test_no_backup_is_written_inside_the_repository(database, tmp_path, capsys, monkeypatch):
+    repo = tmp_path / "repo"  # an invented one: whatever the code does, nothing real gets files
+    repo.mkdir()
+    monkeypatch.setattr(repair, "REPO", repo.resolve())
+    run, before = Run(tmp_path), snapshot(database)
+    run.dry()
+    monkeypatch.chdir(repo)
+    for inside in (str(repo / "backups"), "backups", "."):
+        run.backups = Path(inside)
+        assert run.apply() == 1 and snapshot(database) == before and not list(repo.iterdir()), inside
+    assert capsys.readouterr().err.count("inside the repository") == 3
+    run.backups = tmp_path / "backups"
+    assert run.apply() == 0
+    applied, folder = snapshot(database), run.backup()
+    for more in (["--backup-dir", str(repo / "b")], ["--backup-dir", "b"]):
+        assert run.restore(folder, "--apply", *more) == 1 and snapshot(database) == applied and not list(repo.iterdir())
+    copied = shutil.copytree(folder, repo / "kept" / folder.name)  # the default is the backup folder's parent
+    for given in (str(copied), f"kept/{folder.name}"):
+        assert run.restore(given, "--apply") == 1 and snapshot(database) == applied
+        assert [p.name for p in (repo / "kept").iterdir()] == [folder.name]
+    assert capsys.readouterr().err.count("inside the repository") == 4
+
+
+# ---- when the end of an apply goes wrong ----------------------------------------------------------------------------
+
+_HOW_TO_CHECK = "select last_value from app_code_seq"
+
+
+def at_commit(url, table, body):
+    """Something that happens while the transaction commits."""
+    sql_do(url, f"create function public.at_commit() returns trigger language plpgsql as $$ begin {body} return null; end $$")
+    sql_do(url, f"create constraint trigger at_commit after insert on {table} deferrable initially deferred "
+                "for each row execute function public.at_commit()")
+
+
+@postgres
+def test_a_failed_commit_leaves_the_code_sequence_where_it_was(database, tmp_path, capsys):
+    at_commit(database, "activity_log", "raise exception 'refused';")
+    run = Run(tmp_path)
+    before = snapshot(database)
+    run.dry()
+    assert run.apply() == 1 and snapshot(database) == before
+    said = capsys.readouterr().err
+    assert "nothing changed" in said and "skip" not in said
+
+
+@postgres
+def test_a_code_somebody_else_took_is_not_handed_out_again(database, tmp_path, capsys):
+    at_commit(database, "activity_log", "perform nextval('public.app_code_seq'); raise exception 'refused';")
+    run, before = Run(tmp_path), snapshot(database)
+    run.dry()
+    assert run.apply() == 1
+    after = snapshot(database)
+    assert after["sequence"][0][0] > before["sequence"][0][0] + 1 and after["applications"] == before["applications"]
+    said = capsys.readouterr().err
+    assert "no row changed" in said and "skip" in said and _HOW_TO_CHECK in said
+
+
+@postgres
+def test_a_connection_lost_while_writing_is_not_called_nothing_changed(database, tmp_path, capsys, monkeypatch):
+    check = repair.check
+
+    def cut(*args):  # the server drops the connection after the rows were written
+        sql_do(database, "select pg_terminate_backend(pid) from pg_stat_activity "
+                         "where datname = current_database() and pid <> pg_backend_pid()")
+        return check(*args)
+
+    run, before = Run(tmp_path), snapshot(database)
+    run.dry()
+    monkeypatch.setattr(repair, "check", cut)
+    assert run.apply() == 1
+    monkeypatch.setattr(repair, "check", check)
+    after = snapshot(database)
+    assert {t: after[t] for t in repair.RESTORE_TABLES} == {t: before[t] for t in repair.RESTORE_TABLES}
+    assert after["sequence"] != before["sequence"]  # a code was taken and could not be given back
+    said = capsys.readouterr().err
+    assert "no row changed" in said and "skip" in said and _HOW_TO_CHECK in said and "nothing changed" not in said
+
+
+@postgres
+def test_a_connection_lost_at_the_commit_says_that_the_outcome_is_not_known(database, tmp_path, capsys):
+    at_commit(database, "activity_log", "perform pg_terminate_backend(pg_backend_pid());")
+    run = Run(tmp_path)
+    run.dry()
+    assert run.apply() == 1
+    said = capsys.readouterr().err
+    assert "not known" in said and "dry run" in said and _HOW_TO_CHECK in said and "nothing changed" not in said
+
+
+@postgres
+def test_a_failed_restore_does_not_wind_the_code_sequence_back(database, tmp_path, capsys):
+    run = Run(tmp_path)
+    run.dry()
+    assert run.apply() == 0
+    at_commit(database, "emails", "raise exception 'refused';")
+    applied = snapshot(database)
+    assert run.restore(run.backup(), "--apply") == 1 and snapshot(database) == applied  # APP-005 is in use
+    assert "nothing changed" in capsys.readouterr().err
+
+
+@postgres
+def test_restore_needs_the_host_as_apply_does(database, tmp_path, capsys, monkeypatch):
+    run = Run(tmp_path)
+    run.dry()
+    assert run.apply() == 0
+    applied = snapshot(database)
+    monkeypatch.setenv(ENV, database.replace("host=127.0.0.1", "host=localhost."))
+    assert run.restore(run.backup(), "--apply") == 1
+    assert run.restore(run.backup(), "--apply", "--host-confirm", "db.example.test") == 1
+    assert "--host-confirm localhost." in capsys.readouterr().err and len(list(run.backups.iterdir())) == 1
+    monkeypatch.setenv(ENV, database)
+    assert snapshot(database) == applied
+    monkeypatch.setenv(ENV, database.replace("host=127.0.0.1", "host=localhost."))
+    assert run.restore(run.backup(), "--apply", "--host-confirm", "localhost.") == 0

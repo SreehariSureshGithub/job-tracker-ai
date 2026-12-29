@@ -773,7 +773,73 @@ def check(before: dict, after: dict, written: list) -> None:
         raise Stop("an activity entry of the repair is not as planned")
 
 
+# ---- app_code_seq does not roll back with the transaction ------------------------------------------------------
+
+_CHECK_CODES = ("To check: select last_value from app_code_seq; select max(app_code) from applications; numbers in between "
+                "go unused, and select setval('app_code_seq', <the highest number in use>) closes the gap.")
+
+
+def _sequence(conn) -> tuple:
+    return conn.execute("select last_value, is_called from app_code_seq").fetchone()
+
+
+def _set_sequence(conn, value: int, called: bool) -> None:
+    conn.execute("select setval('app_code_seq', %s, %s)", [value, called])
+
+
+def _lost(conn) -> bool:
+    try:
+        conn.rollback()
+        conn.execute("select 1")
+        return False
+    except psycopg.Error:
+        return True
+
+
+def _after_failed_apply(conn, before: tuple, taken: tuple | None, committing: bool, creates: bool, error) -> None:
+    """Put the code sequence back where that is safe. Returns only if nothing at all has changed; otherwise says what is
+    known. `taken`: where the sequence stood after the writes."""
+    why = f"{type(error).__name__}: {str(error).splitlines()[0] if str(error) else ''}"
+    skipped = f" The next application code may skip numbers. {_CHECK_CODES}" if creates else ""
+    try:
+        if not committing:  # the lock still keeps everybody else from taking a code
+            conn.execute("rollback to savepoint writes")
+            _set_sequence(conn, *before)
+            return
+        conn.rollback()
+        lock(conn, ["applications"])
+        now = _sequence(conn)
+        if now == before:
+            return
+        if now == taken:
+            _set_sequence(conn, *before)
+            conn.commit()
+            return
+    except psycopg.Error:
+        if _lost(conn):
+            if committing:
+                raise Stop(f"the connection was lost while committing ({why}): whether the repair was applied is not known. "
+                           "Run the dry run again: what it lists as already done was applied. If it lists nothing as done, "
+                           f"no row changed.{skipped}") from error
+            raise Stop(f"the connection was lost before the commit ({why}): no row changed.{skipped}") from error
+    stage = "the commit" if committing else "the apply"
+    raise Stop(f"{stage} failed ({why}): no row changed, but the code sequence was left as it is.{skipped}") from error
+
+
+def _wind_back_codes(conn) -> None:
+    """After a restore: the sequence to the highest code in use. Only once the rows are committed, under a lock and from
+    the table itself, so that it can never hand out a code that is taken."""
+    try:
+        lock(conn, ["applications"])
+        highest = conn.execute("select coalesce(max(split_part(app_code, '-', 2)::int), 0) from applications").fetchone()[0]
+        _set_sequence(conn, highest or 1, bool(highest))
+        conn.commit()
+    except psycopg.Error as e:
+        print(f"The rows are restored, but app_code_seq was not wound back ({type(e).__name__}). {_CHECK_CODES}")
+
+
 def apply(spec: dict, plan_file: Path, variable: str, backup_dir: Path, host_confirm: str | None) -> None:
+    outside_repo(backup_dir)
     if not plan_file.is_file():
         raise Stop(f"there is no saved plan at {plan_file}: run the dry run first")
     saved = json.loads(plan_file.read_text(encoding="utf-8"))
@@ -789,18 +855,19 @@ def apply(spec: dict, plan_file: Path, variable: str, backup_dir: Path, host_con
             raise Stop("the database is not what the dry run saw, nothing was written. Run the dry run again.\n  "
                        + "\n  ".join(plan_differences(saved, plan)))
         folder = backup(conn, backup_dir)
-        sequence = conn.execute("select last_value, is_called from app_code_seq").fetchone()
+        before, taken, committing = _sequence(conn), None, False
         conn.execute("savepoint writes")
         try:
             written = write(conn, plan["changes"])
+            taken = _sequence(conn)
             check(rows, read_rows(PgTables(conn)), written)
             left = state_of(conn)
-        except BaseException:
-            # A sequence does not roll back with the transaction. Put it back while the lock still keeps others out.
-            conn.execute("rollback to savepoint writes")
-            conn.execute("select setval('app_code_seq', %s, %s)", sequence)
+            committing = True
+            conn.commit()
+        except BaseException as error:
+            creates = any(c["table"] == "applications" and c["op"] == "insert" for c in plan["changes"])
+            _after_failed_apply(conn, before, taken, committing, creates, error)
             raise
-        conn.commit()
     (folder / AFTER).write_text(json.dumps(left, ensure_ascii=False), encoding="utf-8")
     items = len({c["item"] for c in plan["changes"]})
     print(f"Applied {items} items ({len(plan['conflicts'])} conflicts left alone). Backup: {folder}")
@@ -854,12 +921,12 @@ def _replace(conn, target: dict) -> None:
                                  "select {cols} from jsonb_populate_recordset(null::{t}, %s)").format(**names),
                          [Jsonb(rows)])
     conn.execute("alter table applications enable trigger user")
-    highest = max((int(a["app_code"].split("-")[1]) for a in target["applications"]), default=0)
-    conn.execute("select setval('app_code_seq', %s, %s)", [highest or 1, bool(highest)])
 
 
 def restore(folder: Path, variable: str, *, write_it: bool, discard: bool, backup_dir: Path | None,
             host_confirm: str | None) -> None:
+    if write_it:  # the state before the restore is backed up, by default beside the backup that is restored
+        outside_repo(backup_dir or folder.parent)
     target = load_backup(folder)
     with connect(variable, write=write_it) as conn:
         if write_it:
@@ -883,10 +950,20 @@ def restore(folder: Path, variable: str, *, write_it: bool, discard: bool, backu
         if later != [] and not discard:
             raise Stop("nothing was written. To give those changes up, add --discard-later-changes")
         saved = backup(conn, backup_dir or folder.parent)
-        _replace(conn, target)
-        if differences(state_of(conn), target):
-            raise Stop("the rows after restoring are not the backup's, nothing was changed")
-        conn.commit()
+        committing = False
+        try:
+            _replace(conn, target)
+            if differences(state_of(conn), target):
+                raise Stop("the rows after restoring are not the backup's, nothing was changed")
+            committing = True
+            conn.commit()
+        except psycopg.Error as error:
+            if committing and _lost(conn):
+                raise Stop(f"the connection was lost while committing ({type(error).__name__}): whether the backup was "
+                           "restored is not known. Run --restore again without --apply: it says whether rows still differ. "
+                           f"The state before is in {saved}") from error
+            raise
+        _wind_back_codes(conn)
     print(f"Restored. The state before this restore is in {saved}")
 
 
