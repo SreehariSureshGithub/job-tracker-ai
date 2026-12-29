@@ -339,7 +339,7 @@ def test_a_crashing_job_reports_an_error_id_and_logs_no_message(caplog):
 def test_the_sync_routes_start_a_job_and_record_a_failure_until_a_later_success(local, monkeypatch):
     from app.routers import sync as sync_routes
 
-    data = {}
+    data = {state_repo.TOKEN_KEY: {"v": 1, "ciphertext": "x"}}  # connected: without Gmail no sync starts
     monkeypatch.setattr(state_repo, "get_state", lambda c, k: data.get(k))
     monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: data.__setitem__(k, v))
     monkeypatch.setattr(sync_routes, "get_client", lambda: object())

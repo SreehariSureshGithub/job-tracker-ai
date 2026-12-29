@@ -39,6 +39,11 @@ def site(monkeypatch):
     config.get_settings.cache_clear()
 
 
+def connect_gmail(db):
+    """A stored token: without one there is no attempt to read from Gmail. (What it says does not matter: the credentials are faked.)"""
+    db.tables["sync_state"] = [{"key": "gmail_refresh_token", "value": {"v": 1, "ciphertext": "x"}, "updated_at": RECEIVED}]
+
+
 def apps(db):
     return {a["app_code"]: a for a in db.tables["applications"]}
 
@@ -114,6 +119,7 @@ def test_the_email_is_read_from_gmail_cleaned_and_masked(site, monkeypatch):
     db, http = site
     db.tables["emails"] = [mail()]
     db.tables["review_items"] = [draft_item(1, first=True)]
+    connect_gmail(db)
     meta = gmail.MailMeta("m1", "t-m1", "Priya <priya@globex.example>", "Your code", datetime(2026, 12, 7, 6, tzinfo=timezone.utc), [])
     body = gmail.MailBody("Your verification code is 482913. See you Tuesday.", None)
     monkeypatch.setattr(gmail, "get_credentials", lambda *a: object())
@@ -121,7 +127,7 @@ def test_the_email_is_read_from_gmail_cleaned_and_masked(site, monkeypatch):
     monkeypatch.setattr(gmail.GmailSource, "fetch_full", lambda self, ids: {"m1": (meta, body)})
     before = [dict(e) for e in db.tables["emails"]]
     out = http.get("/review/1/email").json()
-    assert out["source"] == "gmail" and out["from"].startswith("Priya") and "Tuesday" in out["text"]
+    assert out["source"] == "gmail" and out["gmail_connected"] is True and out["from"].startswith("Priya") and "Tuesday" in out["text"]
     assert "482913" not in out["text"] and db.tables["emails"] == before and not db.tables["activity_log"]
 
 
@@ -129,14 +135,15 @@ def test_when_gmail_cannot_be_read_the_stored_summary_is_shown(site, monkeypatch
     db, http = site
     db.tables["emails"] = [mail()]
     db.tables["review_items"] = [draft_item(2)]
+    connect_gmail(db)
 
-    def disconnected(*a):
-        raise RuntimeError("disconnected")
+    def unreadable(*a):
+        raise RuntimeError("unreadable")
 
-    monkeypatch.setattr(gmail, "get_credentials", disconnected)
+    monkeypatch.setattr(gmail, "get_credentials", unreadable)
     out = http.get("/review/2/email").json()
     assert out == {"subject": "Your applications", "from": "Jobs <jobs@board.example>", "received_at": RECEIVED,
-                   "text": "Three applications were sent.", "source": "summary"}
+                   "text": "Three applications were sent.", "source": "summary", "gmail_connected": True}
     assert http.get("/review/99/email").status_code == 404
 
 

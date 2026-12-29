@@ -1,4 +1,6 @@
-"""OAuth login restricted to ALLOWED_EMAIL, encrypted token storage, and CSRF origin check. Google is mocked."""
+"""OAuth login restricted to ALLOWED_EMAIL, token encryption, and CSRF origin check. Google is mocked.
+
+Signing in says who you are and nothing else; connecting Gmail is a step of its own (test_disconnect_signin.py)."""
 import pytest
 from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
@@ -34,6 +36,7 @@ def store(monkeypatch):
     data: dict = {}
     monkeypatch.setattr(state_repo, "get_state", lambda c, k: data.get(k))
     monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: data.__setitem__(k, v))
+    monkeypatch.setattr(state_repo, "set_states", lambda c, values: data.update(values), raising=False)
     monkeypatch.setattr(auth_routes, "get_client", lambda: object())
     monkeypatch.setattr(auth_sessions, "get_client", lambda: object())
     auth_sessions._cache.clear()
@@ -88,12 +91,10 @@ def test_login_redirects_to_google_and_cookie_is_httponly(client):
     assert "jt_session=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
 
 
-def test_owner_login_stores_encrypted_token_and_creates_session(client, store, monkeypatch):
-    r = do_login(client, monkeypatch, result())
+def test_owner_login_creates_a_session_and_stores_no_token(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result())  # Google sent a refresh token along
     assert r.status_code == 302 and r.headers["location"] == f"{FRONT}/"
-    stored = store[state_repo.TOKEN_KEY]
-    assert stored["ciphertext"] != "refresh-123"
-    assert crypto.decrypt(stored["ciphertext"], SECRET) == "refresh-123"
+    assert state_repo.TOKEN_KEY not in store and "refresh-123" not in str(store)
     me = client.get("/auth/me")
     assert me.status_code == 200 and me.json()["email"] == OWNER
 
@@ -115,10 +116,10 @@ def test_email_match_is_case_insensitive(client, monkeypatch):
     assert client.get("/auth/me").status_code == 200
 
 
-def test_missing_gmail_scope_is_refused(client, store, monkeypatch):
-    r = do_login(client, monkeypatch, result(granted_scopes={"openid"}))
-    assert "error=gmail_scope" in r.headers["location"]
-    assert stored_secrets(store) == {} and client.get("/auth/me").status_code == 401
+def test_login_needs_no_gmail_permission(client, store, monkeypatch):
+    r = do_login(client, monkeypatch, result(granted_scopes={"openid"}, refresh_token=None))
+    assert r.headers["location"] == f"{FRONT}/" and client.get("/auth/me").status_code == 200
+    assert state_repo.TOKEN_KEY not in store
 
 
 def test_state_mismatch_and_user_denied(client, monkeypatch):
@@ -132,13 +133,13 @@ def test_callback_without_prior_login_is_rejected(client):
     assert "error=state" in client.get("/auth/callback?code=abc&state=STATE").headers["location"]
 
 
-def test_no_refresh_token_keeps_existing_or_fails(client, store, monkeypatch):
-    r = do_login(client, monkeypatch, result(refresh_token=None))
-    assert "error=no_refresh_token" in r.headers["location"]
-    store[state_repo.TOKEN_KEY] = {"v": 1, "ciphertext": crypto.encrypt("old", SECRET)}
-    r = do_login(client, monkeypatch, result(refresh_token=None))
+@pytest.mark.parametrize("sent", [None, "refresh-123"])
+def test_login_leaves_a_stored_token_alone(client, store, monkeypatch, sent):
+    row = {"v": 1, "ciphertext": crypto.encrypt("old", SECRET)}
+    store[state_repo.TOKEN_KEY] = dict(row)
+    r = do_login(client, monkeypatch, result(refresh_token=sent))
     assert r.headers["location"] == f"{FRONT}/"
-    assert crypto.decrypt(store[state_repo.TOKEN_KEY]["ciphertext"], SECRET) == "old"
+    assert store[state_repo.TOKEN_KEY] == row
 
 
 def test_logout_clears_session(client, monkeypatch):
@@ -178,7 +179,7 @@ def test_state_changing_request_without_an_origin_is_blocked(client):
 def test_gmail_status_not_connected(env, store):
     s = config.get_settings()
     st = gmail.status(object(), s)
-    assert st["connected"] is False and st["reconnect_required"] is True
+    assert st["state"] == "not_connected" and st["connected"] is False and st["reconnect_required"] is False
 
 
 def test_gmail_invalid_grant_means_reconnect(env, store, monkeypatch):

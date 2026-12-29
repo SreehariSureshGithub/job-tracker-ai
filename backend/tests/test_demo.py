@@ -108,8 +108,8 @@ def test_every_screen_works_without_network_or_supabase(demo):
 
 
 def test_the_real_routes_are_not_mounted_in_demo(demo):
-    paths = {getattr(r, "path", "") for r in demo.routes}
-    assert "/auth/callback" not in paths and "/sync/away/dismiss" not in paths
+    paths = set(demo.openapi()["paths"])  # `routes` no longer lists what an included router holds
+    assert "/sync" in paths and "/auth/callback" not in paths and "/sync/away/dismiss" not in paths
 
 
 def test_every_way_out_is_blocked_in_demo(demo):
@@ -122,6 +122,10 @@ def test_every_way_out_is_blocked_in_demo(demo):
         gmail.gmail_service(None)
     with pytest.raises(guard.DemoModeError):
         oauth.start(s)
+    with pytest.raises(guard.DemoModeError):
+        oauth.start_connect(s)
+    with pytest.raises(guard.DemoModeError):
+        oauth.revoke("a-token")
     with pytest.raises(guard.DemoModeError):
         oauth.exchange_code(s, "c", "s", "v")
     with pytest.raises(guard.DemoModeError):

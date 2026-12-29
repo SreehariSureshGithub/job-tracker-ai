@@ -437,8 +437,14 @@ def test_a_draft_from_a_rejection_is_created_as_rejected(site):
     assert (a["company"], a["role"], a["status"]) == ("Blue Falaj Labs", "Data Engineer", "Rejected")
 
 
+def connect_gmail(db):
+    """A stored token: without one there is no attempt to read from Gmail. (What it says does not matter: the credentials are faked.)"""
+    db.table("sync_state").upsert({"key": "gmail_refresh_token", "value": {"v": 1, "ciphertext": "x"}}).execute()
+
+
 def test_the_email_beside_the_form_comes_from_gmail_and_is_never_stored(site, monkeypatch):
     db = full_review()
+    connect_gmail(db)
     f = FIX["li_sent_3"]
     meta, body = fixture_msg(f, "draft")
     monkeypatch.setattr(gmail, "get_credentials", lambda *a, **k: object())
@@ -452,12 +458,13 @@ def test_the_email_beside_the_form_comes_from_gmail_and_is_never_stored(site, mo
     assert db.dump() == before
 
 
-def test_without_gmail_the_stored_summary_is_shown(site, monkeypatch):
+def test_when_gmail_refuses_the_stored_summary_is_shown(site, monkeypatch):
     def refuse(*a, **k):
         raise gmail.ReconnectRequired("expired")
 
     monkeypatch.setattr(gmail, "get_credentials", refuse)
     db = full_review()
+    connect_gmail(db)
     (item,) = items_for(db, "nobody")
     out = site.open(db, "2026-12-10").get(f"/review/{item['id']}/email")
     assert out["source"] == "summary" and out["text"] == db.emails["nobody"]["summary"] and out["subject"] == FIX["unverified_interview"]["subject"]
