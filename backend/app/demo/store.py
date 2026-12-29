@@ -95,6 +95,8 @@ IDENTITY = {"review_items", "activity_log", "ai_usage"}
 class DemoDB:
     """The tables of one visitor's demo copy."""
 
+    user_id = "demo"  # it stands where a UserDB does; the copy holds one invented person, so nothing needs filtering
+
     def __init__(self, tables: dict[str, list[dict]], app_seq: int, ids: dict[str, int]):
         self.tables = tables
         self.app_seq = app_seq
