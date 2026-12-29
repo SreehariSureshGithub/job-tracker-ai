@@ -20,7 +20,7 @@ from app.intake import CONFIRMING_EVENTS, EVENT_CLASS, Reading, platform_of, rea
 from app.mail_templates import JobEvent
 from app.matcher import (
     DIFFERENT, SAME, Index, app_requisitions, build_index, compare_company, compare_role, confirms, match_job, other_number,
-    requisitions, same_opening,
+    other_posting, postings, requisitions, same_opening,
 )
 from app.status_rules import APPLY, REVIEW, decide_status
 from app.trust import sender_verified
@@ -61,6 +61,9 @@ def about(job: JobEvent, app: dict[str, Any]) -> bool:
         if compare_company(job.company, app.get("company")) == DIFFERENT:
             return compare_role(job.role, app.get("role")) == SAME
         return not job.role or compare_role(job.role, app.get("role")) != DIFFERENT
+    if other_posting(job.job_ref, app.get("job_ref")) and compare_company(job.company, app.get("company")) == SAME \
+            and compare_role(job.role, app.get("role")) == SAME:
+        return False  # LinkedIn's numbers: two openings with one name
     return compare_company(job.company, app.get("company")) != DIFFERENT and (
         not job.role or compare_role(job.role, app.get("role")) != DIFFERENT)
 
@@ -76,12 +79,16 @@ def evidence(seen: Seen) -> str:
 def _matched(idx: Index, seen: Seen, job: JobEvent):
     """By name and number, as the sync matches it (a day of applying only where the mail states one)."""
     return match_job(idx, job.company, job.role, platform_of(seen.meta.from_header), event=job.event,
-                     applied_on=seen.date_of(job),
+                     applied_on=seen.date_of(job), posted=postings(job.job_ref),
                      refs=requisitions(job.job_ref, job.role, seen.meta.subject if len(seen.jobs) == 1 else None))
 
 
 def _tracked(store) -> list[dict[str, Any]]:
-    return [a for code, a in store.orig_apps.items() if not code.startswith("NEW-")]
+    """The applications as they are, each with the LinkedIn number the replay found for it: without that, a second
+    opening's mail stored on the first one looks like its own."""
+    found = {a["app_code"]: a.get("job_ref") for a in store.apps}
+    return [{**a, "job_ref": found[code]} if not a.get("job_ref") and postings(found.get(code)) else a
+            for code, a in store.orig_apps.items() if not code.startswith("NEW-")]
 
 
 def twice(new: list[dict[str, Any]], existing: list[dict[str, Any]]) -> list[str]:
@@ -215,10 +222,11 @@ class Plan:
                 if held and code not in held:
                     code = None  # the number is another application's: the replay asks, so nothing is proposed
                 if code in self.apps and self.trusted(seen, code) \
-                        and not another_attempt(self.apps[code], job.applied_on, questions) \
+                        and not another_attempt(self.apps[code], job.applied_on, questions, job.job_ref) \
                         and not closes_a_later_attempt(job, self.apps[code], [
                         d for d in drafts if compare_company(job.company, d.get("company")) == SAME
-                        and compare_role(job.role, d.get("role")) == SAME]) and \
+                        and compare_role(job.role, d.get("role")) == SAME
+                        and not other_posting(job.job_ref, d.get("job_ref"))]) and \
                         local_date(seen.meta.received_at).isoformat() >= str(self.apps[code].get("date_applied") or "")[:10]:
                     told[code].append((seen, job))
         out = []

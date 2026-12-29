@@ -37,7 +37,7 @@ def extract(sender: str | None, subject: str | None, text: str | None, html: str
         return None
     name, address = parseaddr(sender)
     lines, prose = body_lines(text, html)
-    found = template.parse(Mail(name.strip(), address.strip().lower(), " ".join((subject or "").split()), lines, prose, received_at, html or ""))
+    found = template.parse(Mail(name.strip(), address.strip().lower(), " ".join((subject or "").split()), lines, prose, received_at, html or "", text or ""))
     for job in found.jobs:  # an empty or odd cell is no name, and nothing may be written from such a mail
         for name in ("company", "role"):
             value = getattr(job, name)

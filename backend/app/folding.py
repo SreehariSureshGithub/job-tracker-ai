@@ -18,7 +18,7 @@ from .intake import ACTION_EVENTS, CLASS_EVENT
 from .mailers import is_shared_mailer
 from .matcher import (
     DIFFERENT, SAME, Index, app_requisitions, compare_company, compare_role, domain_of, is_placeholder_company, norm_company,
-    requisitions, split_from,
+    postings, requisitions, split_from,
 )
 
 # What a question is about. It stays with the item that asks it, and leaves with it.
@@ -34,6 +34,7 @@ class _Job:
     refs: frozenset[str]
     threads: set[str]
     sender: str
+    posted: frozenset[str] = frozenset()  # LinkedIn's number for the job
 
     @property
     def hidden(self) -> bool:
@@ -71,22 +72,25 @@ def _job(idx: Index, app_code: str | None, payload: dict[str, Any]) -> _Job:
     refs = requisitions(said.get("job_ref"), role, payload.get("subject"))
     threads = {payload.get("thread_id"), *(r.get("thread_id") for r in payload.get("related") or [])} - {None}
     return _Job(app_code, company, role, refs | (app_requisitions(app) if app else frozenset()), threads,
-                split_from(payload.get("from"))[1])
+                split_from(payload.get("from"))[1], postings(said.get("job_ref")) or postings(app.get("job_ref")))
 
 
 def _same_job(a: _Job, b: _Job) -> bool:
     """One requisition number, or one application, or one title at one employer, or one thread. A hidden employer, and
     an address that writes for many employers, join nothing by name: only the number or the thread does. Two named
-    employers that are not one another are two jobs, whatever number or application their mails share."""
+    employers that are not one another are two jobs, whatever number or application their mails share, and so is one
+    title at one employer under two LinkedIn numbers."""
     hidden = a.hidden or b.hidden
     both_named = bool(a.company and b.company)
     if both_named and not hidden and compare_company(a.company, b.company) == DIFFERENT:
         return False
     if a.refs and b.refs:
         return bool(a.refs & b.refs)  # two different numbers are two jobs, whatever else agrees
+    title = compare_role(a.role, b.role) if a.role and b.role else None
+    if a.posted and b.posted and not a.posted & b.posted and title == SAME and compare_company(a.company, b.company) == SAME:
+        return False
     if a.app and b.app:
         return a.app == b.app
-    title = compare_role(a.role, b.role) if a.role and b.role else None
     if title == DIFFERENT:
         return False
     if both_named and not hidden and title == SAME:
@@ -158,6 +162,8 @@ def _merged(idx: Index, item: dict[str, Any], message_id: str, type_: str, app_c
             out["similar_app_code"] = out.get("similar_app_code") or code
         code = None
         out["draft"] = {**out.get("draft", {}), "company": company, "role": role}
+        if ref := out["draft"].get("job_ref") or next((s["job_ref"] for s in said if s.get("job_ref")), None):
+            out["draft"]["job_ref"] = ref  # the mail that decides the question need not be the one that states it
     out.update(company=company, role=role)
 
     primary = message_id if newest else known

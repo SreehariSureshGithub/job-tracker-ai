@@ -29,8 +29,8 @@ from .mail_templates import JobEvent
 from .mail_text import summarize
 from .matcher import (
     CONFIRM_DAYS, DIFFERENT, SAME, Index, JobMatch, Match, app_requisitions, compare_company, compare_role, confirms, domain_of, index_app,
-    is_placeholder_company, is_platform_sender, match_email, match_job, norm_company, norm_text, other_number, prefilter,
-    named_alike, requisitions, role_matches, split_from,
+    is_placeholder_company, is_platform_sender, match_email, match_job, norm_company, norm_text, other_number,
+    other_posting, posting_to_fill, postings, prefilter, named_alike, requisitions, role_matches, split_from,
 )
 from .noise import is_delivery_notice
 from .schemas import SHORT_TEXT
@@ -271,13 +271,14 @@ def _covered_by_an_earlier_update(m: _Mail, app: dict[str, Any]) -> bool:
 # ---- drafts waiting in review ----------------------------------------------------------------------------------
 
 
-def _waiting_drafts(m: _Mail, company: str | None, role: str | None) -> list[dict[str, Any]]:
-    """Open "new application" questions about this company and role, from other e-mails."""
+def _waiting_drafts(m: _Mail, company: str | None, role: str | None, job_ref: str | None = None) -> list[dict[str, Any]]:
+    """Open "new application" questions about this company and role, from other e-mails. Another LinkedIn number is
+    another job."""
     out = []
     for item in m.store.open_new_applications():
         draft = (item.get("payload") or {}).get("draft") or {}
         if item_message_id(item) != m.meta.id and compare_company(company, draft.get("company")) == SAME \
-                and compare_role(role, draft.get("role")) == SAME:
+                and compare_role(role, draft.get("role")) == SAME and not other_posting(job_ref, draft.get("job_ref")):
             out.append(item)
     return out
 
@@ -303,14 +304,16 @@ def _close_answered_drafts(m: _Mail, app: dict[str, Any]) -> None:
     confirmation has nothing left to ask. A rejection is applied to the application first, and mail that waits for your
     answer goes on waiting, now on the application: neither may be lost with the draft. A draft that asks "is it
     APP-x?" is a question for you, and later mail never answers it."""
-    stale = []
+    code, stale = app["app_code"], []
     for item in _waiting_drafts(m, app.get("company"), app.get("role")):
+        app = m.idx.apps[code]  # an earlier draft may have given it its LinkedIn number
         payload = item["payload"]
         draft = payload["draft"]
         applied = draft.get("date_applied")
         if payload.get("similar_app_code") or not (applied and confirms(app, draft.get("platform"), date.fromisoformat(applied))):
             continue
-        if other_number(requisitions(draft.get("job_ref"), draft.get("role")), app):
+        if other_number(requisitions(draft.get("job_ref"), draft.get("role")), app) \
+                or other_posting(draft.get("job_ref"), app.get("job_ref")):
             continue  # another opening with the same name
         verified = payload.get("group") != "unconfirmed"
         if payload.get("event") == "rejected":
@@ -320,7 +323,9 @@ def _close_answered_drafts(m: _Mail, app: dict[str, Any]) -> None:
             _still_waits(m, item, m.idx.apps[app["app_code"]])
         else:
             stale.append(item)
-    _close_drafts(m, stale, app)
+            if verified and payload.get("event") == "applied":
+                _write(m, app, posting_to_fill(app, draft.get("job_ref")))
+    _close_drafts(m, stale, m.idx.apps[code])
 
 
 def _take_rejection(m: _Mail, code: str, payload: dict[str, Any]) -> bool:
@@ -398,11 +403,12 @@ def closes_a_later_attempt(job: JobEvent, app: dict[str, Any], drafts: list[dict
                for d in drafts)
 
 
-def another_attempt(app: dict[str, Any], day: date | None, questions: list[dict[str, Any]]) -> bool:
+def another_attempt(app: dict[str, Any], day: date | None, questions: list[dict[str, Any]], job_ref: str | None = None) -> bool:
     """While "did you apply to this again?" is open about `app`, news is about the attempt on the list only when the day
     it states is that attempt's. Anything else may be the other one's: it changes nothing and is asked."""
     others = [date.fromisoformat(q["draft"]["date_applied"]) for q in questions
-              if q.get("again") and q.get("similar_app_code") == app["app_code"]]
+              if q.get("again") and q.get("similar_app_code") == app["app_code"]
+              and not other_posting(job_ref, q["draft"].get("job_ref"))]
     if not others:
         return False
     if day is None or not confirms(app, app.get("platform"), day):
@@ -422,14 +428,14 @@ def _match_job_event(m: _Mail, job: JobEvent, platform: str, single: bool) -> Jo
     """A confirmation that states no day was sent on the day it arrived."""
     found = match_job(m.idx, job.company, job.role, platform, event=job.event, applied_on=job.applied_on or m.received,
                       refs=_stated_refs(m, job, single), thread=m.meta.thread_id if single else None,
-                      board=platform in _JOB_BOARDS)
+                      board=platform in _JOB_BOARDS, posted=postings(job.job_ref))
     if found.outcome == "attach" and job.event == "rejected":
-        drafts = [i["payload"]["draft"] for i in _waiting_drafts(m, job.company, job.role)]
+        drafts = [i["payload"]["draft"] for i in _waiting_drafts(m, job.company, job.role, job.job_ref)]
         if closes_a_later_attempt(job, m.idx.apps[found.app_code], drafts):
             return JobMatch("unclear", candidates=[found.app_code])
     if found.outcome == "attach":
         day = job.applied_on or (m.received if job.event in CONFIRMING_EVENTS else None)
-        if another_attempt(m.idx.apps[found.app_code], day, _questions(m)):
+        if another_attempt(m.idx.apps[found.app_code], day, _questions(m), job.job_ref):
             return JobMatch("duplicate", found.app_code, [found.app_code], _UNANSWERED)
     return found
 
@@ -473,6 +479,8 @@ def _attach(m: _Mail, job: JobEvent, app: dict[str, Any], platform: str, single:
         threads = app.get("gmail_thread_ids") or []
         if not app.get("status_locked") and m.meta.thread_id not in threads:
             changes["gmail_thread_ids"] = [*threads, m.meta.thread_id]  # so that replies are recognised
+    if job.event == "applied":
+        changes.update(posting_to_fill(app, job.job_ref))
     item = None
     is_reply = EVENT_CLASS[job.event] in HUMAN_REPLY_CLASSES
     older = is_reply and _covered_by_an_earlier_update(m, app)
@@ -513,7 +521,7 @@ def _known_as(m: _Mail, job: JobEvent) -> str | None:
         return None
     name = f" {norm_text(job.company)} "
     for app in m.idx.apps.values():
-        if compare_role(job.role, app.get("role")) != SAME:
+        if compare_role(job.role, app.get("role")) != SAME or other_posting(job.job_ref, app.get("job_ref")):
             continue
         for row in m.store.app_emails(app["app_code"], app.get("gmail_thread_ids") or []):
             if name in f" {norm_text(row.get('subject'))} {norm_text(row.get('summary'))} ":
@@ -545,8 +553,11 @@ def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
         return
 
     if job.event == "rejected":
-        waiting = [i for i in _waiting_drafts(m, job.company, job.role) if not i["payload"].get("similar_app_code")]
-        if verified and m.can_create and waiting and not similar:
+        waiting = [i for i in _waiting_drafts(m, job.company, job.role, job.job_ref)
+                   if not i["payload"].get("similar_app_code")]
+        refs = [i["payload"]["draft"].get("job_ref") for i in waiting]
+        two = any(other_posting(a, b) for a in refs for b in refs)  # two openings wait, and it says not which
+        if verified and m.can_create and waiting and not similar and not two:
             # Rejected before you added it: one application, already rejected.
             first = min((i["payload"]["draft"] for i in waiting), key=lambda d: d.get("date_applied") or "")
             threads += [i["payload"]["thread_id"] for i in waiting
@@ -556,7 +567,7 @@ def _not_tracked(m: _Mail, job: JobEvent, platform: str, single: bool) -> None:
             # The draft has waited: it is matched again, number included, against what is on the list now.
             found = match_job(m.idx, data["company"], data["role"], data["platform"], event="rejected",
                               applied_on=date.fromisoformat(data["date_applied"]),
-                              refs=requisitions(data.get("job_ref"), data["role"]))
+                              refs=requisitions(data.get("job_ref"), data["role"]), posted=postings(data.get("job_ref")))
             if found.outcome == "new":
                 data.update(status="Rejected", last_update_date=m.received.isoformat(), latest_reply_summary=m.summary)
                 app = _create(m, data, link=single, threads=list(dict.fromkeys(threads)))

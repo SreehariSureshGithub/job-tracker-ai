@@ -25,6 +25,7 @@ class JobEvent:
     work_mode: str | None = None  # On-site | Hybrid | Remote
     applied_on: date | None = None  # the day the mail itself says you applied
     job_ref: str | None = None
+    posting: str | None = None  # a job board's own number for the job (LinkedIn), which job_ref then holds as a link
 
     def __post_init__(self) -> None:  # here, so that matching, creation, drafts and notices all see the same name
         self.company = without_slogan(self.company)
@@ -55,6 +56,7 @@ class Mail:
     prose: str  # the same, with one paragraph per line so that a sentence is in one piece
     received_at: datetime | None = None
     html: str = ""  # as received, for a sender whose own markup has to be read
+    text: str = ""  # the plain part as received, for a link the lines do not carry
 
     @property
     def received_on(self) -> date | None:

@@ -1,7 +1,11 @@
 """LinkedIn's application mails: sent, viewed and update. Read from the job card, never from the recommendations."""
 import re
 
-from .base import Extraction, JobEvent, Mail, ignored, is_badge, place, same_name, stated_date, unknown
+from ..matcher import postings
+from .base import (
+    Extraction, JobEvent, Mail, cut_quoted, cut_recommendations, html_lines, ignored, is_badge, place, plain_lines,
+    same_name, stated_date, unknown,
+)
 from .wording import what_happened
 
 SENDERS = ("jobs-noreply@linkedin.com",)
@@ -18,14 +22,15 @@ _NOTHING = re.compile(
 _HEADING = re.compile(r"^(your application (was|to)\b|your update from\b|great job getting|now, take|(hi|hello|dear)\b)", re.I)
 _FOOTER = re.compile(r"^this email was intended for", re.I)
 _SIGN_OFF = re.compile(r"^(regards|best regards|kind regards|top jobs)\b", re.I)
+_ANCHOR = re.compile(r"<a\b[^>]*?\shref\s*=\s*([\"'])(.*?)\1[^>]*>", re.I | re.S)
+
+
+def _above_footer(lines: list[str]) -> list[str]:
+    return lines[: next((i for i, x in enumerate(lines) if _FOOTER.match(x)), len(lines))]
 
 
 def parse(mail: Mail) -> Extraction:
-    lines = mail.lines
-    for i, line in enumerate(lines):
-        if _FOOTER.match(line):
-            lines = lines[:i]
-            break
+    lines = _above_footer(mail.lines)
     if m := _SENT.search(mail.subject):
         return _sent(mail, lines, m.group(1))
     if m := _VIEWED.search(mail.subject):
@@ -33,6 +38,19 @@ def parse(mail: Mail) -> Extraction:
     if m := _UPDATE.search(mail.subject):
         return _update(mail, lines, m.group(1), m.group(2))
     return ignored("linkedin_other") if _NOTHING.search(mail.subject) else unknown("linkedin")
+
+
+def _posting(mail: Mail) -> str | None:
+    """LinkedIn's number for the job, from the card's own link. The lines a template reads carry no links, so the HTML is
+    read once more with each job link written where it stands, and cut at the recommendations as always; only what stands
+    up to the card counts. When that shows none, the plain part above its recommendations is asked. Two numbers tell
+    nothing."""
+    marked = _ANCHOR.sub(lambda m: f"{m.group()}<br>{m.group(2)}<br>" if postings(m.group(2)) else m.group(), mail.html)
+    lines = cut_quoted(cut_recommendations(html_lines(marked)))
+    at = next((i for i, x in enumerate(lines) if " · " in x), 0)
+    found = postings(" ".join(lines[: at + 1])) or postings(
+        " ".join(_above_footer(cut_quoted(cut_recommendations(plain_lines(mail.text))))))
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def _card(mail: Mail, lines: list[str], event: str) -> tuple[JobEvent, list[str]] | None:
@@ -48,6 +66,8 @@ def _card(mail: Mail, lines: list[str], event: str) -> tuple[JobEvent, list[str]
     job = JobEvent(event, company=company.strip(), role=lines[at - 1], location=location, work_mode=mode)
     if job.company is None:  # nothing but a bar stands where the company should
         return None
+    if number := _posting(mail):
+        job.posting, job.job_ref = number, f"https://www.linkedin.com/jobs/view/{number}"
     rest = lines[at + 1 :]
     if rest and rest[0].lower().startswith("applied on "):
         job.applied_on = stated_date(rest[0], mail.received_on)

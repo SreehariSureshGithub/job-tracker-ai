@@ -424,6 +424,28 @@ def requisitions(job_ref: str | None = None, role: str | None = None, subject: s
     return frozenset(n for f in found if (n := _number(f)))
 
 
+# LinkedIn's own number of a job, in the link a card or a row holds. It tells two openings with one name apart, and is
+# compared with another such number only: never with a requisition number, another board's id or notes.
+_POSTING = re.compile(
+    r"(?:^|(?<=[\s;,(<])|://|%3A%2F%2F)(?:[a-z0-9-]+\.)*linkedin\.com"  # the host: not a look-alike, not somebody's path
+    r"(?:/|%2F)(?:comm(?:/|%2F))?jobs(?:/|%2F)view(?:/|%2F)(\d+)", re.I)
+
+
+def postings(job_ref: str | None) -> frozenset[str]:
+    return frozenset(_POSTING.findall(job_ref or ""))
+
+
+def other_posting(job_ref: str | None, other_ref: str | None) -> bool:
+    """Both hold a LinkedIn number and they are not the same one. For one company and title: two openings."""
+    a, b = postings(job_ref), postings(other_ref)
+    return bool(a and b and not a & b)
+
+
+def posting_to_fill(app: dict[str, Any], job_ref: str | None) -> dict[str, str]:
+    """What the mail that says you applied adds to an application with no reference yet: the job's LinkedIn link."""
+    return {"job_ref": job_ref} if postings(job_ref) and not app.get("job_ref") and not app.get("status_locked") else {}
+
+
 def app_requisitions(app: dict[str, Any]) -> frozenset[str]:
     return requisitions(app.get("job_ref"), app.get("role"))
 
@@ -536,21 +558,23 @@ def named_alike(idx: Index, company: str | None, role: str | None) -> list[dict[
 
 
 def same_opening(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Would two rows be one job listed twice: plainly the same company and title, or one requisition number?"""
+    """Would two rows be one job listed twice: plainly the same company and title (and no two LinkedIn numbers), or one
+    requisition number?"""
     names = (compare_company(a.get("company"), b.get("company")) == SAME
-             and compare_role(a.get("role"), b.get("role")) == SAME)
+             and compare_role(a.get("role"), b.get("role")) == SAME
+             and not other_posting(a.get("job_ref"), b.get("job_ref")))
     return names or bool(app_requisitions(a) & app_requisitions(b))
 
 
 def match_job(
     idx: Index, company: str | None, role: str | None, platform: str | None, *,
     event: str | None = None, applied_on: date | None = None, refs: frozenset[str] = frozenset(),
-    thread: str | None = None, board: bool = False,
+    thread: str | None = None, board: bool = False, posted: frozenset[str] = frozenset(),
 ) -> JobMatch:
     """Which tracked application is the job an e-mail names? `event` is the template's; `applied_on` is the day the mail
     says you applied (for "applied" and "acknowledged", else the mail's Dubai date); `refs` are the requisition numbers
     it states; `thread` is its thread unless it is about several jobs; `board` says that thread is a job board's, which
-    mixes employers.
+    mixes employers; `posted` is LinkedIn's number for the job (postings), looked at after any requisition number.
 
     "new" means nothing tracked has this company and title, or this number: only then may an application be added."""
     threaded = [idx.apps[c] for c in idx.by_thread.get(thread, [])] if thread else []
@@ -573,12 +597,24 @@ def match_job(
             why = f"the company and the title are the same, though the requisition number is on {numbered[0]['app_code']}"
             return JobMatch("duplicate", best, [best, *(c for c in codes if c != best)], why)
         return _is_it(numbered, "the requisition number is the same")
+    idx = _by_posting(idx, company, role, posted)
+    threaded = [a for a in threaded if a["app_code"] in idx.apps]
     if found := _on_thread(idx, threaded, company, role, platform, event, applied_on, refs, board):
         return found
     found = _by_name(idx, company, role, platform, event, applied_on, refs)
     if found.outcome == "new" and (alike := named_alike(idx, company, role)):
         return _is_it(alike, "the company and the title are the same, but the requisition number is another")
     return found
+
+
+def _by_posting(idx: Index, company: str | None, role: str | None, posted: frozenset[str]) -> Index:
+    """The applications this job can still be, as LinkedIn's numbers tell it. Of those with plainly this company and title,
+    one with another number is another opening, and where one has this very number the rest are out too."""
+    alike = named_alike(idx, company, role) if posted else []
+    held = {a["app_code"]: postings(a.get("job_ref")) for a in alike}
+    ours = any(posted & numbers for numbers in held.values())
+    out = {code for code, numbers in held.items() if not posted & numbers and (ours or numbers)}
+    return build_index([a for code, a in idx.apps.items() if code not in out]) if out else idx
 
 
 def _on_thread(idx, threaded, company, role, platform, event, applied_on, refs, board) -> JobMatch | None:

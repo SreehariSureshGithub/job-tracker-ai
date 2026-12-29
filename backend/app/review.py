@@ -36,7 +36,10 @@ from . import applications_repo, emails_repo, logs
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS
 from .constants import DISPLAY_TZ
 from .mail_text import mask_codes
-from .matcher import SAME, app_requisitions, compare_company, compare_role, confirms, other_number, requisitions
+from .matcher import (
+    SAME, app_requisitions, compare_company, compare_role, confirms, other_number, other_posting, posting_to_fill,
+    postings, requisitions,
+)
 from .schemas import ApplicationCreate
 from .status_rules import APPLY, REVIEW, decide_status
 from .textclean import tidy
@@ -176,6 +179,9 @@ def _attach(store: Store, item: dict[str, Any], app_code: str | None) -> dict[st
     email = _email_of(store, item)
     suggested = (item.get("payload") or {}).get("suggested_status")
     changes = attach_changes(app, email, suggested)
+    payload = item.get("payload") or {}
+    if payload.get("event") == "applied":
+        changes.update(posting_to_fill(app, (payload.get("draft") or payload).get("job_ref")))
     if _one_of_many(item):
         changes.pop("gmail_thread_ids", None)
     row = _write(store, app, changes)
@@ -252,13 +258,15 @@ def application_from_draft(item: dict[str, Any], today: date) -> dict[str, Any]:
 
 def _already_listed(store: Store, application: dict[str, Any]) -> str | None:
     """The application this one would be a second copy of. Ticking several drafts must not add one job twice: the same
-    company and title in the same days is that application. The same requisition number on another one needs a look."""
+    company and title in the same days is that application, unless LinkedIn's numbers say two openings. The same
+    requisition number on another one needs a look."""
     refs = requisitions(application.get("job_ref"), application.get("role"))
     applied = date.fromisoformat(application["date_applied"])
-    for app in store.all_apps():
+    ref, posted = application.get("job_ref"), postings(application.get("job_ref"))
+    for app in sorted(store.all_apps(), key=lambda a: not posted & postings(a.get("job_ref"))):  # its own number first
         same = (compare_company(application["company"], app.get("company")) == SAME
                 and compare_role(application["role"], app.get("role")) == SAME
-                and not other_number(refs, app))  # two numbers are two openings
+                and not other_number(refs, app) and not other_posting(ref, app.get("job_ref")))  # two numbers, two openings
         if same and confirms(app, application.get("platform"), applied):
             return app["app_code"]
         if refs & app_requisitions(app):

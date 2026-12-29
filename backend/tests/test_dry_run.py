@@ -122,3 +122,24 @@ def test_an_application_that_bounced_is_listed_as_not_delivered():
         "b", "Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "Delivery Status Notification (Failure)",
         "Address not found. Your message wasn't delivered to jobs@palmcircuit.example.", thread="t-b")])
     assert "APP-001" in section(text, "NOT DELIVERED")
+
+
+def test_a_second_opening_stored_on_the_first_is_proposed_to_move():
+    """One title at one employer under two LinkedIn numbers, both stored on an application that has no number yet."""
+    def mail(mid, number, at):
+        f = about("li_sent_1", "Umber Works", "Tidal Data Engineer")
+        html = f["html"].replace("<a>", f'<a href="https://www.linkedin.com/comm/jobs/view/{number}/">', 1)
+        return fixture_msg({**f, "html": html}, mid, thread="t", at=at)
+
+    mails = [mail("one", "4811000001", "2026-12-09T09:00:00+00:00"), mail("two", "4811000002", "2026-12-09T09:05:00+00:00")]
+    db = MemDB([tracked(1, "Umber Works", "Tidal Data Engineer", applied="2026-12-09", threads=["t"])])
+    db.tables["emails"] += [{"gmail_message_id": m.id, "gmail_thread_id": "t", "app_code": "APP-001", "direction": "in"}
+                            for m, _ in mails]
+    store = DryRunStore(db, replay=True, assume_cleaned=False)
+    source = Recording(Mailbox(mails))
+    list(sync.run_sync(store, source, own_address="me@example.com", now=NOW))
+    said: list[str] = []
+    repair_preview.report(store, store.stored_links(), source.opened, out=said.append)
+    text = "\n".join(said)
+    assert "NEW-1" in section(text, "APPLICATIONS TO CREATE") and "-> NEW-1" in section(text, "LINKS TO MOVE OR REMOVE")
+    assert db.writes == 0
