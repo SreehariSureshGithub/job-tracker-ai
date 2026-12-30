@@ -407,6 +407,70 @@ def test_a_new_person_in_the_same_browser_is_only_the_new_person(three):
     del old
 
 
+# ---- the owner's other mailbox ---------------------------------------------------------------------------------------
+
+OTHER_BOX = "alex.second@mail.example"
+
+
+def recorded_as(world, person, address):
+    """This person's Gmail is disconnected, and the record names this address as the one that was connected."""
+    tab = world.enter(person)
+    tab.post("/gmail/disconnect")
+    rec = world.state(person, "gmail_connection")
+    world.place.change("sync_state", {"user_id": person.id, "key": "gmail_connection"}, value={**rec, "email": address})
+    world.google.calls.clear()
+    return tab
+
+
+def not_connected(world, tab, address):
+    """Refused, nothing stored for anybody. Returns whether the permission just given was withdrawn."""
+    def state():  # signing in and out aside
+        return {t: rows for t, rows in stored(world).items() if t not in ("users", "sessions")}
+    before = state()
+    answer = world.connect_at(tab, address)
+    assert answer.startswith("wrong_account") and state() == before
+    assert tab.get("/gmail/status")["state"] == "disconnected"
+    return bool(world.google.asked("revoke"))
+
+
+def test_the_owner_may_reconnect_the_other_mailbox_that_was_connected(three):
+    alex = recorded_as(three, ALEX, OTHER_BOX)
+    three.google.profiles[OTHER_BOX] = {"sub": "888800000000000000008"}
+    assert three.connect_at(alex, OTHER_BOX) == "connected"
+    assert three.state(ALEX, "gmail_connection")["email"] == OTHER_BOX and alex.get("/auth/me")["email"] == ALEX.email
+
+
+@pytest.mark.parametrize("status", ["active", "blocked", "invited"])
+@pytest.mark.parametrize("behind", ["her address", "her google account"])
+def test_but_never_one_of_somebody_on_the_list(three, behind, status):
+    """The record names Ana's address, or a mailbox of the Google account she signs in with. Her own connection must survive the attempt."""
+    address = ANA.email if behind == "her address" else OTHER_BOX
+    three.google.profiles[address] = {"sub": ANA.google_id if behind == "her google account" else "888800000000000000008"}
+    three.place.change("users", {"id": ANA.id}, status=status)
+    alex = recorded_as(three, ALEX, address)
+    with three.untouched(ANA, BEN):
+        assert not_connected(three, alex, address) is False, "her permission at Google was withdrawn"
+    assert three.google.accounts[ANA.email]
+
+
+def test_a_member_never_connects_another_address_whatever_their_record_says(three):
+    three.google.profiles[OTHER_BOX] = {"sub": "888800000000000000008"}
+    ben = recorded_as(three, BEN, OTHER_BOX)
+    not_connected(three, ben, OTHER_BOX)
+    three.google.profiles[OTHER_BOX] = {"sub": BEN.google_id}
+    not_connected(three, ben, OTHER_BOX)
+    three.place.change("sync_state", {"user_id": BEN.id, "key": "gmail_connection"}, value={**three.state(BEN, "gmail_connection"), "email": ANA.email})
+    three.google.calls.clear()
+    with three.untouched(ANA, ALEX):
+        assert not_connected(three, ben, ANA.email) is False
+
+
+def test_the_owners_own_address_of_another_google_account_is_refused(three):
+    alex = recorded_as(three, ALEX, ALEX.email)
+    three.google.profiles[ALEX.email]["sub"] = "888800000000000000008"
+    not_connected(three, alex, ALEX.email)
+
+
 # ---- the list of people ----------------------------------------------------------------------------------------------
 
 FIELDS = {"id", "email", "role", "status", "invited_at", "joined_at", "last_sign_in_at"}

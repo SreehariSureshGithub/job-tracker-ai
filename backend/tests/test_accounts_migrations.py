@@ -670,8 +670,7 @@ def test_the_memory_database_keeps_the_same_rules(after):
         assert e.value.code == "23503"
     with pytest.raises(APIError) as e:
         db.table("emails").update({"user_id": ANA.id}).eq("user_id", BEN.id).execute()
-    recorded.clear()
-    recorded.totals["broken"] -= 1
+    recorded.on_purpose()
     db.table("review_items").insert({"user_id": BEN.id, "type": "conflict", "gmail_message_id": mail_id(3)}).execute()
     with pytest.raises(APIError) as e:
         db.table("review_items").insert({"user_id": BEN.id, "type": "conflict", "gmail_message_id": mail_id(3)}).execute()

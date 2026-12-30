@@ -103,6 +103,13 @@ def clear():
         statements.clear()
 
 
+def on_purpose():
+    """The test itself made the broken statements so far, to see what happens: neither it nor the run is to fail for them."""
+    with _lock:
+        totals["broken"] -= sum(s.problem is not None for s in statements)
+        statements.clear()
+
+
 @contextmanager
 def unscoped(reason):
     """For a test of a script that works on everybody's rows. The reason is not optional."""

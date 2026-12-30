@@ -70,8 +70,7 @@ def test_the_recorder_sees_every_way_into_the_database(three):
         except APIError:
             pass  # the database refuses some of them as well
         assert len(recorded.broken()) == n, f"way {n} was not noticed"
-    recorded.clear()
-    recorded.totals["broken"] -= len(ways)
+    recorded.on_purpose()
 
 
 # ---- the store of one person -----------------------------------------------------------------------------------------
@@ -100,7 +99,7 @@ def test_the_store_reads_changes_and_deletes_only_its_own(three):
         assert len(ben.table("review_items").delete().eq("id", BEN.base + 1).execute().data) == 1
         assert ben.table("sync_state").delete().eq("key", "away_digest").execute().data
         ben.table("applications").update({"notes": "all of mine", "updated_by": "user"}).neq("app_code", "x").execute()
-    recorded.clear()  # "somebody else's as well" is a statement that names two people
+    recorded.on_purpose()  # "somebody else's as well" is a statement that names two people
 
 
 def test_what_the_store_writes_is_always_its_own(three):
