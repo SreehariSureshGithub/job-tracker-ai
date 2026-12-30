@@ -272,12 +272,13 @@ def application_from_draft(item: dict[str, Any], today: date) -> dict[str, Any]:
 
 
 def same_job(store: Store, company: str | None, role: str | None, job_ref: str | None = None) -> str | None:
-    """The newest application with this company and title, unless their numbers say two openings."""
-    if not company or not role:
+    """The newest application with this company and title, unless their numbers say two openings. Of a mail that names no
+    title: the newest one at this company. It is only ever suggested."""
+    if not company:
         return None
     refs = requisitions(job_ref, role)
     found = [a for a in store.all_apps()
-             if compare_company(company, a.get("company")) == SAME and compare_role(role, a.get("role")) == SAME
+             if compare_company(company, a.get("company")) == SAME and (not role or compare_role(role, a.get("role")) == SAME)
              and not other_number(refs, a) and not other_posting(job_ref, a.get("job_ref"))]
     return max(found, key=lambda a: str(a.get("date_applied") or ""))["app_code"] if found else None
 
