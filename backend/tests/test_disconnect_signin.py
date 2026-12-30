@@ -25,8 +25,8 @@ every_start = pytest.mark.parametrize("start", STARTS)
 
 
 def stored(w):
-    """Everything in the database except the sign-in's own two rows."""
-    return {**w.db.tables, "sync_state": [r for r in w.db.tables["sync_state"] if r["key"] not in ("auth_sessions", "oauth_pending")]}
+    """Everything in the database except the sign-in's own two tables."""
+    return {t: rows for t, rows in w.db.tables.items() if t not in ("sessions", "sign_ins")}
 
 
 # ---- signing in ------------------------------------------------------------------------------------------------------
@@ -36,7 +36,7 @@ def test_signing_in_asks_google_who_you_are_and_nothing_else(world):  # noqa: F8
     q = query(world.http.get("/auth/login").headers["location"])
     assert sorted(q["scope"].split()) == sorted(IDENTITY)
     assert q.get("access_type", "online") == "online", "offline access is for reading mail in the background"
-    assert q["prompt"] == "select_account" and q["login_hint"] == OWNER
+    assert q["prompt"] == "select_account" and "login_hint" not in q  # it would show the owner's address to anybody
     assert "include_granted_scopes" not in q  # it would bring the Gmail permission back in
     assert q["redirect_uri"] == "http://localhost:8000/auth/callback" and q["state"] and q["code_challenge"]
 
@@ -79,18 +79,18 @@ def test_a_failed_sign_in_leaves_the_gmail_connection_too(world, problem):  # no
 
 
 def test_a_sign_in_started_before_the_release_is_finished_after_it(world):  # noqa: F811
-    """The old version asked for Gmail in the same step and wrote no purpose. What comes back is a sign-in, whatever Google sends along."""
+    """The version before accounts kept a sign-in in progress in sync_state, where nobody looks for it now. It ends calmly on the login page
+    with "try again", whatever Google sends along, and signing in again works."""
     token = world.live()
     before = world.db.gmail_rows()
     params = world.google.consent(world.http.get("/auth/login").headers["location"], also=[GMAIL])
     world.google.refresh_tokens = True
-    pending = world.db.state("oauth_pending")
-    for rec in pending["items"].values():
-        assert {"state", "verifier", "created"} <= set(rec)
-        for new in set(rec) - {"state", "verifier", "created"}:
-            del rec[new]
-    world.db.put_state("oauth_pending", pending)
-    assert world.come_back(params) == f"{FRONT}/" and world.signed_in()
+    (row,) = world.db.tables["sign_ins"]
+    world.db.tables["sign_ins"] = []
+    world.db.put_state("oauth_pending", {"items": {row["id_hash"]: {"state": row["state"], "verifier": row["verifier"], "created": row["created_at"]}}})
+    assert world.come_back(params) == f"{FRONT}/login?error=state" and not world.signed_in()
+    assert world.db.gmail_rows() == before and world.token() == token and world.google.asked("exchange") == []
+    assert world.sign_in() == f"{FRONT}/" and world.signed_in()
     assert world.db.gmail_rows() == before and world.token() == token
 
 
@@ -129,7 +129,7 @@ def test_connecting_with_the_local_bypass_never_reaches_google(world, monkeypatc
     monkeypatch.setenv("AUTH_DISABLED", "true")
     config.get_settings.cache_clear()
     assert world.start_connect() == f"{FRONT}/settings"
-    assert world.db.state("oauth_pending") is None and world.google.calls == []
+    assert world.db.tables["sign_ins"] == [] and world.google.calls == []
 
 
 def test_connecting_counts_as_a_sign_in_attempt_for_the_rate_limit(world):  # noqa: F811

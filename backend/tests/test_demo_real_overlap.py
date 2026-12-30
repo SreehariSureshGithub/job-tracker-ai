@@ -1,35 +1,35 @@
 """Local-only check that no invented demo name happens to match the owner's real data.
 
-It reads the real applications and e-mail senders from Supabase at run time (read-only), compares them with the seed,
-and keeps nothing. It never runs in CI, and it skips when no Supabase credentials are configured. A failure message
-names only the clashing SEED terms, never anything from the real data.
+It reads the real applications and e-mail senders from the newest backup on this machine (scripts/export_backup.py),
+compares them with the seed, and keeps nothing: no test connects to the live database (conftest.py). The backups are
+looked for in APPLTRACK_REAL_BACKUPS, else in the export's own default folder. It never runs in CI, and it skips when
+there is no backup. A failure message names only the clashing SEED terms, never anything from the real data.
 """
+import json
 import os
 import re
+from pathlib import Path
 
 import pytest
+from scripts.export_backup import DEFAULT_DIR
 
-from app import config
 from app.demo import seed
 
 pytestmark = pytest.mark.skipif(bool(os.environ.get("CI")), reason="local-only: never runs in CI")
 
 
-def _real_settings() -> config.Settings:
-    s = config.Settings()  # backend/.env when run locally; nothing in CI
-    if s.demo_mode or not (s.supabase_url and s.supabase_secret_key):
-        pytest.skip("no real Supabase credentials configured")
-    return s
+def _newest_backup() -> Path:
+    folder = Path(os.environ.get("APPLTRACK_REAL_BACKUPS") or DEFAULT_DIR)
+    found = sorted(m.parent for m in folder.glob("*-api/manifest.json"))  # named after the time they were made
+    if not found:
+        pytest.skip("no backup of the real data on this machine")
+    return found[-1]
 
 
-def _all(client, table: str, cols: str) -> list[dict]:
-    rows, start = [], 0
-    while True:
-        page = client.table(table).select(cols).range(start, start + 999).execute().data
-        rows += page
-        if len(page) < 1000:
-            return rows
-        start += 1000
+def _all(backup: Path, table: str, cols: str) -> list[dict]:
+    rows = json.loads((backup / f"{table}.json").read_text(encoding="utf-8"))
+    assert rows, f"the backup holds no {table}: there is nothing to compare with"
+    return [{c: r[c] for c in cols.split(",")} for r in rows]
 
 
 def _seed_terms() -> dict[str, str]:
@@ -42,15 +42,11 @@ def _seed_terms() -> dict[str, str]:
     return terms
 
 
-def test_no_invented_demo_name_matches_real_data(monkeypatch):
-    monkeypatch.delenv("DEMO_MODE", raising=False)
-    s = _real_settings()
-    from supabase import create_client
-
-    client = create_client(s.supabase_url, s.supabase_secret_key)
+def test_no_invented_demo_name_matches_real_data():
+    backup = _newest_backup()
     real = " \n ".join(
         str(v or "")
-        for row in _all(client, "applications", "company,contact,notes") + _all(client, "emails", "from_address,subject")
+        for row in _all(backup, "applications", "company,contact,notes") + _all(backup, "emails", "from_address,subject")
         for v in row.values()
     ).lower()
     real_domains = set(re.findall(r"@([a-z0-9.-]+)", real))

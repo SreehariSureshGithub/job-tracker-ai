@@ -288,12 +288,12 @@ def test_reset_boundaries_and_dubai_display():
     assert day_start_utc(now) == datetime(2026, 11, 25, 8, 0, tzinfo=timezone.utc)
     assert next_reset_utc(now) == datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)
     svc, _, _ = service([], now=now.timestamp())
-    assert svc.stats()["resets_at_dubai"] == "12:00 PM"  # 08:00 UTC = 12:00 in Dubai
+    assert svc.stats()["resets_at_local"] == "12:00 PM"  # 08:00 UTC = 12:00 in Dubai
 
 
 def test_summer_time_moves_the_reset_in_dubai():
     svc, _, _ = service([], now=ts(2026, 7, 10, 12))
-    assert svc.stats()["resets_at_dubai"] == "11:00 AM"  # PDT, UTC-7 -> 07:00 UTC -> 11:00 in Dubai
+    assert svc.stats()["resets_at_local"] == "11:00 AM"  # PDT, UTC-7 -> 07:00 UTC -> 11:00 in Dubai
 
 
 def test_not_configured_means_no_calls_and_no_errors():
@@ -407,7 +407,7 @@ def test_usage_summary_buckets_by_los_angeles_day_and_counts_failures():
     by = {d["date"]: d for d in out["days"]}
     assert by["2026-11-24"]["calls"] == 1 and by["2026-11-19"]["calls"] == 1 and by["2026-11-25"]["failed"] == 1
     assert out["last_error"] == {"at": "2026-11-25T10:00:00+00:00", "message": "HTTP 404: model gone"}
-    assert out["today"]["resets_in_seconds"] == 20 * 3600  # 04:00 LA -> next LA midnight and out["today"]["resets_at_dubai"] == "12:00 PM"
+    assert out["today"]["resets_in_seconds"] == 20 * 3600  # 04:00 LA -> next LA midnight and out["today"]["resets_at_local"] == "12:00 PM"
 
 
 def test_usage_summary_with_no_rows_is_all_zeros():

@@ -1,9 +1,11 @@
 """Route-level tests with the repo layer faked: no network, no Supabase."""
 import pytest
 from fastapi.testclient import TestClient
+from people_db import OWNER_ID
+from phase1_support import OWNER, MemDB
 from pydantic import ValidationError
 
-from app import config
+from app import config, db as dbmod
 from app.routers import applications as routes
 from app.schemas import ApplicationCreate, ApplicationUpdate
 
@@ -22,11 +24,13 @@ ROW = {
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv("AUTH_DISABLED", "true")
+    monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
     monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
     config.get_settings.cache_clear()
     from app.main import app
 
-    monkeypatch.setattr(routes, "get_client", lambda: object())
+    db = MemDB()  # only who is asking is read from it: everything about applications is faked below
+    monkeypatch.setattr(dbmod, "_real_client", lambda: db)
     yield TestClient(app, headers={"Origin": "http://localhost:3000"})
     config.get_settings.cache_clear()
 
@@ -46,13 +50,13 @@ def test_patch_writes_only_given_fields_as_user(client, monkeypatch):
     seen = {}
 
     def fake_update(c, code, changes, *, expected_updated_at, actor):
-        seen.update(code=code, changes=changes, expected=expected_updated_at, actor=actor)
+        seen.update(whose=c.user_id, code=code, changes=changes, expected=expected_updated_at, actor=actor)
         return {**ROW, **changes}
 
     monkeypatch.setattr(routes.repo, "update_application", fake_update)
     r = client.patch("/applications/APP-001", json={"notes": "  hello ", "expected_updated_at": "TS"})
     assert r.status_code == 200
-    assert seen == {"code": "APP-001", "changes": {"notes": "hello"}, "expected": "TS", "actor": "user"}
+    assert seen == {"whose": OWNER_ID, "code": "APP-001", "changes": {"notes": "hello"}, "expected": "TS", "actor": "user"}
 
 
 def test_patch_conflict_returns_409_with_current_row(client, monkeypatch):
@@ -74,13 +78,13 @@ def test_create_is_attributed_to_user_and_never_sets_app_code(client, monkeypatc
     seen = {}
 
     def fake_insert(c, data, *, actor):
-        seen.update(data=data, actor=actor)
+        seen.update(whose=c.user_id, data=data, actor=actor)
         return {**ROW, "app_code": "APP-170"}
 
     monkeypatch.setattr(routes.repo, "insert_application", fake_insert)
     r = client.post("/applications", json={"company": " Acme ", "role": "AI Engineer", "notes": ""})
     assert r.status_code == 201
-    assert seen["actor"] == "user"
+    assert seen["actor"] == "user" and seen["whose"] == OWNER_ID
     assert "app_code" not in seen["data"] and "updated_by" not in seen["data"]
     assert seen["data"]["company"] == "Acme"
     assert "notes" not in seen["data"]  # blank -> omitted

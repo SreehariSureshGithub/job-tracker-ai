@@ -3,18 +3,18 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from phase1_support import OWNER, MemDB
 
 from app import config, gmail, review
 from app import db as dbmod
-from app.demo.store import DemoDB
 
 RECEIVED = "2026-12-07T06:00:00+00:00"
 
 
-def mail(mid="m1", cls="Auto-acknowledgement", summary="Three applications were sent.", **kw):
+def mail(mid="m1", cls="Auto-ack", summary="Three applications were sent.", **kw):
     return {"gmail_message_id": mid, "gmail_thread_id": f"t-{mid}", "app_code": None, "from_address": "Jobs <jobs@board.example>",
             "subject": "Your applications", "received_at": RECEIVED, "classification": cls, "confidence": 0.9, "summary": summary,
-            "summary_source": "extract", "direction": "in", "needs_review": True, **kw}
+            "summary_source": "rules", "direction": "in", "needs_review": True, **kw}
 
 
 def draft_item(i, company="Globex", role="AI Engineer", *, mid="m1", first=False, **draft):
@@ -28,10 +28,11 @@ def draft_item(i, company="Globex", role="AI Engineer", *, mid="m1", first=False
 @pytest.fixture
 def site(monkeypatch):
     monkeypatch.setenv("AUTH_DISABLED", "true")
+    monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
     monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
     monkeypatch.delenv("DEMO_MODE", raising=False)
     config.get_settings.cache_clear()
-    db = DemoDB({t: [] for t in ("applications", "emails", "review_items", "activity_log", "ai_usage", "sync_state")}, 0, {})
+    db = MemDB()
     monkeypatch.setattr(dbmod, "_real_client", lambda: db)
     from app.main import app
 
@@ -94,6 +95,7 @@ def test_attaching_one_job_of_a_shared_email_does_not_link_its_thread(site):
     db.tables["emails"] = [mail(cls="Rejection", summary="They declined.")]
     db.tables["review_items"] = [draft_item(1, first=True)]
     db.tables["applications"] = [{"app_code": "APP-001", "company": "Globex", "role": "AI Engineer", "status": "Waiting for Reply",
+                                  "platform": "LinkedIn", "date_applied": "2026-12-01",
                                   "gmail_thread_ids": [], "status_locked": False, "last_update_date": "2026-12-01",
                                   "updated_at": RECEIVED, "updated_by": "app"}]
     r = http.post("/review/1/resolve", json={"action": "reassign", "app_code": "APP-001"})
@@ -151,6 +153,7 @@ def test_marking_an_answer_item_done_changes_nothing_on_its_application(site):
     db, http = site
     db.tables["emails"] = [mail(cls="Interview", app_code="APP-001")]
     db.tables["applications"] = [{"app_code": "APP-001", "company": "Globex", "role": "AI Engineer", "status": "Rejected",
+                                  "platform": "LinkedIn", "date_applied": "2026-12-01",
                                   "gmail_thread_ids": [], "status_locked": False, "last_update_date": "2026-12-01",
                                   "updated_at": RECEIVED, "updated_by": "user"}]
     db.tables["review_items"] = [{"id": 1, "type": "unmatched_email", "status": "open", "app_code": "APP-001",

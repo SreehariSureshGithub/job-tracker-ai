@@ -13,6 +13,8 @@ NOW = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 
 
 class FakeStore:
+    user_id = "the-one-person"  # whose data it is: the sync keeps one lock per person
+
     def __init__(self, apps, *, state=None, actors=None, conflict_on=()):
         self.apps = {a["app_code"]: dict(a) for a in apps}
         self.state: dict[str, Any] = dict(state or {})
@@ -537,11 +539,12 @@ def test_only_one_sync_runs_at_a_time():
     store = FakeStore([app("APP-001", "Globex")])
     gen = sync.run_sync(store, FakeSource([]), now=NOW)
     next(gen)  # holds the lock
+    assert sync.is_running(store.user_id)
     try:
         assert list(sync.run_sync(store, FakeSource([]), now=NOW))[0]["type"] == "busy"
     finally:
         gen.close()
-    assert not sync.is_running()
+    assert not sync.is_running(store.user_id)
 
 
 def test_tracked_thread_mail_is_fetched_once_in_full_without_a_metadata_call():

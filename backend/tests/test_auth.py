@@ -4,10 +4,11 @@ Signing in says who you are and nothing else; connecting Gmail is a step of its 
 import pytest
 from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
+from people_db import OWNER_ID
+from phase1_support import MemDB, owner_row
 
-from app import auth_sessions, config, crypto, gmail, oauth, state_repo
+from app import auth_sessions, config, crypto, db as dbmod, gmail, oauth, state_repo
 from app.oauth import GMAIL_SCOPE, OAuthResult
-from app.routers import auth as auth_routes
 
 OWNER = "owner@example.com"
 SECRET = "x" * 48
@@ -31,21 +32,36 @@ def env(monkeypatch):
     config.get_settings.cache_clear()
 
 
+class Store(MemDB):
+    """The database with the owner on the list. `store[key]` is the owner's `sync_state` value of that key."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables["users"] = [owner_row(email=OWNER, email_key=OWNER)]
+
+    def __contains__(self, key):
+        return any(r["key"] == key for r in self.tables["sync_state"])
+
+    def __getitem__(self, key):
+        return next(r["value"] for r in self.tables["sync_state"] if r["key"] == key)
+
+    def __setitem__(self, key, value):
+        self.tables["sync_state"] = [r for r in self.tables["sync_state"] if r["key"] != key]
+        self.tables["sync_state"].append({"user_id": OWNER_ID, "key": key, "value": value, "updated_at": "2026-11-01T00:00:00+00:00"})
+
+
 @pytest.fixture
 def store(monkeypatch):
-    data: dict = {}
-    monkeypatch.setattr(state_repo, "get_state", lambda c, k: data.get(k))
-    monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: data.__setitem__(k, v))
-    monkeypatch.setattr(state_repo, "set_states", lambda c, values: data.update(values), raising=False)
-    monkeypatch.setattr(auth_routes, "get_client", lambda: object())
-    monkeypatch.setattr(auth_sessions, "get_client", lambda: object())
+    db = Store()
+    monkeypatch.setattr(dbmod, "_real_client", lambda: db)
     auth_sessions._cache.clear()
-    return data
+    yield db
+    auth_sessions._cache.clear()
 
 
-def stored_secrets(data):
-    """What a refused login must not leave behind: a Gmail token or a signed-in session."""
-    return {k: v for k, v in data.items() if k == state_repo.TOKEN_KEY or (k == auth_sessions.KEY and v.get("sessions"))}
+def stored_secrets(db):
+    """What a refused login must not leave behind: a Gmail token, a signed-in session, a person or an account's id."""
+    return {t: rows for t, rows in db.tables.items() if t != "app_code_counters" and rows and rows != Store().tables[t]}
 
 
 @pytest.fixture
@@ -60,7 +76,7 @@ def client(env, store, monkeypatch):
 
 
 def result(**kw):
-    base = dict(email=OWNER, email_verified=True, name="Owner", refresh_token="refresh-123", granted_scopes={GMAIL_SCOPE, "openid"})
+    base = dict(email=OWNER, email_verified=True, name="Owner", google_id="100000000000000000001", refresh_token="refresh-123", granted_scopes={GMAIL_SCOPE, "openid"})
     return OAuthResult(**{**base, **kw})
 
 
@@ -94,13 +110,13 @@ def test_login_redirects_to_google_and_cookie_is_httponly(client):
 def test_owner_login_creates_a_session_and_stores_no_token(client, store, monkeypatch):
     r = do_login(client, monkeypatch, result())  # Google sent a refresh token along
     assert r.status_code == 302 and r.headers["location"] == f"{FRONT}/"
-    assert state_repo.TOKEN_KEY not in store and "refresh-123" not in str(store)
+    assert state_repo.TOKEN_KEY not in store and "refresh-123" not in store.dump()
     me = client.get("/auth/me")
     assert me.status_code == 200 and me.json()["email"] == OWNER
 
 
 def test_other_google_account_is_refused_and_nothing_stored(client, store, monkeypatch):
-    r = do_login(client, monkeypatch, result(email="stranger@example.com"))
+    r = do_login(client, monkeypatch, result(email="stranger@example.com", google_id="100000000000000000002"))
     assert r.headers["location"] == f"{FRONT}/login?error=not_allowed"
     assert stored_secrets(store) == {}
     assert client.get("/auth/me").status_code == 401
@@ -178,7 +194,7 @@ def test_state_changing_request_without_an_origin_is_blocked(client):
 
 def test_gmail_status_not_connected(env, store):
     s = config.get_settings()
-    st = gmail.status(object(), s)
+    st = gmail.status(store.mine, s)
     assert st["state"] == "not_connected" and st["connected"] is False and st["reconnect_required"] is False
 
 
@@ -189,11 +205,11 @@ def test_gmail_invalid_grant_means_reconnect(env, store, monkeypatch):
         raise RefreshError("invalid_grant: Token has been expired or revoked.")
 
     monkeypatch.setattr(gmail.Credentials, "refresh", boom)
-    st = gmail.status(object(), config.get_settings())
+    st = gmail.status(store.mine, config.get_settings())
     assert st["connected"] is False and st["reconnect_required"] is True
     assert "invalid_grant" in st["reason"]
 
 
 def test_gmail_token_undecryptable_after_secret_change_means_reconnect(env, store):
     store[state_repo.TOKEN_KEY] = {"v": 1, "ciphertext": crypto.encrypt("tok", "some-other-secret")}
-    assert gmail.status(object(), config.get_settings())["reconnect_required"] is True
+    assert gmail.status(store.mine, config.get_settings())["reconnect_required"] is True

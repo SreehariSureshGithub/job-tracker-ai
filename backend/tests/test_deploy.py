@@ -40,14 +40,14 @@ class FakeQuery:
 def fake_client(behaviour):
     class C:
         def table(self, name):
-            assert name == "sync_state"
+            assert name == "users"  # so that a database without accounts is not ready
             return FakeQuery(behaviour)
 
     return C()
 
 
 def test_ready_answers_only_ok_and_db_when_the_database_answers(real_app, monkeypatch):
-    monkeypatch.setattr(dbmod, "get_client", lambda: fake_client(lambda: type("R", (), {"data": [{"key": "x"}]})()))
+    monkeypatch.setattr(dbmod, "_real_client", lambda: fake_client(lambda: type("R", (), {"data": [{"id": "x"}]})()))
     r = TestClient(real_app).get("/health/ready")
     assert r.status_code == 200 and r.json() == {"ok": True, "db": True}
 
@@ -56,7 +56,7 @@ def test_ready_says_not_ready_without_any_error_text_when_the_database_fails(rea
     def boom():
         raise RuntimeError('connection to "db.secret-project.supabase.co" failed: password authentication failed')
 
-    monkeypatch.setattr(dbmod, "get_client", lambda: fake_client(boom))
+    monkeypatch.setattr(dbmod, "_real_client", lambda: fake_client(boom))
     with caplog.at_level(logging.ERROR, logger="jobtracker"):
         logging.getLogger("jobtracker").propagate = True
         try:
@@ -71,14 +71,14 @@ def test_ready_says_not_ready_without_any_error_text_when_the_database_fails(rea
 
 def test_ready_gives_up_on_a_database_that_does_not_answer(real_app, monkeypatch):
     monkeypatch.setattr(main, "READY_TIMEOUT", 0.2)
-    monkeypatch.setattr(dbmod, "get_client", lambda: fake_client(lambda: time.sleep(1.0)))
+    monkeypatch.setattr(dbmod, "_real_client", lambda: fake_client(lambda: time.sleep(1.0)))
     t0 = time.monotonic()
     r = TestClient(real_app).get("/health/ready")
     assert r.status_code == 503 and r.json() == {"ok": False, "db": False} and time.monotonic() - t0 < 0.9
 
 
 def test_ready_needs_no_sign_in_but_is_rate_limited(real_app, monkeypatch):
-    monkeypatch.setattr(dbmod, "get_client", lambda: fake_client(lambda: None))
+    monkeypatch.setattr(dbmod, "_real_client", lambda: fake_client(lambda: None))
     c = TestClient(real_app)
     codes = [c.get("/health/ready").status_code for _ in range(61)]
     assert codes[:60] == [200] * 60 and codes[60] == 429
@@ -89,7 +89,7 @@ def test_health_stays_cheap_and_never_touches_the_database(real_app, monkeypatch
     def no_db():
         raise AssertionError("/health must not query the database")
 
-    monkeypatch.setattr(dbmod, "get_client", no_db)
+    monkeypatch.setattr(dbmod, "_real_client", no_db)
     assert TestClient(real_app).get("/health").json() == {"ok": True, "demo": False}
 
 

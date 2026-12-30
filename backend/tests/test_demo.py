@@ -5,6 +5,7 @@ import re
 import socket
 from collections import Counter
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -17,6 +18,7 @@ from app.demo import guard, seed, sessions
 from app.demo.store import DemoDB
 from app.logic import with_computed
 from app.main import create_app  # imported here, under the normal environment, so the module-level app stays the real one
+from app.sync_job import JOBS
 
 ORIGIN = "http://localhost:3000"
 
@@ -55,6 +57,7 @@ def demo(monkeypatch):
 
     monkeypatch.setattr(supabase, "create_client", _no_network)
     monkeypatch.setattr(demo_router, "PAUSE", 0)  # the scripted sync without its cosmetic pauses
+    JOBS.jobs.clear()  # every test's visitor has the same id: no sync of an earlier one
     app = create_app()
     yield app
     config.get_settings.cache_clear()
@@ -134,9 +137,12 @@ def test_every_way_out_is_blocked_in_demo(demo):
         extract.fetch_page("https://example.com/")
     with pytest.raises(guard.DemoModeError):
         dbmod._real_client()
+    with pytest.raises(guard.DemoModeError):
+        dbmod.system_client()
     from app.ai import AiService
 
-    assert AiService.from_settings(None, s, []).available is False
+    owner = SimpleNamespace(id="demo", is_owner=True)  # even if the demo's visitor were the owner
+    assert AiService.from_settings(None, s, [], owner).available is False
 
 
 def test_demo_refuses_to_start_with_any_real_credential(monkeypatch):
@@ -177,7 +183,9 @@ def test_a_real_backend_with_missing_settings_fails_instead_of_falling_back_to_d
     monkeypatch.setattr(dbmod, "get_settings", lambda: config.Settings(_env_file=None, supabase_url="", supabase_secret_key=""))
     dbmod._real_client.cache_clear()
     with pytest.raises(RuntimeError, match="Missing required env vars"):
-        dbmod.get_client()
+        dbmod.system_client()
+    with pytest.raises(RuntimeError, match="Missing required env vars"):
+        dbmod.user_db(SimpleNamespace(id="somebody"))
     dbmod._real_client.cache_clear()
 
 

@@ -99,7 +99,7 @@ def test_at_quota_zero_rules_still_apply_and_the_rest_waits_for_tomorrow():
     assert store.apps["APP-001"]["status"] == "Rejected"  # rules always apply
     assert store.emails["m1"]["summary_source"] == "pending"
     ai = done["summary"]["ai"]
-    assert ai["daily_limit_hit"] is True and ai["resets_at_dubai"] == "12:00 PM" and done["summary"]["pending_left"] == 1
+    assert ai["daily_limit_hit"] is True and ai["resets_at_local"] == "12:00 PM" and done["summary"]["pending_left"] == 1
 
 
 def test_a_bad_ai_answer_twice_falls_back_to_the_rules():

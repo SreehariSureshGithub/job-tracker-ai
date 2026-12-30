@@ -125,7 +125,7 @@ def test_a_sync_cut_short_after_a_follow_up_still_gets_it_counted_next_time(monk
         if ev["type"] == "progress" and ev["done"] == 2:
             break
     gen.close()  # the abort
-    assert not sync.is_running() and store.state[sync.KEY_FU_DIRTY]["codes"] == ["APP-001"]
+    assert not sync.is_running(store.user_id) and store.state[sync.KEY_FU_DIRTY]["codes"] == ["APP-001"]
     assert store.apps["APP-001"]["follow_up_count"] == 0
     run(store, FakeSource(OLD_SENT))  # next sync: picks up the rest and counts from complete data
     assert store.apps["APP-001"]["follow_up_count"] == 2 and store.state[sync.KEY_FU_DIRTY]["codes"] == []

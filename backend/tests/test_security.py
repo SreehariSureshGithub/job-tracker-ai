@@ -9,10 +9,11 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from people_db import OWNER_ID
 from test_auth import FRONT, OWNER, SECRET, client, do_login, env, result, store  # noqa: F401  (fixtures)
 from test_review import Store as ReviewStore, app_row, email
 
-from app import auth_sessions, config, crypto, gmail, review, state_repo, sync_job
+from app import auth_sessions, config, crypto, gmail, people, review, state_repo, sync_job
 from app.config import Settings
 
 STRONG = "Zq8v-3kLp_9TrW2xYbN7cM4dHs6Gf1Ja0EuRiOoPtQwV"
@@ -65,7 +66,7 @@ def test_the_gmail_token_uses_its_own_key_and_old_records_still_open():
 
 def test_a_token_record_that_cannot_be_opened_means_reconnect(env, store):  # noqa: F811
     store[state_repo.TOKEN_KEY] = {"v": 2, "ciphertext": "not-a-token"}
-    st = gmail.status(object(), config.get_settings())
+    st = gmail.status(store.mine, config.get_settings())
     assert st["connected"] is False and st["reconnect_required"] is True
 
 
@@ -86,7 +87,7 @@ def test_the_cookie_carries_only_random_ids(client, store, monkeypatch):  # noqa
     payload = cookie_payload(client)
     assert set(payload) == {"sid"} and OWNER not in json.dumps(payload)
     raw_sid = payload["sid"]
-    assert raw_sid not in json.dumps(store)  # the database keeps only a hash of it
+    assert raw_sid not in store.dump()  # the database keeps only a hash of it
 
 
 def test_logout_ends_the_session_for_a_copied_cookie_too(client, store, monkeypatch):  # noqa: F811
@@ -166,13 +167,10 @@ def test_production_hides_the_api_docs_and_sends_security_headers(prod_app):
     assert "frame-ancestors 'none'" in h["content-security-policy"]
 
 
-def test_production_session_cookie_flags(prod_app, monkeypatch):
+def test_production_session_cookie_flags(prod_app, store, monkeypatch):  # noqa: F811
     import app.oauth as oauth
 
     monkeypatch.setattr(oauth, "start", lambda s: ("https://accounts.google.com/o/oauth2/auth?x=1", "S", "V"))
-    monkeypatch.setattr(auth_sessions, "get_client", lambda: object())
-    monkeypatch.setattr(state_repo, "get_state", lambda c, k: None)
-    monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: None)
     c = TestClient(prod_app, base_url="https://api.tracker.example", follow_redirects=False)
     cookie = c.get("/auth/login").headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie and f"max-age={30 * 86400}" in cookie
@@ -184,8 +182,9 @@ def test_local_development_keeps_the_docs_and_skips_hsts(client):  # noqa: F811
 
 
 @pytest.fixture
-def local(monkeypatch):
+def local(monkeypatch, store):  # noqa: F811
     monkeypatch.setenv("AUTH_DISABLED", "true")
+    monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
     monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
     monkeypatch.delenv("DEMO_MODE", raising=False)
     config.get_settings.cache_clear()
@@ -257,11 +256,11 @@ def test_refreshing_the_insight_takes_a_post_from_the_page(local, monkeypatch):
     from app.routers import stats as stats_routes
 
     seen = []
-    monkeypatch.setattr(stats_routes, "_insight", lambda *, refresh: seen.append(refresh) or {"insight": "x"})
+    monkeypatch.setattr(stats_routes, "_insight", lambda person, *, refresh: seen.append((person.id, refresh)) or {"insight": "x"})
     c = TestClient(local, headers={"Origin": "http://localhost:3000"})
     assert c.get("/stats/insight?refresh=true").status_code == 200  # a link cannot ask for a fresh (AI) insight
     assert c.post("/stats/insight/refresh").status_code == 200
-    assert seen == [False, True]
+    assert seen == [(OWNER_ID, False), (OWNER_ID, True)]
     assert TestClient(local).post("/stats/insight/refresh").status_code == 403  # no Origin: not from our page
 
 
@@ -336,22 +335,20 @@ def test_a_crashing_job_reports_an_error_id_and_logs_no_message(caplog):
     assert eid in logged and "dana@" not in logged
 
 
-def test_the_sync_routes_start_a_job_and_record_a_failure_until_a_later_success(local, monkeypatch):
+def test_the_sync_routes_start_a_job_and_record_a_failure_until_a_later_success(local, store, monkeypatch):  # noqa: F811
     from app.routers import sync as sync_routes
 
-    data = {state_repo.TOKEN_KEY: {"v": 1, "ciphertext": "x"}}  # connected: without Gmail no sync starts
-    monkeypatch.setattr(state_repo, "get_state", lambda c, k: data.get(k))
-    monkeypatch.setattr(state_repo, "set_state", lambda c, k, v: data.__setitem__(k, v))
-    monkeypatch.setattr(sync_routes, "get_client", lambda: object())
+    store[state_repo.TOKEN_KEY] = {"v": 1, "ciphertext": "x"}  # connected: without Gmail no sync starts
     monkeypatch.setattr(sync_routes, "JOBS", sync_job.Jobs())
     outcome = {"fail": True}
 
-    def events():
+    def events(person):
+        assert person == people.owner() and person.id == OWNER_ID
         yield {"type": "listed", "total": 1}
         if outcome["fail"]:
             yield {"type": "error", "message": "Gmail unreachable: TransportError", "reconnect_required": False}
             return
-        data["last_sync_at"] = {"at": "2099-01-01T00:00:00+00:00", "summary": {}}
+        store["last_sync_at"] = {"at": "2099-01-01T00:00:00+00:00", "summary": {}}
         yield {"type": "done", "summary": {"new_messages": 1}, "away": []}
 
     monkeypatch.setattr(sync_routes, "_events", events)
@@ -360,7 +357,7 @@ def test_the_sync_routes_start_a_job_and_record_a_failure_until_a_later_success(
     def finish():
         r = c.post("/sync")
         assert r.status_code == 202 and r.json()["started"]
-        wait_for(sync_routes.JOBS, sync_job.OWNER)
+        wait_for(sync_routes.JOBS, OWNER_ID)
         return c.get("/sync/status").json()
 
     st = finish()

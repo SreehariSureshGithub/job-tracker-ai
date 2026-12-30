@@ -125,7 +125,7 @@ def test_disconnecting_stops_the_scripted_sync(demo, monkeypatch):  # noqa: F811
     t.join(1.0)
     point.release()
     t.join(PATIENCE)
-    for s in [s for s in threading.enumerate() if s.name.startswith("sync-")]:
+    for s in [s for s in threading.enumerate() if s.name == "sync"]:
         s.join(PATIENCE)
     assert out["st"]["state"] == "disconnected"
     tables = demo.state.demo_pool.get("visitor-aaaaaaaaaaaaaaaa").tables
