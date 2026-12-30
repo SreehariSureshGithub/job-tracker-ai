@@ -40,7 +40,7 @@ def open_items(client) -> list[dict[str, Any]]:
         em = emails.get(item_message_id(i))
         if em:
             em = {**em, "summary": tidy(em.get("summary")), "subject": tidy(em.get("subject"))}
-        out.append({**i, "group": review.group_of(i), "deadline": p.get("deadline"), "can_create": review.can_create(i),
+        out.append({**{k: v for k, v in i.items() if k != "user_id"}, "group": review.group_of(i), "deadline": p.get("deadline"), "can_create": review.can_create(i),
                     "email": em, "applications": related})
     return out
 

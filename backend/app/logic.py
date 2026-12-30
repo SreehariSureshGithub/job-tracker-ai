@@ -37,8 +37,10 @@ def is_ghosted(row: dict[str, Any], today: date, ghosted_after_days: int) -> boo
 def with_computed(
     row: dict[str, Any], today: date, ghosted_after_days: int, mail: dict[str, bool] | None = None
 ) -> dict[str, Any]:
-    """`mail` is what the stored e-mails say about this application (followups.mail_facts)."""
+    """The row as a page is sent it, without the owner's id. `mail` is what the stored e-mails say about this
+    application (followups.mail_facts)."""
     row = {**row, **(mail or {})}
+    row.pop("user_id", None)
     row.setdefault("undelivered", False)
     row.setdefault("has_incoming", False)
     ghosted = is_ghosted(row, today, ghosted_after_days)
