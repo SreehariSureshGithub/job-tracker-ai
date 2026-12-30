@@ -1,0 +1,214 @@
+"""One-time codes never leave the app (brief, part 7): in every language, in every writing, and also with words that no list knows.
+
+Masked: numbers of four to eight digits that stand alone, groups of three and three, tokens that mix letters and digits.
+Kept, because the answer depends on them: years, dates, times, money, the numbers of jobs. All of it is invented."""
+import json
+import unicodedata
+from datetime import timedelta
+
+import pytest
+
+from accounts_support import ANA, letter, w  # noqa: F401
+from app.prompting import build_prompt, email_part
+from joining_support import asked_with, gemini_key, newcomer, sync, use_ai
+
+CODE = "481926"
+# language: (subject, body), with {} where the code stands
+LANGUAGES = {
+    "English": ("Your sign-in code", "Your one-time code is {}. It is valid for ten minutes."),
+    "German": ("Ihr Anmeldecode", "Ihr Code zur Anmeldung lautet {}. Bitte geben Sie ihn niemandem weiter."),
+    "French": ("Votre code de connexion", "Votre code de vérification est {}. Ne le communiquez à personne."),
+    "Spanish": ("Tu código de acceso", "Tu código de verificación es {}. No lo compartas con nadie."),
+    "Italian": ("Il tuo codice di accesso", "Il tuo codice di verifica è {}. Non condividerlo con nessuno."),
+    "Dutch": ("Uw inlogcode", "Uw verificatiecode is {}. Deel deze met niemand."),
+    "Portuguese": ("Seu código de acesso", "O seu código de verificação é {}. Não o partilhe com ninguém."),
+    "Polish": ("Twój kod logowania", "Twój kod weryfikacyjny to {}. Nie udostępniaj go nikomu."),
+    "Turkish": ("Giriş kodunuz", "Doğrulama kodunuz {}. Bu kodu kimseyle paylaşmayın."),
+    "Swedish": ("Din inloggningskod", "Din verifieringskod är {}. Dela den inte med någon."),
+    "Finnish": ("Kirjautumiskoodisi", "Vahvistuskoodisi on {}. Älä jaa sitä kenellekään."),
+    "Czech": ("Váš přihlašovací kód", "Váš ověřovací kód je {}. Nikomu ho nesdělujte."),
+    "Hungarian": ("Belépési kódja", "Az Ön ellenőrző kódja: {}. Ne ossza meg senkivel."),
+    "Vietnamese": ("Mã đăng nhập", "Mã xác minh của bạn là {}. Không chia sẻ mã này."),
+    "Indonesian": ("Kode masuk Anda", "Kode verifikasi Anda adalah {}. Jangan bagikan kepada siapa pun."),
+    "Swahili": ("Nambari ya kuingia", "Nambari yako ya uthibitisho ni {}. Usimpe mtu yeyote."),
+    "Russian": ("Код для входа", "Ваш код подтверждения: {}. Никому его не сообщайте."),
+    "Ukrainian": ("Код для входу", "Ваш код підтвердження: {}. Нікому його не повідомляйте."),
+    "Greek": ("Κωδικός σύνδεσης", "Ο κωδικός επαλήθευσης είναι {}. Μην τον μοιραστείτε."),
+    "Hebrew": ("קוד הכניסה שלך", "קוד האימות שלך הוא {}. אין לשתף אותו."),
+    "Arabic": ("رمز تسجيل الدخول", "رمز التحقق الخاص بك هو {}. لا تشاركه مع أحد."),
+    "Persian": ("کد ورود شما", "کد تأیید شما {} است. آن را به کسی ندهید."),
+    "Urdu": ("آپ کا لاگ ان کوڈ", "آپ کا تصدیقی کوڈ {} ہے۔ کسی کو نہ بتائیں۔"),
+    "Hindi": ("आपका लॉगिन कोड", "आपका सत्यापन कोड {} है। इसे किसी के साथ साझा न करें।"),
+    "Bengali": ("আপনার লগইন কোড", "আপনার যাচাইকরণ কোড {}। কারো সাথে শেয়ার করবেন না।"),
+    "Tamil": ("உங்கள் உள்நுழைவு குறியீடு", "உங்கள் சரிபார்ப்பு குறியீடு {}. யாருடனும் பகிர வேண்டாம்."),
+    "Thai": ("รหัสเข้าสู่ระบบ", "รหัสยืนยันของคุณคือ{}ห้ามเปิดเผยแก่ผู้อื่น"),
+    "Chinese": ("您的登录验证码", "您的验证码是{}，十分钟内有效，请勿告诉他人。"),
+    "Japanese": ("ログイン用の確認コード", "確認コードは{}です。他の人に教えないでください。"),
+    "Korean": ("로그인 인증번호", "인증번호는 {}입니다. 다른 사람에게 알려주지 마세요."),
+    "Georgian": ("შესვლის კოდი", "თქვენი დამადასტურებელი კოდია {}. არავის გაუზიაროთ."),
+    "Amharic": ("የመግቢያ ኮድ", "የማረጋገጫ ኮድዎ {} ነው። ለማንም አያጋሩ።"),
+}
+SENDER = "Portal <no-reply@portal.example>"
+
+
+def of_the_mail(prompt):
+    """What a prompt says of the mail: its subject and its text, without our own words and the random mark around them."""
+    text = email_part(prompt)
+    mark = text[text.rindex("EMAIL-"):].split(">>>")[0]
+    subject = [line for line in prompt.split(f"<<<{mark}\n")[0].splitlines() if line.startswith("Subject:")][-1]
+    return f"{subject}\n{text.replace(mark, '')}"
+
+
+def sent(subject, body, frm=SENDER):
+    return of_the_mail(build_prompt(from_header=frm, subject=subject, body=body, names=[]))
+
+
+def texts_in(data):
+    if isinstance(data, str):
+        yield data
+    for v in data.values() if isinstance(data, dict) else data if isinstance(data, list) else ():
+        yield from texts_in(v)
+
+
+def digits(text):
+    """Every digit in the text as 0 to 9, whatever its writing, and nothing else."""
+    return "".join(str(unicodedata.digit(c)) for c in text if unicodedata.digit(c, None) is not None)
+
+
+def hidden(text, code=CODE):
+    """Neither the code nor four digits of it are in the text, in any writing and however they are split."""
+    d = digits(text)
+    return not any(code[i:i + 4] in d for i in range(len(code) - 3))
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_in_the_text(language):
+    subject, body = LANGUAGES[language]
+    out = sent(subject, body.format(CODE))
+    assert hidden(out), out
+    assert body.split("{}")[0].split()[0][:6] in out, "the words around it are kept"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_in_the_subject(language):
+    subject, body = LANGUAGES[language]
+    for line in (f"{subject}: {CODE}", f"{CODE} - {subject}", f"{subject} {CODE}"):
+        out = sent(line, "Hello.")
+        assert hidden(out), out
+
+
+WRITINGS = {"a space": "481 926", "a dash": "481-926", "a space that does not break": "481\u00a0926", "a thin space": "481\u202f926", "a long dash": "481\u2013926",
+            "a hyphen that does not break": "481\u2011926", "wide": "４８１９２６", "Arabic digits": "٤٨١٩٢٦", "Persian digits": "۴۸۱۹۲۶", "Hindi digits": "४८१९२६", "Bengali digits": "৪৮১৯২৬",
+            "Thai digits": "๔๘๑๙๒๖", "in brackets": "(481926)", "in quotes": "\"481926\"", "in stars": "**481926**", "on its own line": "\n\n481926\n\n"}
+
+
+@pytest.mark.parametrize("writing", WRITINGS)
+@pytest.mark.parametrize("language", ["English", "German", "Turkish", "Arabic", "Hindi", "Japanese", "Russian"])
+def test_however_the_digits_are_written(language, writing):
+    subject, body = LANGUAGES[language]
+    out = sent(f"{subject} {WRITINGS[writing].strip()}", body.format(WRITINGS[writing]))
+    assert hidden(out), out
+
+
+@pytest.mark.parametrize("code", ["4819", "48192", "481926", "4819263", "48192635", "0042", "000917", "1234"])
+@pytest.mark.parametrize("language", ["English", "German", "Spanish", "Polish", "Hindi", "Chinese", "Korean", "Greek"])
+def test_four_to_eight_digits(language, code):
+    out = sent(LANGUAGES[language][0], LANGUAGES[language][1].format(code))
+    assert code not in digits(out), out
+
+
+@pytest.mark.parametrize("code", ["A7K9Q2", "48K1Z6", "X9F4-T2B7", "G-481926", "7f3k9d", "AB12CD34"])
+@pytest.mark.parametrize("language", ["English", "German", "French", "Turkish", "Arabic", "Hindi", "Russian", "Japanese"])
+def test_letters_and_digits_mixed(language, code):
+    out = sent(f"{LANGUAGES[language][0]} {code}", LANGUAGES[language][1].format(code))
+    assert code not in out and hidden(out) and not [p for p in code.split("-") if len(p) > 1 and p in out], out
+
+
+# Words of no language: no list can have them, so what is masked cannot hang on a word.
+NOWHERE = ["Vlorp zinta queb {} mollux.", "Trafik blenno: {}", "{} ist gurbel wonk", "Zhu brakka {}! Fenn olo.", "Ќерте вољуп {} шлакне.", "ꦏꦺꦴꦢꦼ {} ꦲꦶꦏꦶ", "ᎠᏂ {} ᏣᎳᎩ", "{}"]
+
+
+@pytest.mark.parametrize("line", NOWHERE)
+@pytest.mark.parametrize("code", [CODE, "481 926", "481-926", "4819", "48192635", "Q7K2M9"])
+def test_words_that_no_list_knows(line, code):
+    out = sent("Blenno wonk", line.format(code))
+    assert code not in out and hidden(out), out
+    out = sent(line.format(code), "Blenno wonk")
+    assert code not in out and hidden(out), out
+
+
+def test_every_code_in_one_mail():
+    out = sent(f"{CODE}", f"First {CODE}, then 730 184, and 5521. At last B4N8R1.")
+    assert hidden(out) and "730184" not in digits(out) and "5521" not in digits(out) and "B4N8R1" not in out, out
+
+
+def test_a_code_far_down_in_a_long_mail():
+    out = sent("Hello", "We write about many things here. " * 40 + f"Vlorp {CODE}. " + "And there is more to say. " * 200)
+    assert hidden(out)
+
+
+# ---- what must stay --------------------------------------------------------------------------------------------------
+
+STAYS = {
+    "a year": ("Start in 2027 or in autumn 2026.", ["2027", "2026"]),
+    "years": ("The position runs 2026-2028.", ["2026", "2028"]),
+    "a day in digits": ("The interview is on 2027-01-14.", ["2027-01-14"]),
+    "a day with points": ("Das Gespräch ist am 14.01.2027.", ["14.01.2027"]),
+    "a day with strokes": ("L'entretien est le 14/01/2027.", ["14/01/2027"]),
+    "a day in words": ("See you on 14 January 2027.", ["14", "January", "2027"]),
+    "a day in Japanese": ("面接は2027年1月14日です。", ["2027", "1月14日"]),
+    "a time": ("At 14:30 or 09:15 GST.", ["14:30", "09:15"]),
+    "a time in German": ("Um 14.30 Uhr, spätestens 16:45 Uhr.", ["14.30", "16:45"]),
+    "a time of twelve hours": ("At 2:30 PM or 11 am.", ["2:30", "11"]),
+    "money in dirham": ("The salary is AED 18500 a month.", ["18500"]),
+    "money in euro": ("Das Gehalt beträgt 65.000 € im Jahr.", ["65.000"]),
+    "money with a sign": ("The offer is $85,000 or £62000.", ["85,000", "62000"]),
+    "money with a word": ("Le salaire est de 4200 euros.", ["4200"]),
+    "a job": ("About Job ID 482913, analyst.", ["482913"]),
+    "a requisition": ("Requisition 55107 is still open.", ["55107"]),
+    "a reference": ("Your application, reference number 730184.", ["730184"]),
+    "a job in German": ("Ihre Bewerbung, Stellennummer 482913.", ["482913"]),
+    "a job with letters": ("Job ID: R-10482, analyst.", ["10482"]),
+    "small numbers": ("Bring 2 pages; 45 minutes with 3 people, floor 12.", ["2", "45", "3", "12"]),
+}
+
+
+@pytest.mark.parametrize("what", STAYS)
+def test_what_an_answer_depends_on_stays(what):
+    text, kept = STAYS[what]
+    out = sent("Your application", text)
+    assert not [k for k in kept if k not in out], out
+    out = sent(text, "Hello.")
+    assert not [k for k in kept if k not in out], out
+
+
+def test_a_code_beside_what_stays():
+    out = sent("Interview 2027", f"On 14 January 2027 at 14:30, Job ID 482913. Blenno {CODE}.")
+    assert hidden(out) and not [k for k in ("2027", "14:30", "482913") if k not in out], out
+
+
+@pytest.mark.parametrize("code", ["2024", "1999", "2031"])
+def test_a_code_that_looks_like_a_year(code):
+    """With a word that says code beside it, the stricter reading: it is one."""
+    out = sent("Your sign-in code", f"Your one-time code is {code}.")
+    assert code not in out, out
+
+
+# ---- all the way to Gemini -------------------------------------------------------------------------------------------
+
+
+def test_nothing_that_looks_like_a_code_reaches_gemini(w):
+    """Through a whole sync with a person's own key: the rules leave the mail open, so it is sent, and the code in it is not."""
+    use_ai(w)
+    key = gemini_key("ana")
+    tab = newcomer(w, ANA, key=key)
+    before = len(asked_with(w, key))
+    texts = ["Hello, a quick note about your application. Vlorp zinta {} mollux.", "Hallo, kurz zu Ihrer Bewerbung: blenno {} gurbel.", "こんにちは。応募の件です。{}をご覧ください。"]
+    codes = ["481926", "730 184", "Q7K2M9"]
+    w.deliver(ANA, *(letter(ANA, n, at=w.clock.now - timedelta(days=n), thread=f"t-{n}", sender="Kim Lowe <kim.lowe@umberworks.example>", subject=f"Re: Application {c}", text=t.format(c))
+                     for n, (t, c) in enumerate(zip(texts, codes), 1)))
+    sync(w, tab)
+    asked = [of_the_mail(next(v for v in texts_in(json.loads(t)) if "Subject:" in v)) for t in asked_with(w, key)[before:]]
+    assert asked, "nothing was sent: the test proves nothing"
+    for t in asked:
+        assert not [c for c in codes if c in t] and hidden(t) and "730184" not in digits(t), t
