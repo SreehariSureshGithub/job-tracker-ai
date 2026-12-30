@@ -121,9 +121,12 @@ def revoke(raw: str | None) -> None:
 
 
 def end_all(user_id: str) -> None:
-    """Every device of one person."""
+    """Every device of one person, and what they had begun at Google and not come back from."""
+    client = system_client()
     try:
-        system_client().table(SESSIONS).delete().eq("user_id", user_id).execute()
+        ended = client.table(SESSIONS).delete().eq("user_id", user_id).execute().data
+        if hashes := [r["id_hash"] for r in ended or []]:
+            client.table(SIGN_INS).delete().in_("session_hash", hashes).execute()
     finally:
         forget()
 

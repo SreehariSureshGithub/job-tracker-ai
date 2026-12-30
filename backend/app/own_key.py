@@ -75,12 +75,22 @@ def has_key(client) -> bool:
     return bool(rec) and rec.get("state") != REFUSED
 
 
-def status(client, *, allowed: bool) -> dict[str, Any]:
-    """The answer of every route about the key."""
+def _opened(client, rec: dict[str, Any], s: Settings) -> str | None:
+    try:
+        return crypto.open_key(rec["ciphertext"], client.user_id, s)
+    except (crypto.DecryptError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def status(client, s: Settings, *, allowed: bool) -> dict[str, Any]:
+    """The answer of every route about the key. Of a row that is not this person's own, or cannot be opened any more,
+    not even the last four characters."""
     rec = (_record(client) if allowed else None) or {}
+    mine = bool(rec) and _opened(client, rec, s) is not None
+    state = (rec.get("state") if mine else REFUSED) if rec else None
     return {
-        "allowed": allowed, "saved": bool(rec), "last4": rec.get("last4"), "added_at": rec.get("added_at"),
-        "state": rec.get("state"), "message": MESSAGES.get(rec.get("state")), "key_page": KEY_PAGE,
+        "allowed": allowed, "saved": bool(rec), "last4": rec.get("last4") if mine else None, "added_at": rec.get("added_at"),
+        "state": state, "message": MESSAGES.get(state), "key_page": KEY_PAGE,
         "consent": {"version": CONSENT_VERSION, "points": CONSENT},
     }
 

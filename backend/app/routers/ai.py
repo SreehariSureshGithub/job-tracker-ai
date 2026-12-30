@@ -84,7 +84,7 @@ def ai_usage(person: Person = Depends(require_user)) -> dict[str, Any]:
 @router.get("/key")
 def key_status(person: Person = Depends(require_user)) -> dict[str, Any]:
     """Whether a key is saved and its last four characters, never the key. The owner uses the server's."""
-    return own_key.status(user_db(person), allowed=not person.is_owner)
+    return own_key.status(user_db(person), get_settings(), allowed=not person.is_owner)
 
 
 class KeyIn(BaseModel):
@@ -105,11 +105,11 @@ def save_key(body: KeyIn, person: Person = Depends(require_user)) -> dict[str, A
         own_key.save(client, person.id, body.key.get_secret_value(), get_settings())
     except own_key.KeyRefused as e:
         raise HTTPException(e.status, str(e)) from None
-    return own_key.status(client, allowed=True)
+    return own_key.status(client, get_settings(), allowed=True)
 
 
 @router.post("/key/remove")
 def remove_key(person: Person = Depends(require_user)) -> dict[str, Any]:
     client = user_db(person)
     own_key.remove(client)
-    return own_key.status(client, allowed=not person.is_owner)
+    return own_key.status(client, get_settings(), allowed=not person.is_owner)

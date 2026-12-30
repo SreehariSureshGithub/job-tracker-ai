@@ -137,6 +137,8 @@ def answer(store: Store, item_id: int, kind: str) -> dict[str, Any]:
         raise ReviewError("Review item not found.", 404)
     if item["status"] != "open":
         raise ReviewError(f"This item was already {item['status']}.", 409)
+    if (item.get("payload") or {}).get("answered_as"):
+        raise ReviewError("You have already said what this mail is.", 409)
     if item["type"] != TYPE:
         raise ReviewError("This item asks something else.", 400)
     mid = emails_repo.item_message_id(item)
@@ -155,6 +157,8 @@ def answer(store: Store, item_id: int, kind: str) -> dict[str, Any]:
         change = _ordinary(item, email, kind)
     if mid:
         store.update_email(mid, read)
+    if change:
+        change["payload"]["answered_as"] = kind
     status = "open" if change else "dismissed" if kind == "not_job" else "approved"
     done = store.update_item(item_id, change) if change else store.close_item(item_id, status)
     if not done:
