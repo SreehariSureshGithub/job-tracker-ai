@@ -195,13 +195,13 @@ export function ApplicationForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Company" htmlFor={id("company")} required>
-          <Input id={id("company")} value={v.company} onChange={(e) => set("company", e.target.value)} required />
+          <Input autoComplete="off" id={id("company")} value={v.company} onChange={(e) => set("company", e.target.value)} required />
         </Field>
         <Field label="Role" htmlFor={id("role")} required>
-          <Input id={id("role")} value={v.role} onChange={(e) => set("role", e.target.value)} required />
+          <Input autoComplete="off" id={id("role")} value={v.role} onChange={(e) => set("role", e.target.value)} required />
         </Field>
         <Field label="Location" htmlFor={id("location")}>
-          <Input id={id("location")} value={v.location} onChange={(e) => set("location", e.target.value)} />
+          <Input autoComplete="off" id={id("location")} value={v.location} onChange={(e) => set("location", e.target.value)} />
         </Field>
         <Field label="Platform" htmlFor={id("platform")}>
           <Select value={v.platform} onValueChange={(x) => set("platform", x ?? "Other")}>
@@ -232,22 +232,22 @@ export function ApplicationForm({
           </Select>
         </Field>
         <Field label="Date applied" htmlFor={id("date_applied")} required>
-          <Input id={id("date_applied")} type="date" value={v.date_applied} onChange={(e) => set("date_applied", e.target.value)} required />
+          <Input autoComplete="off" id={id("date_applied")} type="date" value={v.date_applied} onChange={(e) => set("date_applied", e.target.value)} required />
         </Field>
         <Field label="Job URL / ID" htmlFor={id("job_ref")}>
-          <Input id={id("job_ref")} value={v.job_ref} onChange={(e) => set("job_ref", e.target.value)} />
+          <Input autoComplete="off" id={id("job_ref")} value={v.job_ref} onChange={(e) => set("job_ref", e.target.value)} />
         </Field>
         <Field label="Contact" htmlFor={id("contact")}>
-          <Input id={id("contact")} value={v.contact} onChange={(e) => set("contact", e.target.value)} />
+          <Input autoComplete="off" id={id("contact")} value={v.contact} onChange={(e) => set("contact", e.target.value)} />
         </Field>
         <Field label="Last update" htmlFor={id("last_update_date")} required>
-          <Input id={id("last_update_date")} type="date" value={v.last_update_date} onChange={(e) => set("last_update_date", e.target.value)} required />
+          <Input autoComplete="off" id={id("last_update_date")} type="date" value={v.last_update_date} onChange={(e) => set("last_update_date", e.target.value)} required />
         </Field>
         <Field label="Follow-ups sent" htmlFor={id("follow_up_count")}>
-          <Input id={id("follow_up_count")} type="number" min={0} inputMode="numeric" value={v.follow_up_count} onChange={(e) => set("follow_up_count", e.target.value)} />
+          <Input autoComplete="off" id={id("follow_up_count")} type="number" min={0} inputMode="numeric" value={v.follow_up_count} onChange={(e) => set("follow_up_count", e.target.value)} />
         </Field>
         <Field label="Last follow-up" htmlFor={id("last_follow_up_date")}>
-          <Input id={id("last_follow_up_date")} type="date" value={v.last_follow_up_date} onChange={(e) => set("last_follow_up_date", e.target.value)} />
+          <Input autoComplete="off" id={id("last_follow_up_date")} type="date" value={v.last_follow_up_date} onChange={(e) => set("last_follow_up_date", e.target.value)} />
         </Field>
         <Field label="Status locked" htmlFor={id("status_locked")}>
           <label className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 text-sm md:min-h-8">
@@ -264,10 +264,10 @@ export function ApplicationForm({
       </div>
 
       <Field label="Latest reply summary" htmlFor={id("latest_reply_summary")}>
-        <Textarea id={id("latest_reply_summary")} rows={2} value={v.latest_reply_summary} onChange={(e) => set("latest_reply_summary", e.target.value)} />
+        <Textarea autoComplete="off" id={id("latest_reply_summary")} rows={2} value={v.latest_reply_summary} onChange={(e) => set("latest_reply_summary", e.target.value)} />
       </Field>
       <Field label="Notes" htmlFor={id("notes")}>
-        <Textarea id={id("notes")} rows={3} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
+        <Textarea autoComplete="off" id={id("notes")} rows={3} value={v.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

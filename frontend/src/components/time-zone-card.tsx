@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
 import { browserTimeZone } from "@/lib/format";
-import { announceSessionChange } from "@/lib/session";
+import { announceHere } from "@/lib/session";
 
 /** The person's time zone. Absent in the demo and on a backend from before separate accounts. */
 export function TimeZoneSection() {
@@ -29,7 +29,7 @@ function TimeZoneForm({ saved }: { saved: string }) {
     setFailure(null);
     try {
       await api("/auth/me", { method: "PATCH", body: { time_zone: next } });
-      announceSessionChange();
+      announceHere();
       // every date, week and reminder on screen was made for the old zone: start again, back in Settings
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load on purpose
       window.location.assign("/settings");

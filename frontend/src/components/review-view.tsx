@@ -131,7 +131,7 @@ function AppPicker({ onPick, onCancel, busy }: { onPick: (code: string) => void;
     <div className="grid grid-cols-1 gap-2 rounded-md border bg-muted/40 p-2">
       <div className="flex items-center gap-2">
         <Search className="size-4 text-muted-foreground" />
-        <Input autoFocus aria-label="Find the application" placeholder="Company, role or APP code" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Input autoFocus autoComplete="off" aria-label="Find the application" placeholder="Company, role or APP code" value={q} onChange={(e) => setQ(e.target.value)} />
         <Button variant="ghost" size="icon" className="size-11 md:size-8" aria-label="Cancel" onClick={onCancel}>
           <X />
         </Button>

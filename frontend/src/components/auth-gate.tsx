@@ -1,12 +1,14 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
+import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { markAuthReady } from "@/lib/auth-ready";
 import { DEMO } from "@/lib/demo";
-import { type User, announceSessionChange, enterSession, leavePage, onSessionChange } from "@/lib/session";
+import { type User, announceHere, announceSignedOut, enterSession, isSomebodyElse, leavePage, onSessionNews } from "@/lib/session";
 
 const UserCtx = createContext<User | null>(null);
 export const useUser = () => useContext(UserCtx);
@@ -29,38 +31,68 @@ export function useSignOut() {
         return;
       }
     }
-    announceSessionChange();
+    announceSignedOut();
     leavePage("/login");
   }
   return { signOut, busy };
 }
 
+/** Whether the page is covered: the answer to "who is signed in?" is awaited, or could not be had. */
+type Cover = null | "asking" | "unanswered";
+
 /**
- * Somebody may sign out, or somebody else sign in, in another tab of this browser: ask again when another tab says so
- * and whenever this one is looked at again.
+ * Somebody may sign out, or somebody else sign in, in another tab of this browser.
+ * - Another tab signed out, or found another person signed in: this page is left at once.
+ * - Another tab showed the login page: the person may be about to change. The page is covered and stays covered until
+ *   /auth/me has said that it is still the same person, asked when this tab is looked at.
+ * - Otherwise it asks again whenever it is looked at, and an answer that does not come changes nothing: a lost network
+ *   or a sleeping server must not blank the page of somebody who is working.
  */
-function useSamePersonCheck() {
+function useSamePersonCheck(): { cover: Cover; retry: () => void } {
+  const [cover, setCover] = useState<Cover>(null);
+  const retry = useRef(() => {});
   useEffect(() => {
     if (DEMO) return;
     let asking = false;
+    let suspected = false;
+    let doubts = 0; // an answer asked for before the latest doubt says nothing about it
     const check = () => {
       if (asking) return;
       asking = true;
+      const asked = doubts;
+      if (suspected) setCover("asking");
       api<User>("/auth/me")
         .then((u) => {
-          if (!enterSession(u)) leavePage("/");
+          if (!enterSession(u)) return leavePage("/");
+          if (asked !== doubts) return;
+          suspected = false;
+          setCover(null);
         })
         .catch((e: Error) => {
           if (e instanceof ApiError && e.status === 401) leavePage("/login");
+          else if (suspected) setCover("unanswered");
         })
         .finally(() => {
           asking = false;
+          if (asked !== doubts && document.hasFocus()) check();
         });
     };
+    retry.current = check;
     const looked = () => {
       if (document.visibilityState === "visible") check();
     };
-    const off = onSessionChange(check);
+    const off = onSessionNews((news) => {
+      if (news.kind === "left") leavePage("/login");
+      else if (news.kind === "here") {
+        if (isSomebodyElse(news.person)) leavePage("/");
+        else check();
+      } else {
+        suspected = true;
+        doubts++;
+        setCover("asking");
+        if (document.hasFocus()) check();
+      }
+    });
     window.addEventListener("focus", looked);
     document.addEventListener("visibilitychange", looked);
     return () => {
@@ -69,6 +101,37 @@ function useSamePersonCheck() {
       document.removeEventListener("visibilitychange", looked);
     };
   }, []);
+  return { cover, retry: () => retry.current() };
+}
+
+/**
+ * Stands in place of the whole page, dialogs and messages included: the body is not shown at all, and this is outside
+ * it. Nothing of the page is unmounted, so the same person finds it as it was.
+ */
+function CoverView({ cover, retry }: { cover: Exclude<Cover, null>; retry: () => void }) {
+  // A place of its own beside the body: React puts what is portalled into <html> itself inside the body.
+  const [host] = useState(() => document.createElement("div"));
+  useLayoutEffect(() => {
+    const at = window.scrollY;
+    document.body.style.display = "none";
+    document.documentElement.append(host);
+    return () => {
+      host.remove();
+      document.body.style.display = "";
+      window.scrollTo(0, at);
+    };
+  }, [host]);
+  return createPortal(
+    <div className="fixed inset-0 grid place-content-center justify-items-center gap-3 bg-background p-6 text-center font-sans text-sm text-foreground">
+      <p role="status">{cover === "asking" ? "Checking who is signed in…" : "Could not check who is signed in."}</p>
+      {cover === "unanswered" && (
+        <Button variant="outline" className="h-11 md:h-8" onClick={retry}>
+          Try again
+        </Button>
+      )}
+    </div>,
+    host,
+  );
 }
 
 /**
@@ -79,7 +142,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busyUntil, setBusyUntil] = useState<number | null>(null);
-  useSamePersonCheck();
+  const { cover, retry } = useSamePersonCheck();
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -91,7 +154,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           setBusyUntil(null);
           setUser(u);
           markAuthReady(); // only now: the zone and the person are known before the first data arrives
-          announceSessionChange();
+          announceHere();
         })
         .catch((e: Error) => {
           if (stopped) return;
@@ -127,5 +190,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       </div>
     );
 
-  return <UserCtx.Provider value={user}>{children}</UserCtx.Provider>;
+  return (
+    <UserCtx.Provider value={user}>
+      {children}
+      {cover && <CoverView cover={cover} retry={retry} />}
+    </UserCtx.Provider>
+  );
 }

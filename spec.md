@@ -246,7 +246,7 @@ available for your account yet."
 - Action panel: follow-ups due (Direct Email apps with no reply after FOLLOW_UP_AFTER_DAYS since last contact), upcoming interviews, needs-review count
 - Weekly insight: one short Gemini-generated (or template-based when quota is out) insight from aggregated stats only
 
-**Applications page:** table view (sortable, filter by status/platform/date, search) and Kanban view (drag between statuses → updates status with updated_by='user'). Status chips: green interview/offer, blue in progress, grey waiting, amber ghosted, red rejected.
+**Applications page:** table view (sortable, filter by status/platform/date, search; the search text is not in the address, so the browser's history does not keep it) and Kanban view (drag between statuses → updates status with updated_by='user'). Status chips: green interview/offer, blue in progress, grey waiting, amber ghosted, red rejected.
 
 **Application detail:** all fields editable; timeline from `activity_log` + `emails` with actor chips (🤖 Claude, ⚙️ App, ✋ You) and summary-source badges (✨ AI, ⚡ Quick, ⏳ Pending); lock-status toggle; follow-up count.
 
@@ -279,6 +279,8 @@ they are: each is an opaque number, different for every person, that says nothin
 stored notification read marks keep the database ids).
 A request may carry `X-ApplTrack-User: <person id>`; if the session is somebody else's, the answer is 409 `other_person`
 and nothing is done (an old tab after somebody else signed in). Every API answer is `Cache-Control: no-store`.
+An open tab is left at once when another tab signs out or finds somebody else signed in, and is covered while another
+tab shows the login page, until `/auth/me` has answered that it is still the same person.
 
 ## 11. Security, demo mode, quality
 - Secrets only in env vars; secret key and Gemini key never reach the browser; CORS limited to FRONTEND_URL

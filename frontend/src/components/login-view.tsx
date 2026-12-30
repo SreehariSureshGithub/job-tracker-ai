@@ -1,11 +1,12 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
 import { API_URL } from "@/lib/api";
 import { browserTimeZone } from "@/lib/format";
+import { announceLogin } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 const ERRORS: Record<string, string> = {
@@ -30,6 +31,10 @@ function useSignInUrl(): string {
 export function LoginView() {
   const error = useSearchParams().get("error");
   const signIn = useSignInUrl();
+  // other tabs cover what they show: somebody else may be about to sign in
+  useEffect(() => {
+    announceLogin();
+  }, []);
   // One page for everybody who may not sign in: it says nothing about which addresses are on the list.
   const refused = error === "not_allowed";
   return (

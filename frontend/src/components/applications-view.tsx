@@ -40,8 +40,14 @@ const SORT_OPTIONS = [
 ];
 
 /**
- * Debounced search input. It only adopts a `q` change from the URL if this box did not push it
- * (e.g. Clear, back/forward), so typing is never overwritten by its own delayed URL update.
+ * What is in the search box. Kept here and not in the address, which the browser's history would keep for whoever uses
+ * it next. It outlasts a visit to a detail page; the full page load at a change of person ends it.
+ */
+let savedSearch = "";
+
+/**
+ * Debounced search input. It only adopts a new `q` if this box did not push it (e.g. Clear), so typing is never
+ * overwritten by its own delayed update.
  */
 const SearchBox = forwardRef<HTMLInputElement, { q: string; onSearch: (v: string) => void }>(function SearchBox(
   { q, onSearch },
@@ -71,6 +77,7 @@ const SearchBox = forwardRef<HTMLInputElement, { q: string; onSearch: (v: string
       <Input
         ref={ref}
         data-search-input
+        autoComplete="off"
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Search company, role, contact…  ( / )"
@@ -87,7 +94,11 @@ export function ApplicationsView() {
   const sp = useSearchParams();
   const { open: openAdd } = useAddApplication();
 
-  const q = sp.get("q") ?? "";
+  const [q, setQ] = useState(() => savedSearch);
+  const setSearch = useCallback((v: string) => {
+    savedSearch = v;
+    setQ(v);
+  }, []);
   const statuses = sp.getAll("status");
   const platforms = sp.getAll("platform");
   const from = sp.get("from") ?? "";
@@ -108,6 +119,7 @@ export function ApplicationsView() {
       }
       if (!keepPage) next.delete("page");
       next.delete("focus");
+      next.delete("q"); // an address from before the search moved out of it
       const s = next.toString();
       router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
     },
@@ -134,7 +146,7 @@ export function ApplicationsView() {
   }, []);
 
   const key = sp.toString();
-  const reqKey = `${key}|${reloadTick}`;
+  const reqKey = `${key}|${q}|${reloadTick}`;
   const loading = doneKey !== reqKey;
   useEffect(() => {
     const ctrl = new AbortController();
@@ -167,6 +179,11 @@ export function ApplicationsView() {
     // `key` captures every URL param; statuses/platforms are derived from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reqKey]);
+
+  function clearFilters() {
+    setSearch("");
+    router.replace(pathname, { scroll: false });
+  }
 
   const total = data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -210,7 +227,14 @@ export function ApplicationsView() {
 
       {/* Filters */}
       <div className="grid gap-2 md:flex md:flex-wrap md:items-center">
-        <SearchBox ref={searchRef} q={q} onSearch={(v) => setParams({ q: v || null })} />
+        <SearchBox
+          ref={searchRef}
+          q={q}
+          onSearch={(v) => {
+            setSearch(v);
+            setParams({}); // back to the first page
+          }}
+        />
         <div className="grid grid-cols-2 gap-2 md:contents">
           <MultiFilter label="Status" options={STATUSES} selected={statuses} onChange={(v) => setParams({ status: v })} />
           <MultiFilter label="Platform" options={PLATFORMS} selected={platforms} onChange={(v) => setParams({ platform: v })} />
@@ -241,7 +265,7 @@ export function ApplicationsView() {
           </Select>
         </div>
         {hasFilters && (
-          <Button variant="ghost" onClick={() => router.replace(pathname, { scroll: false })}>
+          <Button variant="ghost" onClick={clearFilters}>
             <X /> Clear
           </Button>
         )}
@@ -304,7 +328,7 @@ export function ApplicationsView() {
           </p>
           <div className="mt-3">
             {hasFilters ? (
-              <Button variant="outline" onClick={() => router.replace(pathname, { scroll: false })}>
+              <Button variant="outline" onClick={clearFilters}>
                 Clear filters
               </Button>
             ) : (

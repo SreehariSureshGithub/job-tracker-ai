@@ -60,6 +60,7 @@ export function JobPasteBox({ onFill }: { onFill: (patch: Partial<FormValues>) =
       <Label htmlFor="job-paste">Fill from a job link or the job text (optional)</Label>
       <Textarea
         id="job-paste"
+        autoComplete="off"
         rows={2}
         placeholder="https://… or paste the job description"
         value={input}
