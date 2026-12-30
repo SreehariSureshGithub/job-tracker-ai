@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import applications_repo, feed, gmail_link, state_repo
+from .. import applications_repo, feed, gmail_link, public_ids, state_repo
 from ..auth import require_user
 from ..config import get_settings
 from ..db import user_db
@@ -45,6 +45,10 @@ def notifications(person: Person = Depends(require_user)) -> dict[str, Any]:
     items = feed.build_notifications(emails=emails, review_items=reviews, apps=apps, app_rows=rows, today=day,
                                      follow_up_after_days=get_settings().follow_up_after_days, read=read, closed_at=closed_at,
                                      added=added)
+    for n in items:  # only now: `read` above is by the stored ids
+        if n["id"].startswith("review:"):
+            n["id"] = public_ids.public_key(n["id"], person.id)
+            n["href"] = "/review#item-" + n["id"].partition(":")[2]
     return {"unread": sum(1 for i in items if not i["read"]), "items": items}
 
 
@@ -59,7 +63,7 @@ def mark_read(body: ReadIn, person: Person = Depends(require_user)) -> dict[str,
     now = feed.utcnow()
     read = feed.prune_read((state_repo.get_state(client, feed.READ_KEY) or {}).get("ids", {}), now)
     for i in body.ids:
-        read.setdefault(i[:200], now.isoformat())
+        read.setdefault(public_ids.raw_key(i[:200], person.id), now.isoformat())
     state_repo.set_state(client, feed.READ_KEY, {"ids": read})
     return {"ok": True, "read": len(read)}
 
@@ -81,4 +85,6 @@ def activity(
     emails = page(client.table("emails").select(_EMAIL_COLS).not_.is_("received_at", "null"), "received_at")
     reviews = page(client.table("review_items").select("id,type,app_code,status,payload,resolved_at").neq("status", "open"), "resolved_at")
     items = feed.build_activity(log=log, emails=emails, reviews=reviews, apps=apps, limit=limit)
+    for event in items:  # already in order of time, not of id
+        event["id"] = public_ids.public_key(event["id"], person.id)
     return {"items": items, "next_before": items[-1]["at"] if len(items) == limit else None}

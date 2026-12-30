@@ -3,7 +3,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import gmail, gmail_link, logs, review
+from .. import gmail, gmail_link, logs, public_ids, review
 from ..auth import require_user
 from ..config import get_settings
 from ..db import user_db
@@ -47,7 +47,7 @@ def open_items(client) -> list[dict[str, Any]]:
 
 @router.get("")
 def list_review(person: Person = Depends(require_user)) -> dict[str, Any]:
-    items = open_items(user_db(person))
+    items = [{**i, "id": public_ids.public(public_ids.REVIEW, person.id, i["id"])} for i in open_items(user_db(person))]
     counts: dict[str, int] = {}
     groups = dict.fromkeys(review.GROUPS, 0)
     for i in items:
@@ -71,7 +71,10 @@ class Bulk(BaseModel):
 @router.post("/bulk")
 def bulk_resolve(body: Bulk, person: Person = Depends(require_user)) -> dict[str, Any]:
     """Create the complete drafts, or dismiss, several items at once. The answer says what happened to each."""
-    results = review.bulk(review.SupabaseReviewStore(user_db(person)), body.ids, body.action, today=today_local())
+    sent = {public_ids.raw(public_ids.REVIEW, person.id, i): i for i in body.ids}  # keeps the order, drops repeats
+    results = review.bulk(review.SupabaseReviewStore(user_db(person)), list(sent), body.action, today=today_local())
+    for r in results:
+        r["id"] = sent[r["id"]]
     done = sum(r["ok"] for r in results)
     return {"results": results, "done": done, "failed": len(results) - done}
 
@@ -98,7 +101,7 @@ def item_email(item_id: int, person: Person = Depends(require_user)) -> dict[str
     `gmail_connected` false: it was not asked."""
     client = user_db(person)
     store = review.SupabaseReviewStore(client)
-    item = store.get_item(item_id)
+    item = store.get_item(public_ids.raw(public_ids.REVIEW, person.id, item_id))
     if item is None:
         raise HTTPException(404, "Review item not found.")
     message_id = item_message_id(item)
@@ -129,10 +132,10 @@ def resolve_item(item_id: int, body: Resolve, person: Person = Depends(require_u
         application.setdefault("date_applied", today)
         application.setdefault("last_update_date", application["date_applied"])
     try:
-        out = review.resolve(review.SupabaseReviewStore(client), item_id, body.action,
-                             app_code=body.app_code, application=application)
+        out = review.resolve(review.SupabaseReviewStore(client), public_ids.raw(public_ids.REVIEW, person.id, item_id),
+                             body.action, app_code=body.app_code, application=application)
     except review.ReviewError as e:
         raise HTTPException(e.status, str(e)) from e
     if out["application"]:
         out["application"] = computed_after_write(client, out["application"])
-    return out
+    return {**out, "item_id": item_id}
