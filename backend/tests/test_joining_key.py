@@ -287,6 +287,23 @@ def test_a_key_withdrawn_at_google_later_gets_a_calm_word(ai_world, state):
     assert not unsure(tab) and len(asked_with(w, NEW)) == 6
 
 
+@pytest.mark.parametrize("state", ["wrong", "used_up"])
+def test_what_google_says_of_the_old_key_is_not_held_against_the_new_one(ai_world, state):
+    """The old key is replaced while a call with it is under way, and that call is refused."""
+    w = ai_world
+    tab = newcomer(w, ANA)
+    save_key(w, tab, ANAS)
+    unclear_mails(w, ANA, 1)
+    w.google.ai_keys[ANAS] = state
+    hold = w.google.hold("gemini", nth=1, who=ANA.email)
+    w.start(tab)
+    hold.wait()
+    save_key(w, tab.again(), NEW)
+    hold.release()
+    w.finish(tab)
+    assert ai_key(tab)["state"] == "ok" and ai_key(tab)["last4"] == NEW[-4:]
+
+
 def test_a_word_about_a_key_does_not_bring_it_back(ai_world, monkeypatch):
     """Google refuses the key, and in the very moment in which that is written down the row goes (another process of the server, a deleted account)."""
     w = ai_world
