@@ -91,3 +91,11 @@ def test_also_in_a_first_import_and_when_it_is_read_again(w):
         assert tab.call("POST", "/import", json={"days": 60}).status_code == 202
         w.finish(tab)
         assert not rows_naming(w, *HIDDEN) and len(w.place.rows("emails", user_id=ANA.id)) == 2
+
+
+def test_what_the_import_found_does_not_count_private_mail(w):
+    """The last step says how much was found about jobs: what somebody writes to an aunt is not that."""
+    tab = newcomer(w, ANA)
+    w.deliver(ANA, private(ANA, 1, w), private(ANA, 2, w, subject="Fwd: Peppercorn"))
+    sync(w, tab)
+    assert len(w.place.rows("emails", user_id=ANA.id)) == 2 and tab.get("/welcome")["found"] == {"applications": 0, "mails": 0, "questions": 0}
