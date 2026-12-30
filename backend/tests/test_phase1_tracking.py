@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from phase1_support import FIX, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, substitute, tracked, unchanged
+from phase1_support import FIX, OWNER, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, substitute, tracked, unchanged
 
 from app import actions, config, db as dbmod, feed, gmail, logic
 from app.logic import is_ghosted
@@ -60,7 +60,7 @@ class Site:
 
 @pytest.fixture
 def site(monkeypatch):
-    for k, v in {"AUTH_DISABLED": "true", "FRONTEND_URL": "http://localhost:3000", "GHOSTED_AFTER_DAYS": "21", "FOLLOW_UP_AFTER_DAYS": "7"}.items():
+    for k, v in {"AUTH_DISABLED": "true", "ALLOWED_EMAIL": OWNER, "FRONTEND_URL": "http://localhost:3000", "GHOSTED_AFTER_DAYS": "21", "FOLLOW_UP_AFTER_DAYS": "7"}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("DEMO_MODE", raising=False)
     config.get_settings.cache_clear()
@@ -439,7 +439,7 @@ def test_a_draft_from_a_rejection_is_created_as_rejected(site):
 
 def connect_gmail(db):
     """A stored token: without one there is no attempt to read from Gmail. (What it says does not matter: the credentials are faked.)"""
-    db.table("sync_state").upsert({"key": "gmail_refresh_token", "value": {"v": 1, "ciphertext": "x"}}).execute()
+    db.mine.table("sync_state").upsert({"key": "gmail_refresh_token", "value": {"v": 1, "ciphertext": "x"}}).execute()
 
 
 def test_the_email_beside_the_form_comes_from_gmail_and_is_never_stored(site, monkeypatch):

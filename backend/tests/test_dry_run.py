@@ -23,7 +23,7 @@ def about(name, company, role, day="2026-12-09"):
 def preview(apps, mails):
     """One replay over `mails`; returns the printed repair preview, the store and the database."""
     db = MemDB(apps)
-    store = DryRunStore(db, replay=True, assume_cleaned=False)
+    store = DryRunStore(db.mine, replay=True, assume_cleaned=False)
     source = Recording(Mailbox(mails))
     events = list(sync.run_sync(store, source, own_address="me@example.com", now=NOW))
     assert events[-1]["type"] == "done" and not [e for e in events if e["type"] == "warning"], events
@@ -44,7 +44,7 @@ def test_every_write_of_the_real_store_is_replaced():
 
 
 def test_the_client_it_holds_can_only_select():
-    store = DryRunStore(MemDB(), replay=False, assume_cleaned=False)
+    store = DryRunStore(MemDB().mine, replay=False, assume_cleaned=False)
     assert isinstance(store.c, ReadOnly)
     table = store.c.table("applications")
     for write in ("insert", "update", "upsert", "delete"):
@@ -103,7 +103,7 @@ def test_a_later_confirmation_stored_on_an_application_is_proposed_as_another_on
               "summary_source": "rules", "classification": "Application Confirmation", "confidence": 0.9, "summary": None}
     db = MemDB(apps)
     db.tables["emails"].append(db_row)
-    store = DryRunStore(db, replay=True, assume_cleaned=False)
+    store = DryRunStore(db.mine, replay=True, assume_cleaned=False)
     first = about("li_sent_1", "Palm Circuit", "AI Engineer", day="2026-11-12")
     source = Recording(Mailbox([
         fixture_msg(first, "first", thread="t-first", at="2026-11-12T09:00:00+00:00"),
@@ -135,7 +135,7 @@ def test_a_second_opening_stored_on_the_first_is_proposed_to_move():
     db = MemDB([tracked(1, "Umber Works", "Tidal Data Engineer", applied="2026-12-09", threads=["t"])])
     db.tables["emails"] += [{"gmail_message_id": m.id, "gmail_thread_id": "t", "app_code": "APP-001", "direction": "in"}
                             for m, _ in mails]
-    store = DryRunStore(db, replay=True, assume_cleaned=False)
+    store = DryRunStore(db.mine, replay=True, assume_cleaned=False)
     source = Recording(Mailbox(mails))
     list(sync.run_sync(store, source, own_address="me@example.com", now=NOW))
     said: list[str] = []

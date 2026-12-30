@@ -405,7 +405,7 @@ def test_one_item_when_the_run_is_cut_short_anywhere(start):
         db = MemDB(START[start])
         db.kill_after = n
         with pytest.raises(Killed):
-            list(sync.run_sync(sync.SupabaseStore(db), Mailbox(one_job()), own_address="me@example.com", now=NOW))
+            list(sync.run_sync(sync.SupabaseStore(db.mine), Mailbox(one_job()), own_address="me@example.com", now=NOW))
         db.kill_after = None
         run_sync(db, one_job())
         check_one_item(db)
@@ -487,7 +487,7 @@ def test_resolving_the_item_covers_every_related_mail(how):
     db = MemDB([tracked(1, "Umber Works", "Payroll Accountant", applied="2026-12-07")])  # the first sync starts on that day
     run_sync(db, one_job()[1:])  # no acknowledgement: the job is not tracked
     check_one_item(db)
-    item, store = db.open_reviews[0], review.SupabaseReviewStore(db)
+    item, store = db.open_reviews[0], review.SupabaseReviewStore(db.mine)
     if how == "create":
         done = review.resolve(store, item["id"], "approve", application=review.application_from_draft(item, date(2026, 12, 10)))
     elif how == "attach":
@@ -507,7 +507,7 @@ def test_what_was_dismissed_does_not_return(start):
     db = MemDB(START[start])
     run_sync(db, one_job())
     check_one_item(db)
-    review.resolve(review.SupabaseReviewStore(db), db.open_reviews[0]["id"], "dismiss")
+    review.resolve(review.SupabaseReviewStore(db.mine), db.open_reviews[0]["id"], "dismiss")
     for _ in range(2):
         run_sync(db, one_job())
         assert not db.open_reviews
@@ -517,7 +517,7 @@ def test_a_new_reminder_after_the_item_was_dismissed_asks_again():
     db = MemDB(START["tracked"])
     run_sync(db, one_job()[:3], now=soon_after(one_job()[2]))
     assert len(db.open_reviews) == 1, about_the_job(db)
-    review.resolve(review.SupabaseReviewStore(db), db.open_reviews[0]["id"], "dismiss")
+    review.resolve(review.SupabaseReviewStore(db.mine), db.open_reviews[0]["id"], "dismiss")
     run_sync(db, one_job()[:4])
     assert len(db.open_reviews) == 1 and "inv" not in related_ids(db.open_reviews[0])
 
@@ -627,7 +627,7 @@ def test_an_acknowledgement_after_a_rejection_is_not_filed_silently_on_the_old_a
 def test_creating_every_draft_of_one_unconfirmed_job_adds_it_once():
     db = MemDB()
     run_sync(db, [confirmed("Umber Works", "Data Engineer", "m1", auth="fail"), confirmed("Umber Works", "Data Engineer", "m2", auth="fail", at="2026-12-09T11:00:00Z")])
-    review.bulk(review.SupabaseReviewStore(db), [r["id"] for r in db.open_reviews], "create", today=date(2026, 12, 10))
+    review.bulk(review.SupabaseReviewStore(db.mine), [r["id"] for r in db.open_reviews], "create", today=date(2026, 12, 10))
     assert len(db.apps) == 1 and not created_twice(db, [])
 
 
@@ -705,7 +705,7 @@ def test_a_run_cut_short_leaves_no_question_about_an_application_that_exists(nam
         db = MemDB()
         db.kill_after = n
         with pytest.raises(Killed):
-            list(sync.run_sync(sync.SupabaseStore(db), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
+            list(sync.run_sync(sync.SupabaseStore(db.mine), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
         db.kill_after = None
         run_sync(db, copy.deepcopy(box))
         if (len(db.apps), len(db.open_reviews)) != (len(clean.apps), len(clean.open_reviews)):

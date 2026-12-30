@@ -15,9 +15,9 @@ pauses = pytest.mark.parametrize("days", [3, 92], ids=["3 days", "3 months"])
 
 
 def lasting(w):
-    """Everything a further sync could change: all but its own cursor, and when it last wrote down the same thing."""
-    tables = w.db.everything()
-    tables["sync_state"] = [(r["key"], r["value"]) for r in tables["sync_state"] if r["key"] not in (CURSOR, "last_history_id", "auth_sessions", "oauth_pending")]
+    """Everything a further sync could change: all but its own cursor, and when it last wrote down the same thing. (Not who is signed in.)"""
+    tables = {t: rows for t, rows in w.db.everything().items() if t not in ("users", "sessions", "sign_ins")}
+    tables["sync_state"] = [(r["key"], r["value"]) for r in tables["sync_state"] if r["key"] not in (CURSOR, "last_history_id")]
     return tables
 
 

@@ -85,7 +85,7 @@ def by_ref(db):
 
 
 def bulk_create(db):
-    return review.bulk(review.SupabaseReviewStore(db), [r["id"] for r in db.open_reviews], "create", today=date(2026, 12, 10))
+    return review.bulk(review.SupabaseReviewStore(db.mine), [r["id"] for r in db.open_reviews], "create", today=date(2026, 12, 10))
 
 
 # ---- reading the number ----------------------------------------------------------------------------------------------------------

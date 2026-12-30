@@ -10,6 +10,7 @@ from disconnect_support import (
     AWAY, CAUGHT_UP, CONNECTION, CURSOR, ERROR, OWNER, TOKEN, Hold, four_mails, hours_ago, mail, mail_results, results_after, tracked_two, until,
     logged, unsure, world, writes, writes_state,  # noqa: F401
 )
+from people_db import OWNER_ID
 
 from app import gmail, sync
 
@@ -167,7 +168,7 @@ def test_the_sync_is_over_when_the_disconnect_is_answered(world):  # noqa: F811
 
     def disconnect():
         out["r"] = tab.post("/gmail/disconnect")
-        out["running"] = sync.is_running()
+        out["running"] = sync.is_running(OWNER_ID)
 
     t = threading.Thread(target=disconnect)
     t.start()

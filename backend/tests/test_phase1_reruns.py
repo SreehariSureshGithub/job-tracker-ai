@@ -3,6 +3,7 @@ two writes, then run again, ends exactly where an uninterrupted sync does: nothi
 import copy
 
 import pytest
+from people_db import OWNER_ID
 from phase1_support import (
     FIX, KEY, NOW, Killed, Mailbox, MemDB, counting_ai, created_twice, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, stated, substitute, tracked,
 )
@@ -93,7 +94,7 @@ def test_a_dismissed_question_does_not_come_back():
     run_sync(db, box)
     assert len(db.open_reviews) == 6
     for r in list(db.open_reviews):
-        review.resolve(review.SupabaseReviewStore(db), r["id"], "dismiss")
+        review.resolve(review.SupabaseReviewStore(db.mine), r["id"], "dismiss")
     db.tables["sync_state"] = []
     run_sync(db, box)
     assert db.open_reviews == [] and db.apps == {}
@@ -148,7 +149,7 @@ def test_five_questions_from_one_mail_cut_off_after_n_of_them_are_five_in_the_en
 
     db.before_write = before_write
     try:
-        list(sync.run_sync(sync.SupabaseStore(db), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
+        list(sync.run_sync(sync.SupabaseStore(db.mine), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
     except Killed:
         pass
     db.before_write = real
@@ -178,8 +179,8 @@ def test_a_sync_killed_between_any_two_writes_is_finished_by_the_next_one():
         db = MemDB(apps())
         db.kill_after = n
         with pytest.raises(Killed):
-            list(sync.run_sync(sync.SupabaseStore(db), Mailbox(mails()), own_address="me@example.com", now=NOW))
-        assert not sync.is_running()  # the lock is released, or no sync would ever run again
+            list(sync.run_sync(sync.SupabaseStore(db.mine), Mailbox(mails()), own_address="me@example.com", now=NOW))
+        assert not sync.is_running(OWNER_ID)  # the lock is released, or no sync would ever run again
         db.kill_after = None
         run_sync(db, mails())
         got = state(db)
@@ -210,7 +211,7 @@ def test_a_summary_of_five_jobs_cut_off_after_n_of_them_never_loses_or_repeats_o
 
     db.before_write = before_write
     with pytest.raises(Killed):
-        list(sync.run_sync(sync.SupabaseStore(db), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
+        list(sync.run_sync(sync.SupabaseStore(db.mine), Mailbox(copy.deepcopy(box)), own_address="me@example.com", now=NOW))
     db.before_write = real
     run_sync(db, box)
     want = sorted((j["company"], j["role"]) for j in FIX["naukri_summary_15"]["expected"]["jobs"])

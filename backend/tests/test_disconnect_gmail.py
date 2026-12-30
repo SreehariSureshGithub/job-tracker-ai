@@ -295,13 +295,13 @@ def test_a_record_that_says_disconnected_wins_over_a_token(world):  # noqa: F811
     assert world.gmail()["state"] == "disconnected"
     assert world.post("/sync", status=202)["started"] is False
     with pytest.raises(gmail.NotConnected):
-        gmail.get_credentials(world.db, config.get_settings())
+        gmail.get_credentials(world.db.mine, config.get_settings())
     assert issubclass(gmail.NotConnected, gmail.ReconnectRequired) and world.google.calls == []
 
 
 def test_without_a_token_there_are_no_credentials(world):  # noqa: F811
     with pytest.raises(gmail.NotConnected):
-        gmail.get_credentials(world.db, config.get_settings())
+        gmail.get_credentials(world.db.mine, config.get_settings())
 
 
 # ---- every page works ------------------------------------------------------------------------------------------------
@@ -348,7 +348,7 @@ def test_the_pages_writes_work_while_disconnected(world):  # noqa: F811
     assert world.post(f"/review/{item['id']}/resolve", {"action": "reassign", "app_code": "APP-002"})["app_code"] == "APP-002"
     drafts = [{"type": "new_application", "status": "open", "app_code": None, "gmail_message_id": None, "reason": "Not on your list.", "resolved_at": None,
                "payload": {"draft": {"company": c, "role": "Analyst", "platform": "Indeed", "date_applied": "2026-12-20"}}} for c in ("Lark Field", "Moss End")]
-    ids = [world.db.table("review_items").insert(d).execute().data[0]["id"] for d in drafts]
+    ids = [world.db.mine.table("review_items").insert(d).execute().data[0]["id"] for d in drafts]
     assert world.post("/review/bulk", {"ids": ids[:1], "action": "create"})["done"] == 1
     assert world.post("/review/bulk", {"ids": ids[1:], "action": "dismiss"})["done"] == 1
     assert "Lark Field" in {a["company"] for a in world.db.apps.values()} and world.db.open_reviews == []

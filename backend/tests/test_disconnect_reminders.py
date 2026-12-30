@@ -128,7 +128,7 @@ def test_an_old_application_added_during_the_pause_is_judged_as_of_that_day(worl
 
 def test_the_answer_of_a_review_action_pauses_too(world):  # noqa: F811
     paused(world)
-    item = world.db.table("review_items").insert({"type": "unmatched_email", "app_code": ANSWERED, "payload": {"group": "answer"},
+    item = world.db.mine.table("review_items").insert({"type": "unmatched_email", "app_code": ANSWERED, "payload": {"group": "answer"},
                                                   "reason": "They asked you something."}).execute().data[0]
     world.later(days=60)
     out = world.post(f"/review/{item['id']}/resolve", {"action": "approve"})

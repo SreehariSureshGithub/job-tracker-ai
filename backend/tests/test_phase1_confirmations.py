@@ -107,7 +107,7 @@ PLATFORM = {"indeed": "Indeed", "naukrigulf": "Naukrigulf"}
 def end(kind, before, *, last_sync=None):
     db = MemDB(before)
     if last_sync:
-        sync.SupabaseStore(db).set_state(sync.KEY_LAST_SYNC, {"at": last_sync})
+        sync.SupabaseStore(db.mine).set_state(sync.KEY_LAST_SYNC, {"at": last_sync})
     run_sync(db, [fixture_msg(CONFIRMATIONS[kind], "m1")])
     return db, endings(db, "m1", before)
 

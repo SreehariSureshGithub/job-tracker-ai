@@ -76,7 +76,7 @@ def named(item):
 
 
 def create_all(db, ids=None):
-    return review.bulk(review.SupabaseReviewStore(db), ids or [r["id"] for r in db.open_reviews], "create", today=date(2026, 12, 10))
+    return review.bulk(review.SupabaseReviewStore(db.mine), ids or [r["id"] for r in db.open_reviews], "create", today=date(2026, 12, 10))
 
 
 # ---- the pure function -------------------------------------------------------------------------------------------------------

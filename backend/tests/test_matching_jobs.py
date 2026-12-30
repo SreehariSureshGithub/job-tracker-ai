@@ -339,7 +339,7 @@ def test_a_cv_sent_while_the_question_is_open_is_asked_not_added():
 def test_ticking_a_draft_with_another_number_does_not_attach_it_to_the_one_with_the_same_name():
     db = MemDB([tracked(1, "Umber Works", ROLE, job_ref="REQ-48213", applied="2026-12-08")])
     other = {"company": "Umber Works", "role": ROLE, "platform": "LinkedIn", "job_ref": "REQ-99001", "date_applied": "2026-12-09"}
-    assert review._already_listed(review.SupabaseReviewStore(db), other) is None
+    assert review._already_listed(review.SupabaseReviewStore(db.mine), other) is None
 
 
 @pytest.mark.parametrize("company,role,said", [("Lantern Bay", "Tidal Data Engineer", True), ("Lantern Bay", "Senior Tidal Data Engineer", False),
@@ -385,7 +385,7 @@ def test_a_persons_reply_on_the_first_thread_is_asked_while_the_question_is_open
 
 def test_the_preview_proposes_no_status_while_the_question_is_open():
     db = MemDB(applied_again())
-    store = DryRunStore(db, replay=True, assume_cleaned=False)
+    store = DryRunStore(db.mine, replay=True, assume_cleaned=False)
     source = Recording(Mailbox([the_second(), oracle("Quill Harbor", ROLE, None, "m", "rejection", at="2026-12-08T12:00:00Z")]))
     list(sync.run_sync(store, source, own_address="me@example.com", now=NOW))
     said: list[str] = []

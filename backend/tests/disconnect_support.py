@@ -33,7 +33,8 @@ from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
 from google.oauth2 import id_token
 from googleapiclient.errors import HttpError
-from phase1_support import FIX, MemDB, _Query, _refuse, tracked
+from people_db import OWNER_ID, PeopleQuery, refuse
+from phase1_support import FIX, OWNER, MemDB, tracked
 from test_sync import gmail_verdict
 
 import app
@@ -42,7 +43,6 @@ from app import db as dbmod
 from app.ai_limiter import Limiter as AiLimiter
 from app.ratelimit import Limiter
 
-OWNER = "alex.morgan@mail.example"
 STRANGER = "someone.else@mail.example"
 FRONT = "http://localhost:3000"
 SESSION_SECRET = "Zq8v-3kLp_9TrW2xYbN7cM4dHs6Gf1Ja0EuRiOoPtQwV"
@@ -53,7 +53,6 @@ IDENTITY = {"openid", "https://www.googleapis.com/auth/userinfo.email", "https:/
 
 TOKEN, CONNECTION, CAUGHT_UP = "gmail_refresh_token", "gmail_connection", "gmail_caught_up"
 CURSOR, ERROR, AWAY = "last_sync_at", "last_sync_error", "away_digest"
-TABLES = ("applications", "emails", "review_items", "activity_log", "ai_usage", "sync_state")
 
 DUBAI = ZoneInfo("Asia/Dubai")
 DAY0 = datetime(2026, 12, 29, 8, 0, tzinfo=timezone.utc)  # a Tuesday, noon in Dubai
@@ -97,7 +96,7 @@ class Clock:
         return self.now.astimezone(DUBAI).date().isoformat()
 
     def install(self, mp):
-        """Every module of the app reads this clock through its own name `datetime`."""
+        """Every module of the app, and the database in memory, reads this clock through its own name `datetime`."""
         clock = self
 
         class _Any(type):
@@ -110,14 +109,14 @@ class Clock:
                 return clock.now.astimezone(tz) if tz else clock.now.replace(tzinfo=None)
 
         for name, module in list(sys.modules.items()):
-            if name.startswith("app.") and getattr(module, "datetime", None) is _real_datetime:
+            if (name.startswith("app.") or name == "people_db") and getattr(module, "datetime", None) is _real_datetime:
                 mp.setattr(module, "datetime", Frozen)
 
 
 # ---- the database ----------------------------------------------------------------------------------------------------
 
 
-class _Watched(_Query):
+class _Watched(PeopleQuery):
     def execute(self):
         write = self.op != "select"
         st = SimpleNamespace(table=self.name, op=self.op, payload=copy.deepcopy(self.payload), cols=self.cols, count=self.count_mode)
@@ -158,7 +157,7 @@ class WatchedDB(MemDB):
 
     def pass_by(self, when, st):
         if when == "before" and any(match(st) for match in self._refusals):
-            _refuse("refused by the test", "57014")
+            refuse("refused by the test", "57014")
         for h in list(self._holds):
             if h["when"] == when and h["match"](st):
                 h["left"] -= 1
@@ -190,7 +189,7 @@ class WatchedDB(MemDB):
     def put_state(self, key, value):
         with self.lock:
             self.tables["sync_state"] = [r for r in self.tables["sync_state"] if r["key"] != key]
-            self.tables["sync_state"].append({"key": key, "value": copy.deepcopy(value), "updated_at": "2026-12-01T00:00:00+00:00"})
+            self.tables["sync_state"].append({"user_id": OWNER_ID, "key": key, "value": copy.deepcopy(value), "updated_at": "2026-12-01T00:00:00+00:00"})
 
     def drop_state(self, key):
         self.tables["sync_state"] = [r for r in self.tables["sync_state"] if r["key"] != key]
@@ -519,7 +518,7 @@ def results_after(apps, mails, clock):
     db, google = WatchedDB(apps), Google(clock)
     google.add(*mails)
     creds = SimpleNamespace(token=google.issue(OWNER, "access"))
-    events = list(sync.run_sync(sync.SupabaseStore(db), gmail.GmailSource(google.build("gmail", "v1", creds)), own_address=OWNER, now=clock.now))
+    events = list(sync.run_sync(sync.SupabaseStore(db.mine), gmail.GmailSource(google.build("gmail", "v1", creds)), own_address=OWNER, now=clock.now))
     assert events[-1]["type"] == "done" and not events[-1]["summary"]["errors"], events[-1]
     return mail_results(db.tables)
 
@@ -594,12 +593,11 @@ class World:
         self.join_sync()
         self._tab.__exit__(None, None, None)
         config.get_settings.cache_clear()
-        assert not sync.is_running(), "a sync outlived its test"
+        assert not sync.is_running(OWNER_ID), "a sync outlived its test"
 
     # -- what the tracker holds when a test begins
     def fill(self, *apps):
-        self.db.tables["applications"] = copy.deepcopy(list(apps))
-        self.db.app_seq = max([int(a["app_code"].split("-")[1]) for a in apps] or [0])
+        self.db.fill(apps)
         return self
 
     # -- signing in and connecting
@@ -698,7 +696,7 @@ class World:
     # -- syncing
     @staticmethod
     def sync_threads():
-        return [t for t in threading.enumerate() if t.name.startswith("sync-")]
+        return [t for t in threading.enumerate() if t.name == "sync"]
 
     def join_sync(self):
         for t in self.sync_threads():
@@ -733,7 +731,7 @@ class World:
         self.mp.setenv("GEMINI_RPM_LIMIT", str(rpm))
         config.get_settings.cache_clear()
         limiter = AiLimiter(rpm, 200, clock=lambda: self.clock.now.timestamp())
-        self.mp.setattr(ai, "_limiter", limiter)
+        ai._limiters[OWNER_ID] = limiter
         self.mp.setitem(ai.AiService.__init__.__kwdefaults__, "sleep", lambda s: time.sleep(0.01))
         return limiter
 

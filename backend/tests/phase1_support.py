@@ -1,8 +1,8 @@
 """Shared by tests/test_phase1_*.py: the anonymised answer key, an in-memory database, a fake mailbox and a counting AI.
 
-The database is the REAL `sync.SupabaseStore` over an in-memory Supabase client, not a hand-written fake store, so these
-tests do not depend on what the store's methods are called. On top of the demo's client it enforces the constraints of
-the live schema (checks, NOT NULL, foreign keys), counts writes, and can "kill the process" after any one of them.
+The database is the REAL `sync.SupabaseStore` over the REAL `UserDB` of the owner over an in-memory Supabase client, not a hand-written fake
+store, so these tests do not depend on what the store's methods are called. The client (people_db.py) enforces the constraints of the live
+schema (checks, NOT NULL, foreign keys, whose row it is), counts writes, and can "kill the process" after any one of them.
 """
 import copy
 import html as html_lib
@@ -11,15 +11,15 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from postgrest.exceptions import APIError
+from people_db import OWNER_ID, PeopleDB, email_key
 from test_ai import FakeClient, service
 from test_sync import FakeSource, gmail_verdict
 
 from app import sync
-from app.constants import PLATFORMS, STATUSES
-from app.demo.store import DemoDB, Query
 from app.gmail import MailBody, MailMeta
+from app.user_db import UserDB
 
+OWNER = "alex.morgan@mail.example"  # who signs in; ALLOWED_EMAIL
 ME = "Alex Morgan <me@example.com>"
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)  # a Thursday
 MAIL_AT = "2026-12-09T09:00:00+00:00"
@@ -196,93 +196,35 @@ class Killed(BaseException):
     """The process dies here. A BaseException, so no `except Exception` in the sync can carry on after it."""
 
 
-_CHECKS = {
-    "applications": {"platform": set(PLATFORMS), "status": set(STATUSES), "updated_by": {"claude", "app", "user"}},
-    "emails": {"classification": {"Rejection", "Interview", "Assessment", "Recruiter Reply", "Auto-ack", "Application Confirmation",
-                                  "Irrelevant", "Unknown", None},
-               "summary_source": {"ai", "rules", "pending"}, "direction": {"in", "out", None}},
-    "review_items": {"type": {"unmatched_email", "blocked_status_change", "conflict", "new_application"},
-                     "status": {"open", "approved", "dismissed", "reassigned"}},
-}
-_NOT_NULL = {"applications": ("date_applied", "company", "role", "last_update_date", "gmail_thread_ids"),
-             "emails": ("gmail_message_id", "gmail_thread_id"), "review_items": ("payload",)}
-_FOREIGN = {"emails": {"app_code": ("applications", "app_code")},
-            "review_items": {"app_code": ("applications", "app_code"), "gmail_message_id": ("emails", "gmail_message_id")}}
+def owner_row(**over):
+    """The owner's row of `users`, as the first database step leaves it: no Google id until the next sign-in."""
+    return {"id": OWNER_ID, "email": OWNER, "email_key": email_key(OWNER), "google_id": None, "name": None, "picture": None, "role": "owner",
+            "status": "active", "time_zone": "Asia/Dubai", "created_at": "2026-11-01T00:00:00+00:00", "joined_at": None, "last_sign_in_at": None, **over}
 
 
-def _refuse(message, code):
-    raise APIError({"message": message, "code": code})
+class MemDB(PeopleDB):
+    """The database with accounts (people_db.py) and one person in it, the owner. The rows a test puts in by hand are the owner's."""
 
-
-class _Query(Query):
-    def contains(self, col, val):
-        def ok(r):
-            have = r.get(col)
-            if isinstance(val, dict):
-                return isinstance(have, dict) and all(have.get(k) == v for k, v in val.items())
-            return set(val) <= set(have or [])
-
-        self.filters.append(ok)
-        return self
-
-    def overlaps(self, col, val):
-        self.filters.append(lambda r: bool(set(val) & set(r.get(col) or [])))
-        return self
-
-    def eq(self, col, val):
-        if "->>" in col:  # a key inside a jsonb column
-            base, key = col.split("->>")
-            self.filters.append(lambda r: str((r.get(base) or {}).get(key)) == str(val))
-            return self
-        return super().eq(col, val)
-
-    def execute(self):
-        if self.op != "select":
-            self.db.before_write(self.name)
-        backup = copy.deepcopy(self.db.tables) if self.op != "select" else None
-        try:
-            res = super().execute()
-            if self.op != "select":
-                for row in self.db.tables[self.name]:
-                    self._check(row)
-        except APIError:
-            if backup is not None:  # a refused statement changes nothing
-                self.db.tables = backup
-            raise
-        return res
-
-    def _check(self, row):
-        json.dumps(row)  # what is not JSON cannot be sent to PostgREST at all
-        for col, allowed in _CHECKS.get(self.name, {}).items():
-            if row.get(col) not in allowed:
-                _refuse(f"{self.name}.{col} = {row.get(col)!r} violates its check constraint", "23514")
-        for col in _NOT_NULL.get(self.name, ()):
-            if row.get(col) is None:
-                _refuse(f"null value in {self.name}.{col}", "23502")
-        if self.name == "review_items" and (row["status"] == "open") != (row.get("resolved_at") is None):
-            _refuse("review_items_resolved_consistent", "23514")
-        for col, (table, key) in _FOREIGN.get(self.name, {}).items():
-            if row.get(col) is not None and not any(r[key] == row[col] for r in self.db.tables[table]):
-                _refuse(f"{self.name}.{col} = {row[col]!r} is not in {table}", "23503")
-
-
-class MemDB(DemoDB):
     def __init__(self, apps=()):
-        rows = [copy.deepcopy(a) for a in apps]
-        seq = max([int(a["app_code"].split("-")[1]) for a in rows] or [0])
-        super().__init__({t: [] for t in ("applications", "emails", "review_items", "activity_log", "ai_usage", "sync_state")}, seq, {})
-        self.tables["applications"] = rows
-        self.writes = 0
+        super().__init__(default_user=OWNER_ID)
+        self.tables["users"] = [owner_row()]
         self.kill_after = None  # die instead of making write number kill_after + 1
+        self.fill(apps)
 
-    def table(self, name):
-        super().table(name)  # unknown table: the usual error
-        return _Query(self, name)
+    def fill(self, apps):
+        """These are the applications, and the next new one gets the number after the highest."""
+        self.tables["applications"] = [copy.deepcopy(a) for a in apps]
+        self.counter(OWNER_ID)["last_number"] = max([int(a["app_code"].split("-")[1]) for a in apps] or [0])
+
+    @property
+    def mine(self):
+        """What the app works with: the owner's view of it."""
+        return UserDB(self, OWNER_ID)
 
     def before_write(self, table):
         if self.kill_after is not None and self.writes >= self.kill_after:
             raise Killed(f"killed before write {self.writes + 1} ({table})")
-        self.writes += 1
+        super().before_write(table)
 
     # -- reading it back
     @property
@@ -427,7 +369,7 @@ def run_sync(db, mails, *, ai=None, now=NOW):
     application that was already there: that must hold after every sync of every test."""
     before = list(db.apps)
     source = mails if isinstance(mails, Mailbox) else Mailbox(mails)
-    events = list(sync.run_sync(sync.SupabaseStore(db), source, own_address="me@example.com", now=now, ai=ai))
+    events = list(sync.run_sync(sync.SupabaseStore(db.mine), source, own_address="me@example.com", now=now, ai=ai))
     assert events[-1]["type"] == "done", events[-1]
     assert not [e for e in events if e["type"] == "warning"], events
     assert not created_twice(db, before)

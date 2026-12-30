@@ -58,7 +58,7 @@ def test_a_rejection_after_a_waiting_receipt_adds_one_application_whichever_is_a
     run_sync(db, [msg("no", HR, "Your application", REJECTED, at="2026-12-10T08:00:00Z")])
     drafts = {mid: items_for(db, mid)[0] for mid in ("ack", "no")}
     assert draft_of(drafts["no"])["status"] == "Rejected" and draft_of(drafts["no"])["date_applied"] == "2026-12-01"
-    store = review.SupabaseReviewStore(db)
+    store = review.SupabaseReviewStore(db.mine)
     second = "no" if first == "ack" else "ack"
     for mid in (first, second):
         assert review.bulk(store, [drafts[mid]["id"]], "create", today=date(2026, 12, 10))[0]["ok"]
