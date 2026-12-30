@@ -408,7 +408,7 @@ def test_a_member_never_reaches_gemini_whatever_they_call(busy, keys):
             tab = busy.enter(p)
             for route, make in CASES.items():
                 case = make(busy)
-                if case.door != "person" or route in ("POST /gmail/disconnect",):
+                if case.door != "person" or route in ("POST /gmail/disconnect", "POST /ai/key", "POST /account/delete"):
                     continue
                 for call in case.own:
                     send(tab, route.split()[0], call)

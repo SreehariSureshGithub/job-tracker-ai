@@ -9,9 +9,10 @@ import pytest
 from fastapi.routing import iter_route_contexts
 
 import recorded
-from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, NOBODY, UNINVITED, assert_nothing_of, code, letter, mail_id, seen_by, three, w  # noqa: F401
+from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, NOBODY, UNINVITED, Accounts, Memory, assert_nothing_of, code, letter, mail_id, seen_by, three, w  # noqa: F401
 from disconnect_support import forged_cookie
 from people_db import shown
+from joining_support import gemini_key
 from test_demo import demo, visitor  # noqa: F401
 
 OTHERS = (ALEX, ANA)
@@ -49,6 +50,39 @@ def his(w, item):
 def hers(w, item):
     """The number Ana's page shows for it: what she could send him, and what he could copy from her screen."""
     return item if w is _Any else shown(item, ANA.id)
+
+
+_consent = []
+
+
+def key_of(w, person):
+    """A key of this person's own, saved with the text as it reads now. The text's version is asked for once, in a world of its own."""
+    if w is _Any:
+        return None
+    if not _consent:
+        with pytest.MonkeyPatch.context() as mp:
+            other = Accounts(mp, Memory())
+            other.add_account(BEN)
+            _consent.append(other.enter(BEN).get("/ai/key")["consent"]["version"])
+            other.close()
+    return {"key": gemini_key(person.key), "agreed": True, "version": _consent[0]}
+
+
+def unsure_items(w):
+    """Ben's question and Ana's become questions about mail that could not be read."""
+    if w is not _Any:
+        for n in (BENS_ITEM, HER_ITEM):
+            w.place.change("review_items", {"id": n}, type="unsure_email")
+
+
+def say(item, kind):
+    return (f"/review/{item}/answer", {"kind": kind}, None)
+
+
+def answer_cases(w):
+    unsure_items(w)
+    return Case([say(his(w, BENS_ITEM), "interview")],
+                [(say(n, k), say(his(w, NO_ITEM), k)) for n in names_of_her_item(w) for k in ("received", "rejection", "interview", "test", "reply", "not_job")])
 
 
 def names_of_her_item(w):
@@ -122,6 +156,19 @@ CASES = {
     "GET /notifications": lambda _w: Case([("/notifications", None, None)]),
     "POST /notifications/read": lambda w: Case([("/notifications/read", {"ids": [f"review:{his(w, HER_ITEM)}", f"review:{hers(w, HER_ITEM)}", f"email:{mail_id(2)}"]}, None)]),
     "GET /activity": lambda _w: Case([("/activity", None, None), ("/activity", None, {"limit": 300})]),
+    "GET /welcome": lambda _w: Case([("/welcome", None, None)]),
+    "POST /welcome": lambda _w: Case([("/welcome", {"step": "import"}, None), ("/welcome", {"step": "finished"}, None)]),
+    "POST /import": lambda _w: Case([("/import", {"days": 30}, None)]),
+    "GET /ai/key": lambda _w: Case([("/ai/key", None, None)]),
+    "POST /ai/key": lambda w: Case([("/ai/key", key_of(w, BEN), None)]),
+    "POST /ai/key/remove": lambda _w: Case([("/ai/key/remove", None, None)]),
+    "POST /review/{}/answer": answer_cases,
+    "GET /account/export": lambda _w: Case([("/account/export", None, None)]),
+    # The last two take people away, so they stay the last ones.
+    "POST /people/{}/remove": lambda _w: Case([(f"/people/{ANA.id}/remove", {"confirm": ANA.email}, None)],
+                                              [((f"/people/{ANA.id}/remove", {"confirm": c}, None), (f"/people/{NOBODY}/remove", {"confirm": c}, None)) for c in ("", "x")],
+                                              door="owner"),
+    "POST /account/delete": lambda _w: Case([("/account/delete", {"confirm": BEN.email}, None)]),
 }
 
 
@@ -213,7 +260,7 @@ def test_what_he_does_to_his_own_leaves_hers_alone(three, route):
         for call in CASES[route](three).own:
             with recorded.since() as made:
                 r = send(ben, method, call)
-                three.finish(ben) if route == "POST /sync" else None
+                three.finish(ben) if route in ("POST /sync", "POST /import") else None
             assert r.status_code < 300, (call, r.status_code, r.text)
             assert_nothing_of(OTHERS, r)
             whose = {p for s in made if s.table in recorded.PERSONAL for p in s.people}
@@ -257,7 +304,8 @@ PAGES = [("/applications", {}), ("/applications", {"q": "globex"}), ("/applicati
          ("/applications/check-duplicates", {"company": "Globex", "role": f"Analyst {BEN.word}"}), (f"/applications/{code(1)}", {}),
          (f"/applications/{code(1)}/timeline", {}), (f"/applications/{code(2)}/timeline", {}), ("/stats/overview", {}), ("/stats/charts", {}), ("/stats/actions", {}),
          ("/stats/insight", {}), ("/review", {}), ("/review/count", {}), (f"/review/{BENS_ITEM}/email", {}), ("/notifications", {}), ("/activity", {}),
-         ("/activity", {"limit": 5}), ("/ai/usage", {}), ("/gmail/status", {}), ("/sync/status", {}), ("/auth/me", {})]
+         ("/activity", {"limit": 5}), ("/ai/usage", {}), ("/gmail/status", {}), ("/sync/status", {}), ("/auth/me", {}),
+         ("/welcome", {}), ("/ai/key", {})]
 
 
 def all_pages(tab):
@@ -358,11 +406,11 @@ OUTSIDERS = [signed_out, never_invited, blocked, not_joined, session_too_old, ma
 @pytest.mark.parametrize("who", OUTSIDERS, ids=lambda f: f.__name__)
 def test_outsiders_get_the_same_refusal_everywhere_and_change_nothing(three, who):
     furnish(three)
-    plain, tab = three.stranger(), who(three)
+    plain, tab, cases = three.stranger(), who(three), {route: make(three) for route, make in CASES.items()}
     before = three.everything()
     asked = len(three.google.calls)
     for route in CASES:
-        case = CASES[route](three)
+        case = cases[route]
         if case.door == "anybody":
             continue
         calls = [*case.own, *(c for pair in case.pairs for c in pair)]
@@ -453,11 +501,12 @@ def test_every_answer_says_it_must_not_be_stored(three):
         calls = [*case.own, *(c for pair in case.pairs for c in pair)] or [(route.split()[1], None, None)]
         for tab in (nobody, alex if case.door == "owner" else ben):
             for call in calls:
-                if route in ("POST /auth/logout", "GET /auth/login", "GET /auth/callback") and tab is not nobody:
+                if route in ("POST /auth/logout", "GET /auth/login", "GET /auth/callback", "POST /people/{}/remove", "POST /account/delete") and tab is not nobody:
                     continue
                 r = send(tab, method, call)
                 assert r.headers.get("cache-control") == "no-store", (route, r.status_code, r.headers.get("cache-control"))
         three.finish_all()
+    assert alex.call("POST", f"/people/{ANA.id}/remove", json={"confirm": ANA.email}).headers.get("cache-control") == "no-store"
     odd = [ben.call("GET", "/nothing/here"), ben.call("DELETE", "/applications"), ben.call("POST", "/applications", json={}),
            ben.call("POST", "/applications", content=b"x" * 70_000), ben.call("GET", "/applications", params={"limit": 0}),
            ben.call("POST", "/applications", json=NEW, headers={"Origin": "https://evil.example"})]
@@ -473,7 +522,7 @@ def test_the_demo_has_no_people_and_reaches_no_account(demo):  # noqa: F811
     from app import db
 
     there = routes_of(demo)
-    assert not [r for r in there if "/people" in r or r in ("PATCH /auth/me", "GET /auth/callback", "GET /auth/connect-gmail")]
+    assert not [r for r in there if any(word in r for word in ("/people", "/welcome", "/import", "/ai/key", "/account", "/answer")) or r in ("PATCH /auth/me", "GET /auth/callback", "GET /auth/connect-gmail")]
     c = visitor(demo)
     for method, path in (("GET", "/people"), ("POST", "/people"), ("POST", f"/people/{ANA.id}/block"), ("POST", f"/people/{ANA.id}/unblock")):
         assert c.request(method, path).status_code == 404

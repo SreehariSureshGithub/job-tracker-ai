@@ -15,6 +15,7 @@ their own in every text, so one person's trace in another's answer is found by l
 import atexit
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -580,8 +582,13 @@ def traces_of(person, text):
 
 
 def seen_by(response):
-    """Everything an answer says, headers included; the session cookie as the text it carries."""
-    out = [response.text, *(f"{k}: {v}" for k, v in response.headers.items())]
+    """Everything an answer says, headers included; the session cookie as the text it carries, a zip as the names and texts of its files."""
+    if response.content.startswith(b"PK"):
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            body = "\n".join(f"{n}\n{z.read(n).decode('utf-8-sig')}" for n in z.namelist())
+    else:
+        body = response.text
+    out = [body, *(f"{k}: {v}" for k, v in response.headers.items())]
     for v in response.headers.get_list("set-cookie"):
         m = re.match(r"jt_session=([^.;]+)", v)
         if m:
