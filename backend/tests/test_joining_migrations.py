@@ -86,6 +86,15 @@ def test_only_people_who_have_set_nothing_up_are_welcomed(make):  # noqa: F811
     assert db.insert("users", email="new.one@mail.example")["welcomed_at"] is None
 
 
+def test_an_owner_who_has_nothing_yet_is_not_welcomed_either(make):  # noqa: F811
+    db = make(filled=False)
+    db.run(STEP_1, owner=None)
+    db.run(STEP_2, owner=None)
+    db.join(ALEX, BEN, data=False)
+    db.run(STEP_3)
+    assert users(db)[ALEX.id]["welcomed_at"] and users(db)[BEN.id]["welcomed_at"] is None
+
+
 def test_step_3_on_an_empty_database(make):  # noqa: F811
     db = make(filled=False)
     for step in (STEP_1, STEP_2, STEP_3):
