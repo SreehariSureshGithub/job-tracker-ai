@@ -44,7 +44,7 @@ def raw(kind: str, user_id: str, public_id: int) -> int:
     """The row's id behind a number a browser sent. Any number is taken: one that was never sent gives an id that no
     row has, so it is looked up and not found like any other."""
     if not 0 <= public_id < LIMIT:
-        return -1 - public_id % LIMIT  # no row has a negative id, and the database can still hold this one
+        return -1 - public_id % (2**63 - 1)  # no row has a negative id, and the database can still hold this one
     key, left, right = _key(kind, user_id), public_id >> _HALF, public_id & _MASK
     for n in reversed(range(_ROUNDS)):
         left, right = right ^ _round(key, n, left), left
