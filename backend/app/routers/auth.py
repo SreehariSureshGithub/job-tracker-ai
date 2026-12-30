@@ -11,6 +11,9 @@ from ..db import user_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+# The session a browser had when a sign-in began, kept in its cookie under this name: it signs nobody in.
+PREVIOUS_SID = "previous_sid"
+
 
 def _to_frontend(path: str = "/", **params: str) -> RedirectResponse:
     base = get_settings().frontend_url.rstrip("/")
@@ -41,8 +44,16 @@ def login(request: Request, tz: str | None = None):
     if s.auth_disabled:
         return _to_frontend("/")
     _require_configured(s)
-    request.session.clear()
+    _start_over(request, request.session.get("sid") or request.session.get(PREVIOUS_SID))
     return _to_google(request, oauth.start, s, time_zone=tz if people.is_time_zone(tz) else None)
+
+
+def _start_over(request: Request, previous: str | None) -> None:
+    """An empty cookie that remembers which session to end once somebody has signed in. Not ended any sooner: a link
+    on another site could then sign people out."""
+    request.session.clear()
+    if previous:
+        request.session[PREVIOUS_SID] = previous
 
 
 @router.get("/connect-gmail")
@@ -83,13 +94,16 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         email=result.email, google_id=result.google_id, name=result.name, picture=result.picture,
         time_zone=pending.time_zone,
     ) if result.email_verified else None
-    request.session.clear()  # fresh session on login
+    previous = request.session.get(PREVIOUS_SID)
+    _start_over(request, previous)  # fresh session on login
     if person is None:
         return _to_frontend("/login", error="not_allowed")
     sid = auth_sessions.create(person.id)
     if not people.is_active(person.id):  # blocked between the two steps
         auth_sessions.end_all(person.id)
         return _to_frontend("/login", error="not_allowed")
+    auth_sessions.revoke(previous)  # a copy of the old cookie, whoever's it was, no longer works
+    request.session.pop(PREVIOUS_SID, None)
     request.session["sid"] = sid
     return _to_frontend("/")
 
