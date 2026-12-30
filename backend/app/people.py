@@ -1,6 +1,7 @@
 """Who may use the app: the `users` table, which is the invite list and each person's role, status and time zone.
 
-This module works across people, so it uses the unscoped client. It never reads anybody's applications or mail.
+This module works across people, so it uses the unscoped client. It never reads anybody's applications or mail; of the
+owner's own data it reads one thing, the address of their Gmail connection.
 
 Refusals at sign-in are all alike: no address, no reason and no difference in the steps taken tells a stranger whether
 an address is on the list.
@@ -14,10 +15,10 @@ from zoneinfo import available_timezones
 
 from postgrest.exceptions import APIError
 
-from . import auth_sessions, sync_gate
+from . import auth_sessions, gmail_link, sync_gate
 from .config import get_settings
 from .constants import DISPLAY_TZ
-from .db import system_client
+from .db import system_client, user_db
 
 TABLE = "users"
 OWNER, MEMBER = "owner", "member"
@@ -118,10 +119,20 @@ def is_active(user_id: str) -> bool:
     return person is not None and person.status == ACTIVE
 
 
+def _is_owners_mailbox(address: str, owner_row: dict[str, Any]) -> bool:
+    """The mailbox the owner's Gmail connection names, connected or disconnected. It may be another than the address
+    the owner signs in with, and the list does not know it."""
+    connected = (gmail_link.record(user_db(_person(owner_row))) or {}).get("email")
+    return bool(connected) and email_key(address) == email_key(connected)
+
+
 def belongs_to_another(address: str, google_id: str | None, user_id: str) -> bool:
-    """Is this Google account somebody else on the list?"""
+    """Is this Google account somebody else's: of a person on the list, or the owner's connected mailbox?"""
     rows = [_row("email_key", email_key(address)), _row("google_id", google_id) if google_id else None]
-    return any(row and str(row["id"]) != user_id for row in rows)
+    if any(row and str(row["id"]) != user_id for row in rows):
+        return True
+    owner_row = _row("role", OWNER)
+    return bool(owner_row) and str(owner_row["id"]) != user_id and _is_owners_mailbox(address, owner_row)
 
 
 # ---- signing in ------------------------------------------------------------------------------------------------
@@ -196,6 +207,9 @@ def invite(address: str) -> dict[str, Any]:
     listed = Refused(409, "That address is already on the list.")
     if _row("email_key", email_key(address)):
         raise listed
+    owner_row = _row("role", OWNER)
+    if owner_row and _is_owners_mailbox(address, owner_row):
+        raise Refused(409, "That mailbox is connected to your own tracker, so it cannot be another person's.")
     try:
         rows = _users().insert({"email": address, "role": MEMBER, "status": INVITED}).execute().data
     except APIError as e:
