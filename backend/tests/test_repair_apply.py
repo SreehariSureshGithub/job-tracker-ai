@@ -2,7 +2,7 @@
 
 The planning tests run everywhere. Those marked `postgres` are SKIPPED unless REPAIR_TEST_DATABASE_URL names a LOCAL
 server (e.g. postgresql://postgres@127.0.0.1:54329/postgres): each creates its own database from the repo's migrations
-and drops it again, so nothing that is already there is touched.
+and drops it again, so nothing that is already there is touched. The tracker that is repaired is the owner's.
 """
 import copy
 import json
@@ -12,9 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from app import config
 from app import db as app_db
 from app import feed
-from phase1_support import MemDB
+from phase1_support import OWNER, MemDB
 from scripts import repair_apply as repair
 
 URL = os.environ.get("REPAIR_TEST_DATABASE_URL")
@@ -81,6 +82,16 @@ ITEMS = {
     "left_open": [{"code": "APP-003", "company": "Umbrella", "role": "Product Designer", "text": "Which city?"}],
 }
 APPLIED = {"globex-rejected", "globex-note", "moved", "soylent", "profile-done", "hooli-interview", "hooli-bounce"}
+
+
+@pytest.fixture
+def owner_is_known(monkeypatch):
+    """ALLOWED_EMAIL says whose tracker it is, whatever the developer's own .env says."""
+    monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
+    monkeypatch.delenv("DEMO_MODE", raising=False)
+    config.get_settings.cache_clear()
+    yield
+    config.get_settings.cache_clear()
 
 
 def rows(apps=APPS, emails=STORED, reviews=(OPEN_QUESTION,), log=()):
@@ -305,14 +316,14 @@ def test_timestamps_compare_as_moments():
     assert not repair.same("notes", "a", "b")
 
 
-def test_dry_run_reads_over_the_api_and_writes_only_its_two_files(tmp_path, monkeypatch):
+def test_dry_run_reads_over_the_api_and_writes_only_its_two_files(owner_is_known, tmp_path, monkeypatch):
     database = MemDB(rows()["applications"])
-    monkeypatch.setattr(app_db, "get_client", lambda: database)
+    monkeypatch.setattr(app_db, "_real_client", lambda: database)
     items = tmp_path / "items.json"
     items.write_text(json.dumps({"items": [ITEMS["items"][1]]}), encoding="utf-8")
     assert repair.main(["--items", str(items), "--out", str(tmp_path / "out")]) == 0
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["dry-run.md", "plan.json"]
-    assert database.table("applications").select("*").execute().data == rows()["applications"]
+    assert database.tables["applications"] == rows()["applications"] and database.writes == 0
 
 
 def test_real_data_stays_out_of_the_repository(tmp_path, capsys):
@@ -350,14 +361,14 @@ def test_the_feed_says_repair_and_why():
 
 
 @pytest.fixture
-def database(monkeypatch):
+def database(owner_is_known, monkeypatch):
     """A throwaway database built from the migrations, holding the invented rows, with its URL in ENV."""
     import psycopg
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
     server = conninfo_to_dict(URL)
     assert server.get("host") in ("127.0.0.1", "localhost"), "these tests create and drop databases: local only"
-    name = f"repair_dev_test_{os.getpid()}"
+    name = f"told_repair_{os.getpid()}"
     admin = psycopg.connect(make_conninfo(URL, dbname="postgres"), autocommit=True)
     admin.execute(f"drop database if exists {name} with (force)")
     admin.execute(f"create database {name}")
@@ -368,18 +379,19 @@ def database(monkeypatch):
                 admin.execute(f"create role {role}")
             except (psycopg.errors.DuplicateObject, psycopg.errors.UniqueViolation):
                 pass
-        with psycopg.connect(url) as conn:
+        with psycopg.connect(url, autocommit=True) as conn:
+            conn.execute("select set_config('appltrack.owner_email', %s, false)", [OWNER])  # as the migration script does
             conn.execute("create function public.rls_auto_enable() returns void language sql as 'select'")
             for migration in sorted((REPO / "supabase" / "migrations").glob("*.sql")):
                 conn.execute(migration.read_text(encoding="utf-8"))
+            owner = repair.owner_id(conn)
             for app in APPS:
-                repair._put(conn, "applications", app)
+                repair._put(conn, "applications", app, owner)
             for mid, row in STORED.items():
-                repair._put(conn, "emails", {**row, "gmail_message_id": mid})
-            repair._put(conn, "review_items", OPEN_QUESTION)
-            conn.execute("select setval('app_code_seq', 4)")
+                repair._put(conn, "emails", {**row, "gmail_message_id": mid}, owner)
+            repair._put(conn, "review_items", OPEN_QUESTION, owner)
             for key in ("last_sync_at", "gmail_refresh_token"):
-                conn.execute("insert into sync_state (key, value) values (%s, '{\"v\": 1}')", [key])
+                conn.execute("insert into sync_state (user_id, key, value) values (%s, %s, '{\"v\": 1}')", [owner, key])
         monkeypatch.setenv(ENV, url)
         yield url
     finally:
@@ -396,10 +408,10 @@ def sql_do(url, statement, *params):
 
 
 def snapshot(url):
-    """Every row of every table, and where the code sequence stands."""
+    """Every row of every table that holds a person's data, and where the code counters stand."""
     with repair.connect(ENV, write=False) as conn:
         state = repair.read_rows(repair.PgTables(conn), {**repair.RESTORE_TABLES, "ai_usage": "id"})
-    state["sequence"] = sql_do(url, "select last_value, is_called from app_code_seq")
+    state["counters"] = sql_do(url, "select user_id::text, last_number from app_code_counters order by 1")
     return state
 
 
@@ -474,7 +486,7 @@ def test_dry_run_apply_again_and_restore(database, tmp_path, capsys):
     assert run.restore(folder) == 0 and snapshot(database) == applied  # only shows
     assert "Add --apply" in capsys.readouterr().out
     assert run.restore(folder, "--apply") == 0
-    assert snapshot(database) == before  # all rows, the token and the sequence too
+    assert snapshot(database) == before  # all rows, the token and the code counter too
     assert run.restore(folder, "--apply") == 0 and snapshot(database) == before
     for table in repair.TABLES:
         assert json.loads((folder / f"{table}.json").read_text(encoding="utf-8")) == before[table]
@@ -485,7 +497,7 @@ def test_dry_run_apply_again_and_restore(database, tmp_path, capsys):
     "update applications set notes = 'mine' where app_code = 'APP-001'",
     "update emails set needs_review = false where gmail_message_id = 'm-open'",
     "update review_items set status = 'approved', resolved_at = now()",
-    "insert into applications (app_code, company, role) values ('APP-090', 'Soylent', 'Chemist')",
+    "insert into applications (user_id, app_code, company, role) select id, 'APP-090', 'Soylent', 'Chemist' from users",
 ])
 def test_apply_stops_when_something_changed_after_the_dry_run(database, tmp_path, capsys, change):
     run = Run(tmp_path)
@@ -521,7 +533,7 @@ def test_an_error_halfway_changes_nothing(database, tmp_path, capsys):
     spec["mails"]["m-bounce"]["confidence"] = 100  # does not fit numeric(3,2): fails after other rows were written
     run, before = Run(tmp_path, spec), snapshot(database)
     run.dry()
-    assert run.apply() == 1 and snapshot(database) == before  # the code sequence too
+    assert run.apply() == 1 and snapshot(database) == before  # the code counter too
     assert "rolled back" in capsys.readouterr().err
 
 
@@ -548,7 +560,7 @@ def test_restore_does_not_give_up_later_changes_unasked(database, tmp_path, caps
     run.dry()
     assert run.apply() == 0
     sql_do(database, "update applications set notes = 'after', updated_by = 'user' where app_code = 'APP-004'")
-    sql_do(database, "insert into applications (company, role) values ('Vandelay', 'Importer')")
+    sql_do(database, "insert into applications (user_id, company, role) select id, 'Vandelay', 'Importer' from users")
     changed = snapshot(database)
     capsys.readouterr()
     assert run.restore(run.backup(), "--apply") == 1 and snapshot(database) == changed
@@ -558,6 +570,33 @@ def test_restore_does_not_give_up_later_changes_unasked(database, tmp_path, caps
     assert run.restore(run.backup(), "--apply", "--discard-later-changes") == 0
     after = snapshot(database)
     assert after == before and len(list(run.backups.iterdir())) == 2  # the state given up is kept too
+
+
+@postgres
+def test_somebody_elses_rows_are_neither_changed_nor_backed_up(database, tmp_path):
+    """A second person with the same codes, message ids and companies."""
+    with repair.psycopg.connect(database) as conn:
+        other, = conn.execute("insert into users (email, status) values ('ana.finch@mail.example', 'active') returning id::text").fetchone()
+        for app in APPS:
+            repair._put(conn, "applications", {**app, "notes": "Walrusmint"}, other)
+        for mid, row in {**STORED, "m-rej": ITEMS["mails"]["m-rej"]}.items():
+            repair._put(conn, "emails", {**row, "gmail_message_id": mid, "summary": "Walrusmint"}, other)
+        repair._put(conn, "review_items", {**OPEN_QUESTION, "reason": "Walrusmint"}, other)
+
+    def of(person):
+        with repair.connect(ENV, write=False) as conn:
+            return repair.read_rows(repair.PgTables(conn, person or repair.owner_id(conn)), {**repair.RESTORE_TABLES, "app_code_counters": "user_id"})
+
+    run, before, hers = Run(tmp_path), of(None), of(other)
+    assert len(hers["applications"]) == 4 and len(hers["emails"]) == 3 and len(hers["activity_log"]) == 4
+    run.dry()
+    assert "Walrusmint" not in (run.out / "dry-run.md").read_text(encoding="utf-8")
+    assert run.apply() == 0 and of(other) == hers and of(None) != before
+    assert run.restore(run.backup(), "--apply") == 0 and of(other) == hers and of(None) == before
+    for folder in run.backups.iterdir():
+        for file in folder.iterdir():
+            text = file.read_text(encoding="utf-8")
+            assert "Walrusmint" not in text and other not in text and "ana.finch" not in text, file.name
 
 
 # ---- a backup never lands in the repository -----------------------------------------------------------------------
@@ -589,8 +628,6 @@ def test_no_backup_is_written_inside_the_repository(database, tmp_path, capsys, 
 
 # ---- when the end of an apply goes wrong ----------------------------------------------------------------------------
 
-_HOW_TO_CHECK = "select last_value from app_code_seq"
-
 
 def at_commit(url, table, body):
     """Something that happens while the transaction commits."""
@@ -600,7 +637,7 @@ def at_commit(url, table, body):
 
 
 @postgres
-def test_a_failed_commit_leaves_the_code_sequence_where_it_was(database, tmp_path, capsys):
+def test_a_failed_commit_leaves_the_code_counter_where_it_was(database, tmp_path, capsys):
     at_commit(database, "activity_log", "raise exception 'refused';")
     run = Run(tmp_path)
     before = snapshot(database)
@@ -612,18 +649,23 @@ def test_a_failed_commit_leaves_the_code_sequence_where_it_was(database, tmp_pat
 
 @postgres
 def test_a_code_somebody_else_took_is_not_handed_out_again(database, tmp_path, capsys):
-    at_commit(database, "activity_log", "perform nextval('public.app_code_seq'); raise exception 'refused';")
+    """The code the failed repair had taken is free again; whoever adds the next application gets it, and a repair after
+    that gets the one behind it."""
+    at_commit(database, "activity_log", "raise exception 'refused';")
     run, before = Run(tmp_path), snapshot(database)
     run.dry()
-    assert run.apply() == 1
-    after = snapshot(database)
-    assert after["sequence"][0][0] > before["sequence"][0][0] + 1 and after["applications"] == before["applications"]
-    said = capsys.readouterr().err
-    assert "no row changed" in said and "skip" in said and _HOW_TO_CHECK in said
+    assert run.apply() == 1 and snapshot(database) == before and "nothing changed" in capsys.readouterr().err
+    sql_do(database, "drop trigger at_commit on activity_log")
+    taken = sql_do(database, "insert into applications (user_id, company, role) select id, 'Vandelay', 'Importer' from users returning app_code")
+    assert taken == [("APP-005",)]
+    run.dry()
+    assert run.apply() == 0
+    assert sql_do(database, "select app_code, company from applications where app_code > 'APP-004' order by 1") == \
+        [("APP-005", "Vandelay"), ("APP-006", "Soylent")]
 
 
 @postgres
-def test_a_connection_lost_while_writing_is_not_called_nothing_changed(database, tmp_path, capsys, monkeypatch):
+def test_a_connection_lost_while_writing_changes_nothing(database, tmp_path, capsys, monkeypatch):
     check = repair.check
 
     def cut(*args):  # the server drops the connection after the rows were written
@@ -636,11 +678,9 @@ def test_a_connection_lost_while_writing_is_not_called_nothing_changed(database,
     monkeypatch.setattr(repair, "check", cut)
     assert run.apply() == 1
     monkeypatch.setattr(repair, "check", check)
-    after = snapshot(database)
-    assert {t: after[t] for t in repair.RESTORE_TABLES} == {t: before[t] for t in repair.RESTORE_TABLES}
-    assert after["sequence"] != before["sequence"]  # a code was taken and could not be given back
+    assert snapshot(database) == before  # the code it had taken is given back too: the counter is a row like any other
     said = capsys.readouterr().err
-    assert "no row changed" in said and "skip" in said and _HOW_TO_CHECK in said and "nothing changed" not in said
+    assert "nothing changed" in said and "not known" not in said
 
 
 @postgres
@@ -650,11 +690,11 @@ def test_a_connection_lost_at_the_commit_says_that_the_outcome_is_not_known(data
     run.dry()
     assert run.apply() == 1
     said = capsys.readouterr().err
-    assert "not known" in said and "dry run" in said and _HOW_TO_CHECK in said and "nothing changed" not in said
+    assert "not known" in said and "dry run" in said and "nothing changed" not in said
 
 
 @postgres
-def test_a_failed_restore_does_not_wind_the_code_sequence_back(database, tmp_path, capsys):
+def test_a_failed_restore_does_not_wind_the_code_counter_back(database, tmp_path, capsys):
     run = Run(tmp_path)
     run.dry()
     assert run.apply() == 0
