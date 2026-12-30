@@ -284,7 +284,7 @@ def test_a_restored_backup_asks_for_the_keys_again(three, tmp_path, monkeypatch)
     with recorded.unscoped("a backup is of everybody"):
         export_backup.export(three.place.client, tmp_path)
     folder, _ = saved(tmp_path)
-    before = three.everything()
+    before = {t: three.place.rows(t) for t in three.place.tables()}
     name = support.database("after", "restored")
     monkeypatch.setenv("APPLTRACK_TEST_RESTORE", support._connect(name).info.dsn + " password=x")
     try:

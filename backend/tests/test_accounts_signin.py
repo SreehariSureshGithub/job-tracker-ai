@@ -819,23 +819,19 @@ def test_no_log_line_names_anybody(three, logged):
         assert not [x for x in words if x in said], [line for line in logged if any(x in line.lower() for x in words)]
 
 
-# ---- the hour between the two database steps -------------------------------------------------------------------------
+# ---- a backend that is newer than its database -----------------------------------------------------------------------
 
 
 @needs_postgres
-def test_the_new_backend_works_between_step_1_and_step_2(monkeypatch):
-    """The release puts it on the database after step 1: the owner notices nothing, nobody else can be added yet, and step 2 changes nothing for it."""
+def test_this_backend_says_it_is_not_ready_until_step_3_has_run(monkeypatch):
+    """Released before the database step, it says so and changes nothing. After the step everything is there, and the owner goes on."""
     import accounts_support as support
     from accounts_support import Postgres, Rest, belongings
-    from disconnect_support import TOKEN_KEY
-    from test_accounts_migrations import STEP_1, STEP_2, Db
+    from disconnect_support import DAY0
+    from test_accounts_migrations import STEP_1, STEP_2, STEP_3, Db
 
     db = Db()
-    rows = None
     try:
-        from app import crypto
-        from disconnect_support import DAY0
-
         rows = belongings(ALEX, DAY0, rooted=False)
         for t in rows.values():
             for r in t:
@@ -843,31 +839,26 @@ def test_the_new_backend_works_between_step_1_and_step_2(monkeypatch):
         support.put(db.c, rows)
         db.c.execute("select setval('public.app_code_seq', 8)")
         db.run(STEP_1)
+        db.run(STEP_2)
         place = Postgres.__new__(Postgres)
         place.name, place.c, place.lock = db.name, db.c, threading.RLock()
         place.rest = Rest(db.name)
         place.client, place.names = place.rest.client(), db.tables()
         world = Accounts(monkeypatch, place)
         try:
-            owner = str(db.one("select id from users"))
-            token = world.google.issue(ALEX.email)
-            db.insert("sync_state", key="gmail_refresh_token", value={"v": 2, "ciphertext": crypto.encrypt(token, TOKEN_KEY, 2)})
             world.google.boxes[ALEX.email] = {}
-            world.deliver(ALEX, letter(ALEX, 20, at=world.clock.now - timedelta(hours=1), thread="t-1"))
+            before = world.everything()
+            r = world.stranger().http.get("/health/ready")
+            assert r.status_code == 503 and r.json()["ok"] is False
+            assert world.everything() == before
+            db.run(STEP_3)
+            until(lambda: world.stranger().http.get("/health/ready").status_code == 200, "never ready after the step")
             alex = world.stranger()
             alex.person = ALEX
             assert world.sign_in_at(alex, ALEX.email) == IN
-            assert alex.get("/auth/me")["id"] == owner and alex.get("/applications")["total"] == 8
-            assert alex.get("/health/ready") == {"ok": True, "db": True}
+            me = alex.get("/auth/me")
+            assert me["welcome"] is False and alex.get("/applications")["total"] == 8
             assert alex.post("/applications", {"company": "Wonka", "role": "Taster"}, status=201)["app_code"] == code(9)
-            world.start(alex)
-            assert world.finish(alex)["job"]["error"] is None
-            r = alex.call("POST", "/people", json={"email": ANA.email})
-            assert r.status_code == 409 and r.json()["detail"] == "People can be added once the second database step is done."
-            pages = {p: alex.get(p) for p in ("/applications", "/stats/overview", "/review", "/activity", "/notifications", "/gmail/status")}
-            db.run(STEP_2)
-            until(lambda: alex.http.get("/applications").status_code == 200, "PostgREST did not read the schema again")
-            assert {p: alex.get(p) for p in pages} == pages
             assert alex.post("/people", {"email": ANA.email}, status=201)["status"] == "invited"
         finally:
             world.close()

@@ -350,16 +350,43 @@ def test_two_at_the_same_moment_are_one(w):
 
     def press(t):
         start.wait()
-        got.append(t.call("POST", "/import", json={"days": 90}).status_code)
+        r = t.call("POST", "/import", json={"days": 90})
+        got.append((r.status_code, r.json().get("started")))
 
     threads = [threading.Thread(target=press, args=(tab.again(),)) for _ in range(4)]
     [t.start() for t in threads], [t.join(30) for t in threads]
-    assert got.count(202) >= 1 and set(got) <= {202, 409}, got
+    ran = got.count((202, True))
+    assert ran >= 1 and {code for code, _ in got} <= {202, 409}, got  # what (202, False) means has its own test below
     w.finish_all()
-    assert w.google.who.count(("refresh", ANA.email)) == got.count(202), "two syncs of one person ran"
-    assert stored(w) == ids and w.enter(ANA).get("/sync/status")["import"]["finished_at"]
+    assert w.google.who.count(("refresh", ANA.email)) == ran, "two syncs of one person ran"
+    if not tab.get("/sync/status")["import"]["finished_at"]:
+        sync(w, tab)
+    assert stored(w) == ids and tab.get("/sync/status")["import"]["finished_at"]
     assert len(w.place.rows("emails", user_id=ANA.id)) == len(ids)
     nothing_waits_invisibly(w, ANA)
+
+
+def test_a_sync_that_begins_in_the_same_moment(w):
+    """The other tab starts a sync after the import looked whether one runs and before it starts its own: that sync does not know the chosen day. The
+    contract knows two answers, "started" and 409; "202, not started" would leave the person looking at an import that nobody runs."""
+    from app import welcome
+
+    tab, other = newcomer(w, ANA), w.enter(ANA)
+    mailbox(w, n=3)
+    hold, real = w.google.hold("list", who=ANA.email), welcome.open_import
+
+    def late(*a, **kw):
+        w.mp.setattr(welcome, "open_import", real)
+        w.start(other)
+        hold.wait()
+        return real(*a, **kw)
+    w.mp.setattr(welcome, "open_import", late)
+    r = tab.call("POST", "/import", json={"days": 90})
+    hold.release()
+    w.finish_all()
+    assert r.status_code == 409 or r.json()["started"] is True, (r.status_code, r.text)
+    if r.status_code == 409:
+        assert tab.get("/sync/status")["import"] is None, "a refused import is remembered"
 
 
 def test_while_a_sync_runs_there_is_no_import_and_no_second_sync_beside_one(w):

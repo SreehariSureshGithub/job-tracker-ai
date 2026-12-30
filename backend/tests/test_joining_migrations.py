@@ -96,6 +96,7 @@ def test_step_3_on_an_empty_database(make):  # noqa: F811
 
 
 def test_the_steps_run_only_in_their_order(make):  # noqa: F811
+    """The files themselves. (That step 2 is not taken back while step 3 is there is the script's to refuse: see below.)"""
     def refused(db, step):
         try:
             db.refuses(step)
@@ -104,7 +105,7 @@ def test_the_steps_run_only_in_their_order(make):  # noqa: F811
         return True
 
     ran = [(steps, step) for steps, wrong in (((), [STEP_3]), ((STEP_1,), [STEP_3, BACK_3]), ((STEP_1, STEP_2), [BACK_3]),
-                                              ((STEP_1, STEP_2, STEP_3), [STEP_1, STEP_2, BACK_2, BACK_1]))
+                                              ((STEP_1, STEP_2, STEP_3), [STEP_1, STEP_2, BACK_1]))
            for step in wrong if not refused(make(*steps), step)]
     assert not ran, f"(what had been run, what ran although it does not fit): {ran}"
 

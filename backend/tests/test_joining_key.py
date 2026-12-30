@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from accounts_support import ALEX, ANA, BEN, letter, mail_id, three, w  # noqa: F401
+from accounts_support import ALEX, ANA, BEN, Memory, letter, mail_id, three, w  # noqa: F401
 from disconnect_support import hours_ago, until
 from joining_support import (
     KEY_ROW, UNSURE, ai_key, ai_world, asked_with, gemini_key, key_body, newcomer, nothing_waits_invisibly, owner_has_a_key, remembered, save_key, sync, try_key, unclear, unread,  # noqa: F401
@@ -285,6 +285,27 @@ def test_a_key_withdrawn_at_google_later_gets_a_calm_word(ai_world, state):
     assert ai_key(tab)["state"] == "ok"
     sync(w, tab)
     assert not unsure(tab) and len(asked_with(w, NEW)) == 6
+
+
+def test_a_word_about_a_key_does_not_bring_it_back(ai_world, monkeypatch):
+    """Google refuses the key, and in the very moment in which that is written down the row goes (another process of the server, a deleted account)."""
+    w = ai_world
+    if not isinstance(w.place, Memory):
+        pytest.skip("the moment is made in the store of this process")
+    tab = newcomer(w, ANA)
+    save_key(w, tab, ANAS)
+    w.google.ai_keys[ANAS] = "wrong"
+    unclear_mails(w, ANA, 1)
+    gone = []
+
+    def before_write(table):
+        db = w.place.db
+        if table == "sync_state" and w.google.asked("gemini") and row(w) and not gone and len(asked_with(w, ANAS)) == 2:
+            gone.append(1)
+            db.tables["sync_state"] = [r for r in db.tables["sync_state"] if r["key"] != KEY_ROW]
+    monkeypatch.setattr(w.place.db, "before_write", before_write)
+    sync(w, tab)
+    assert gone and row(w) is None, "a removed key came back"
 
 
 def test_a_limit_used_up_later_waits_and_goes_on_another_day(ai_world):
