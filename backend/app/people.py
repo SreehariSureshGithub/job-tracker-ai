@@ -145,7 +145,8 @@ def sign_in(*, email: str, google_id: str | None, name: str | None, picture: str
     if not google_id or not is_address(address):
         return None
     key, allowed = email_key(address), email_key(get_settings().allowed_email.strip())
-    row, same_account, owner_row = _row("email_key", key), _row("google_id", google_id), _row("role", OWNER)
+    # The address last: an owner made meanwhile by the same person on another device is then found as `row`.
+    same_account, owner_row, row = _row("google_id", google_id), _row("role", OWNER), _row("email_key", key)
     if row is None:
         if key != allowed or owner_row or same_account:
             return None
