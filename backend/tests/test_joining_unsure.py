@@ -344,7 +344,8 @@ def test_mail_with_an_ordinary_question_is_not_sent_once_that_is_answered(w, how
         assert (mail_row(w, ANA, mail_id(9)), app_row(w, ANA, code(1)), w.place.rows("review_items", user_id=ANA.id)) == before
 
 
-def test_unread_mail_without_a_question_gets_one_with_the_next_sync(w):
+@pytest.mark.parametrize("still_there", [True, False], ids=["still in Gmail", "deleted in Gmail"])
+def test_unread_mail_without_a_question_gets_one_with_the_next_sync(w, still_there):
     """A run cut short between the two writes, or a mail from before this phase, is asked about, not forgotten."""
     ben = newcomer(w, BEN)
     w.deliver(BEN, unclear(BEN, 7, at=hours_ago(4, w.clock.now)))
@@ -352,6 +353,8 @@ def test_unread_mail_without_a_question_gets_one_with_the_next_sync(w):
     row = mail_row(w, BEN, mail_id(7))
     w.place.change("review_items", {"user_id": BEN.id}, gmail_message_id=None, payload={})  # nothing names the mail any more
     assert not open_about(w, BEN, mail_id(7)) and row["summary_source"] == "pending"
+    if not still_there:
+        w.google.boxes[BEN.email].clear()
     sync(w, ben)
     assert [i["type"] for i in open_about(w, BEN, mail_id(7))] == [UNSURE], "nobody would ever hear of this mail"
 
