@@ -49,7 +49,8 @@ export function PeopleSection() {
   const [blocking, setBlocking] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
   const removable = useJoining();
-  const list = useRef<HTMLElement>(null);
+  // where the focus goes once a row is gone: the same button of the row next to it
+  const neighbour = useRef<HTMLElement | null>(null);
   const removeButton = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -142,7 +143,7 @@ export function PeopleSection() {
         </p>
       </section>
 
-      <section ref={list} tabIndex={-1} className="surface grid min-w-0 gap-2 p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+      <section className="surface grid min-w-0 gap-2 p-4">
         <h3 className="section-title">Who can sign in</h3>
         {loadError && (
           <>
@@ -184,7 +185,14 @@ export function PeopleSection() {
                   </Button>
                 )}
                 {p.role !== "owner" && removable && (
-                  <Button variant="ghost" className="text-destructive" disabled={busy} aria-label={`Remove ${p.email}`} onClick={(e) => ((removeButton.current = e.currentTarget), setRemoving(p))}>
+                  <Button variant="ghost" className="text-destructive" disabled={busy} aria-label={`Remove ${p.email}`} onClick={(e) => {
+                      const row = e.currentTarget.closest("li");
+                      const near = [row?.nextElementSibling, row?.previousElementSibling].map((r) => r?.querySelector<HTMLElement>('[aria-label^="Remove "]'));
+                      neighbour.current = near.find(Boolean) ?? null;
+                      removeButton.current = e.currentTarget;
+                      setRemoving(p);
+                    }}
+                  >
                     Remove
                   </Button>
                 )}
@@ -228,7 +236,7 @@ export function PeopleSection() {
         action="Remove"
         busyLabel="Removing…"
         // once removed, the row and its button are gone
-        finalFocus={() => (removeButton.current?.isConnected ? removeButton.current : list.current)}
+        finalFocus={() => (removeButton.current?.isConnected ? removeButton.current : neighbour.current)}
         onConfirm={(typed) => (removing ? remove(removing, typed) : Promise.resolve())}
       />
     </>

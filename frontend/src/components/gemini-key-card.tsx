@@ -99,7 +99,7 @@ export function GeminiKeyCard() {
   const form = !info.saved || replacing;
   const trouble = info.saved && (info.state === "used_up" || info.state === "refused");
   return (
-    <div ref={card} tabIndex={-1} className="grid min-w-0 gap-3 rounded-md text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+    <div ref={card} tabIndex={-1} className="-m-1.5 grid min-w-0 gap-3 rounded-md p-1.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       {done && (
         <p role="status" className="flex items-start gap-2">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />

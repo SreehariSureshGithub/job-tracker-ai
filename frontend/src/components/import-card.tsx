@@ -155,7 +155,7 @@ export function ImportCard({ limits }: { limits?: Welcome["import_limits"] }) {
       </>
     );
   return (
-    <div ref={card} tabIndex={-1} className="grid gap-3 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+    <div ref={card} tabIndex={-1} className="-m-1.5 grid gap-3 rounded-md p-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       {body}
     </div>
   );
