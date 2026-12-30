@@ -1,7 +1,8 @@
 """Sent mail: its own path, separate from incoming replies (see sync.process_email).
 
 What sent mail does:
-- It is stored in `emails` with direction 'out' so the timeline shows it.
+- It is stored in `emails` with direction 'out' so the timeline shows it. Of an invited person's mail that has nothing to
+  do with an application, only that it was sent, and when.
 - A sent mail that is a FOLLOW-UP (sent in the original application's thread, after the application, before anyone
   else has replied there) raises the application's follow_up_count / last_follow_up_date, idempotently
   (see followups.py). Where else the mail was addressed is irrelevant to counting; it only helps link the mail to
@@ -18,7 +19,7 @@ from datetime import date
 from typing import Any
 
 from . import folding
-from .followups import follow_up_changes, follow_ups, sent_date
+from .followups import follow_up_changes, follow_ups, is_forward, sent_date
 from .gmail import MailMeta
 from .mailers import is_unmatchable_address
 from .mail_text import mask_codes, summarize
@@ -187,6 +188,7 @@ def process_outbound(
     drafts_seen: set[tuple[str, str]],
     touched: set[str],
     away: list[dict[str, Any]] | None = None,
+    invited: bool = False,
 ) -> None:
     """Store one sent mail and link it, adding the application it sends when that is certain. Follow-ups are NOT counted
     here: `touched` collects the applications whose sent mail changed, and `finalize_follow_ups` counts them once at the
@@ -263,6 +265,10 @@ def process_outbound(
         "needs_review": bool(review),
         "direction": "out",
     }
+    if invited and app is None and not review:
+        # Nothing to do with an application: that it was sent, and when, is all that is kept of an invited person's mail
+        # ("Fwd:" because forwarding is never a follow-up, should the conversation become one about a job).
+        row.update(subject="Fwd:" if is_forward(meta.subject) else None, summary=None)
     # Writing on a thread answers what was waiting there. Before the row is stored: a run cut short does it again.
     store.close_answer_items(meta.thread_id, meta.received_at.isoformat())
     store.insert_email(row)

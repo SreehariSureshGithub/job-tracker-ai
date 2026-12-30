@@ -584,7 +584,7 @@ def _run(
                     if meta.is_sent:
                         before = len(touched)
                         process_outbound(store, idx, meta, readings[meta.id], b.attachments, own, counters,
-                                         drafts_seen, touched, away)
+                                         drafts_seen, touched, away, invited=invited)
                         if len(touched) > before:
                             remember_dirty()  # before the next yield: an abort must not lose the follow-up count
                     else:

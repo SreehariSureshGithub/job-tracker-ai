@@ -28,6 +28,10 @@ from .noise import is_bounce, is_delivery_notice
 _FORWARD = re.compile(r"^\s*(fwd?|fw)\s*:", re.I)  # "Fwd:", "FW:": passing the mail on, not nudging the employer
 
 
+def is_forward(subject: str | None) -> bool:
+    return bool(_FORWARD.match(subject or ""))
+
+
 def _dt(v: Any) -> datetime:
     return v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
 
