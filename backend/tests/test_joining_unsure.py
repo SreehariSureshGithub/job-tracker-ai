@@ -429,6 +429,22 @@ def test_an_answer_given_while_the_ai_is_reading_wins(w, ana, mid, kind):
         assert app_row(w, ANA, code(1))["status"] == MOVES[kind]
 
 
+@pytest.mark.parametrize("kind", ["not_job", "received", "reply"])
+def test_mail_answered_before_its_turn_is_not_sent(w, ana, kind):
+    """The sync has listed what waits and is at the first mail. Ana answers about the last one: what she told herself is nobody else's to read."""
+    use_ai(w, "Assessment", "They ask for a test.")
+    save_key(w, ana, KEY)
+    items = unsure(ana)
+    before = len(asked_with(w, KEY))
+    hold = w.google.hold("gemini", nth=1, who=ANA.email)
+    w.start(ana)
+    hold.wait()
+    answer(ana.again(), items[ON_NONE], kind)
+    hold.release()
+    w.finish(ana)
+    assert len(asked_with(w, KEY)) - before == len(items) - 1, "a mail she had answered was sent"
+
+
 def test_an_answer_given_during_a_sync_without_a_key_stands(w, ana):
     """The sync is fetching the next mails while Ana answers about an earlier one."""
     item = unsure(ana)[ON_AN_APPLICATION]
