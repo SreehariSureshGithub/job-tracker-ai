@@ -397,6 +397,21 @@ def test_answers_from_google_cannot_be_swapped_between_browsers(three):
     assert stored(three) == before
 
 
+def test_a_thousand_sign_ins_under_way_push_out_only_the_oldest(three):
+    """The one limit that is shared by everybody: whoever began just now can still finish, and nobody's session or data is touched."""
+    ana = three.enter(ANA)
+    early, late = three.stranger(), three.stranger()
+    first = back(three, early, BEN.email)
+    three.clock.now += timedelta(seconds=1)
+    three.place.put({"sign_ins": [{"id_hash": f"{n:064x}", "state": f"s{n}", "verifier": "v", "purpose": "login", "session_hash": None, "time_zone": None,
+                                   "created_at": (three.clock.now + timedelta(milliseconds=n)).isoformat()} for n in range(999)]})
+    three.clock.now += timedelta(seconds=2)
+    with three.untouched(*EVERYBODY):
+        second = back(three, late, BEN.email)
+    assert len(three.place.rows("sign_ins")) == 1000
+    assert first() == f"{FRONT}/login?error=state" and second() == IN and ana.signed_in
+
+
 def test_a_new_person_in_the_same_browser_is_only_the_new_person(three):
     tab = three.enter(ANA)
     old = three.stranger(dict(tab.http.cookies))

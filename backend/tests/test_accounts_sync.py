@@ -466,6 +466,15 @@ def test_what_members_do_uses_up_nothing_of_the_owners_limit(busy, keys):
     assert busy.google.asked("gemini"), "the owner's day looks used up"
 
 
+def test_each_person_has_an_ai_limiter_of_their_own():
+    """Only the owner has one for now. With keys of their own later, one person's calls may not slow another down or count for them."""
+    from app import ai, config
+
+    s = config.get_settings()
+    assert ai.process_limiter(s, ANA.id) is ai.process_limiter(s, ANA.id) is not ai.process_limiter(s, BEN.id)
+    ai._limiters.clear()
+
+
 def test_names_taken_out_of_a_prompt_come_from_the_owners_own_profile(busy, keys):
     """And from nobody else's: a name of Ana's in it is only a word."""
     busy.mp.setenv("OWN_NAME", "")
