@@ -397,6 +397,21 @@ def test_answers_from_google_cannot_be_swapped_between_browsers(three):
     assert stored(three) == before
 
 
+@pytest.mark.parametrize("who", [BEN, ANA], ids=["somebody else", "herself, signed in anew"])
+def test_a_gmail_permission_counts_only_in_the_session_that_asked_for_it(three, who):
+    """Signing in empties the cookie, so no browser gets here by itself. A cookie with one session and the request of another
+    must still connect nothing: not even the right address, and Google is not asked."""
+    ana, later = three.enter(ANA), three.enter(who)
+    later.post("/gmail/disconnect")
+    way = three.start_connect(http=ana.http)
+    mixed = three.stranger({"jt_session": forged_cookie({"sid": cookie_of(later.http)["sid"], "oauth": cookie_of(ana.http)["oauth"]})})
+    assert mixed.get("/auth/me")["id"] == who.id
+    three.google.calls.clear()
+    with three.untouched(*EVERYBODY):
+        assert three.code(three.come_back(three.google.consent(way, who.email), http=mixed.http)) == "expired"
+    assert not three.google.asked("exchange") and later.get("/gmail/status")["state"] == "disconnected"
+
+
 def test_a_thousand_sign_ins_under_way_push_out_only_the_oldest(three):
     """The one limit that is shared by everybody: whoever began just now can still finish, and nobody's session or data is touched."""
     ana = three.enter(ANA)
