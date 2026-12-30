@@ -206,7 +206,8 @@ export function WelcomeView() {
   const moved = useRef(false);
   const step = info?.step;
 
-  // somebody with nothing to set up (or a backend without these steps) belongs in the app
+  // somebody with nothing to set up (or a backend without these steps) belongs in the app, and nothing is asked for them
+  const theirs = user?.welcome === true;
   const notForThem = !!user && user.welcome !== true;
   useEffect(() => {
     if (notForThem) leavePage("/");
@@ -231,7 +232,9 @@ export function WelcomeView() {
       })
       .catch((e: Error) => setError(e.message));
   }, [take]);
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    if (theirs) load();
+  }, [theirs, load]);
 
   // the numbers of the last step, and again once an import that was still running has finished
   useEffect(() => {
