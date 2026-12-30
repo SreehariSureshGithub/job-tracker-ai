@@ -396,7 +396,7 @@ def test_a_key_row_copied_to_somebody_else_is_worth_nothing(ai_world, how):
     assert st["job"]["error"] is None and len(asked_with(w, ANAS)) == before, "Ben's mail went out with Ana's key"
     assert set(unsure(ben)) == {mail_id(1), mail_id(2)}
     r = ben.http.get("/ai/key")
-    assert r.status_code == 200 and ANAS[-4:] not in r.text and r.json()["state"] != "ok", f"Ben is shown a part of Ana's key: {r.text[:120]}"
+    assert r.status_code == 200 and ANAS[-4:] not in r.text and (r.json()["last4"], r.json()["state"]) == (None, "refused"), f"Ben is shown a part of Ana's key: {r.text[:120]}"
     ben.post("/ai/key/remove")
     save_key(w, ben, BENS)
     assert ai_key(w.enter(ANA))["last4"] == ANAS[-4:]
@@ -416,7 +416,9 @@ def test_a_key_row_that_cannot_be_opened_breaks_nothing(ai_world, damage):
     tab = w.enter(ANA)
     for path in ("/ai/key", "/sync/status", "/ai/usage", "/review", "/welcome"):
         tab.get(path)
-    assert ai_key(tab)["state"] != "ok"
+    said = ai_key(tab)
+    want = (True, None, "refused") if bad else (False, None, None)  # an empty value is no key at all
+    assert (said["saved"], said["last4"], said["state"]) == want, "there is a key, it does not work, and nothing more can be said"
     unclear_mails(w, ANA, 1)
     sync(w, tab)
     assert len(asked_with(w, ANAS)) == 1 and set(unsure(tab)) == {mail_id(1)}

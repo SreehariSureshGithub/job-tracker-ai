@@ -187,13 +187,6 @@ def test_a_code_beside_what_stays():
     assert hidden(out) and not [k for k in ("2027", "14:30", "482913") if k not in out], out
 
 
-@pytest.mark.parametrize("code", ["2024", "1999", "2031"])
-def test_a_code_that_looks_like_a_year(code):
-    """With a word that says code beside it, the stricter reading: it is one."""
-    out = sent("Your sign-in code", f"Your one-time code is {code}.")
-    assert code not in out, out
-
-
 # ---- all the way to Gemini -------------------------------------------------------------------------------------------
 
 
@@ -212,3 +205,28 @@ def test_nothing_that_looks_like_a_code_reaches_gemini(w):
     assert asked, "nothing was sent: the test proves nothing"
     for t in asked:
         assert not [c for c in codes if c in t] and hidden(t) and "730184" not in digits(t), t
+
+
+@pytest.mark.parametrize("language", ["English", "German", "French", "Spanish", "Italian", "Dutch", "Turkish", "Hindi", "Arabic"])
+def test_a_mail_with_a_code_that_looks_like_a_year_is_not_sent_at_all(w, language):
+    """Years stay in what is sent, so a code like 2024 would too. Mail that says itself that it brings a code is therefore never sent."""
+    use_ai(w)
+    key = gemini_key("ana")
+    tab = newcomer(w, ANA, key=key)
+    before = len(asked_with(w, key))
+    subject, body = LANGUAGES[language]
+    w.deliver(ANA, letter(ANA, 1, at=w.clock.now - timedelta(days=1), sender=SENDER, subject=subject, text=body.format("2024")))
+    sync(w, tab)
+    assert len(asked_with(w, key)) == before
+
+
+def test_a_pasted_job_post_is_masked_too(w):
+    """What a person pastes to have it read goes to the same place. A post is full of numbers that count, so there only a code beside a word for it goes."""
+    use_ai(w)
+    key = gemini_key("ana")
+    tab = newcomer(w, ANA, key=key)
+    before = len(asked_with(w, key))
+    tab.call("POST", "/extract-job", json={"text": f"Data Analyst at Umber Works in Dubai, Job ID 730184, AED 18500 a month, from 2027. Your one-time code is {CODE}."})
+    asked = " ".join(asked_with(w, key)[before:])
+    assert "Umber Works" in asked, "nothing was sent: the test proves nothing"
+    assert CODE not in asked and not [k for k in ("730184", "18500", "2027") if k not in asked]

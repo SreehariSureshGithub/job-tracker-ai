@@ -6,8 +6,9 @@ from datetime import timedelta
 
 import pytest
 
-from accounts_support import ALEX, ANA, BEN, EVERYBODY, code, mail_id, three, w  # noqa: F401
+from accounts_support import ALEX, ANA, BEN, EVERYBODY, code, mail_id, seen_by, three, w  # noqa: F401
 from app import config, public_ids
+from joining_support import use_ai
 from people_db import shown
 from test_accounts_routes import CASES, DOORS, NEW, all_pages, furnish, send
 
@@ -97,7 +98,10 @@ def test_what_others_do_does_not_show_in_the_numbers(three):
 def test_no_answer_says_whose_row_it_is(three, person):
     """Reads and writes: `user_id` is of no use to a page, and the person's id stands only where they ask who they are."""
     furnish(three)
+    use_ai(three)
     tab = three.enter(person)
+    not_for_the_owner = dict.fromkeys(("POST /import", "POST /ai/key"), 403)
+    refusals = not_for_the_owner | {"POST /account/delete": 403} if person is ALEX else {"POST /import": 409}  # Gmail was disconnected some calls before
     for route in (k for k in CASES if DOORS[k] == "person" and "/auth/" not in k):
         for path, body, query in CASES[route](three).own:
             path = re.sub(r"/review/\d+/", f"/review/{shown(person.base + 1, person.id)}/", path)
@@ -105,9 +109,13 @@ def test_no_answer_says_whose_row_it_is(three, person):
                 body = {**body, "expected_updated_at": three.place.rows("applications", user_id=person.id, app_code=path.split("/")[-1])[0]["updated_at"]}
             if route == "POST /review/bulk":
                 body = {**body, "ids": [shown(person.base + 2, person.id)]}
+            if route == "POST /review/{}/answer":
+                three.place.change("review_items", {"id": person.base + 1}, type="unsure_email", status="open", resolved_at=None)
+            if route == "POST /account/delete":
+                body = {"confirm": person.email}
             r = send(tab, route.split()[0], (path, body, query))
-            assert r.status_code < 300, (route, r.text)
-            assert "user_id" not in r.text and person.id not in r.text, route
+            assert r.status_code == refusals[route] if route in refusals else r.status_code < 300, (route, r.status_code, r.text)
+            assert "user_id" not in seen_by(r) and person.id not in seen_by(r), route
         if route == "POST /sync":
             three.finish(tab)
 

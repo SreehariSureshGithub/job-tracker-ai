@@ -43,7 +43,8 @@ def test_an_invited_person_joins_at_the_first_sign_in(three, asked, kept):
     row = users(three)[address]
     assert (row["status"], row["time_zone"], row["name"], row["google_id"]) == ("active", kept, "Nia One", three.google.profile(address)["sub"])
     assert row["joined_at"] and row["last_sign_in_at"]
-    assert tab.get("/auth/me") == {"id": made["id"], "email": address, "name": "Nia One", "picture": "https://pictures.example/nia.png", "role": "member", "time_zone": kept}
+    assert tab.get("/auth/me") == {"id": made["id"], "email": address, "name": "Nia One", "picture": "https://pictures.example/nia.png", "role": "member", "time_zone": kept,
+                                   "welcome": True}
     assert tab.get("/applications") == {"total": 0, "items": []} and tab.get("/notifications")["items"] == []
     assert tab.post("/applications", {"company": "Globex", "role": "Analyst"}, status=201)["app_code"] == code(1)
     assert tab.get("/gmail/status")["state"] == "not_connected"
