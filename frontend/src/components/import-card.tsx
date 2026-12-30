@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 
 import { useSync } from "@/components/sync-provider";
@@ -48,7 +48,7 @@ function Progress() {
   );
 }
 
-function Choose({ limits, again }: { limits: Welcome["import_limits"]; again: boolean }) {
+function Choose({ limits, again, onStarted }: { limits: Welcome["import_limits"]; again: boolean; onStarted: () => void }) {
   const { adopt } = useSync();
   const [choice, setChoice] = useState<number | "date">(limits.default_days);
   const [since, setSince] = useState("");
@@ -68,6 +68,7 @@ function Choose({ limits, again }: { limits: Welcome["import_limits"]; again: bo
         body: choice === "date" ? { since } : { days: choice },
       });
       void adopt(r.job, r.import);
+      onStarted();
     } catch (err) {
       setFailure((err as Error).message);
     } finally {
@@ -121,31 +122,41 @@ function Choose({ limits, again }: { limits: Welcome["import_limits"]; again: bo
  */
 export function ImportCard({ limits }: { limits?: Welcome["import_limits"] }) {
   const { syncing, importRun, error, syncNow } = useSync();
+  const card = useRef<HTMLDivElement>(null);
+  // the button that starts the import goes away with the form: the focus stays with the card
+  const stay = () => card.current?.focus();
   const open = !!importRun && !importRun.finished_at;
-  if (syncing && open) return <Progress />;
-  if (syncing) return <p role="status" className="text-sm text-muted-foreground">A sync is running. You can import mail when it has finished.</p>;
+  let body: React.ReactNode;
+  if (syncing && open) body = <Progress />;
+  else if (syncing) body = <p role="status" className="text-sm text-muted-foreground">A sync is running. You can import mail when it has finished.</p>;
+  else
+    body = (
+      <>
+        {open && (
+          <div className="grid gap-2 rounded-md bg-muted p-3 text-sm">
+            <p>The import from {formatDate(importRun.since)} is not finished yet. Nothing is added twice when it goes on.</p>
+            {error && (
+              <p role="alert" className="text-red-700 dark:text-red-300">
+                {error.message}
+              </p>
+            )}
+            <Button className="w-fit" onClick={() => (stay(), void syncNow())}>
+              Continue the import
+            </Button>
+          </div>
+        )}
+        {importRun?.finished_at && (
+          <p role="status" className="flex items-start gap-2 text-sm">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>Your mail since {formatDate(importRun.since)} has been imported.</span>
+          </p>
+        )}
+        <Choose limits={limits ?? yearBack()} again={!!importRun} onStarted={stay} />
+      </>
+    );
   return (
-    <div className="grid gap-3">
-      {open && (
-        <div className="grid gap-2 rounded-md bg-muted p-3 text-sm">
-          <p>The import from {formatDate(importRun.since)} is not finished yet. Nothing is added twice when it goes on.</p>
-          {error && (
-            <p role="alert" className="text-red-700 dark:text-red-300">
-              {error.message}
-            </p>
-          )}
-          <Button className="w-fit" onClick={() => void syncNow()}>
-            Continue the import
-          </Button>
-        </div>
-      )}
-      {importRun?.finished_at && (
-        <p role="status" className="flex items-start gap-2 text-sm">
-          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          <span>Your mail since {formatDate(importRun.since)} has been imported.</span>
-        </p>
-      )}
-      <Choose limits={limits ?? yearBack()} again={!!importRun} />
+    <div ref={card} tabIndex={-1} className="grid gap-3 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+      {body}
     </div>
   );
 }

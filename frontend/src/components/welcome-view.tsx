@@ -57,7 +57,8 @@ function Gmail({ info, notice, go, busy }: { info: Welcome; notice: string | nul
   const connected = state === "connected";
   return (
     <>
-      {notice && (
+      {/* "connected" is what the line below says */}
+      {notice && !(connected && notice === "connected") && (
         <div role="status" className="rounded-md bg-muted p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
           {noticeText(notice, expected_email)}
         </div>

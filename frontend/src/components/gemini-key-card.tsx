@@ -25,6 +25,7 @@ export function GeminiKeyCard() {
   const [failure, setFailure] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const card = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
     api<AiKey>("/ai/key")
@@ -51,6 +52,7 @@ export function GeminiKeyCard() {
       setReplacing(false);
       setAgreed(false);
       setDone("Your key is saved.");
+      card.current?.focus(); // the form is gone
     } catch (err) {
       setFailure((err as Error).message);
       // the text to agree to may be what changed
@@ -97,7 +99,7 @@ export function GeminiKeyCard() {
   const form = !info.saved || replacing;
   const trouble = info.saved && (info.state === "used_up" || info.state === "refused");
   return (
-    <div className="grid min-w-0 gap-3 text-sm">
+    <div ref={card} tabIndex={-1} className="grid min-w-0 gap-3 rounded-md text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       {done && (
         <p role="status" className="flex items-start gap-2">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -118,7 +120,7 @@ export function GeminiKeyCard() {
       )}
       {info.saved && (
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" aria-expanded={replacing} disabled={busy} onClick={() => setReplacing((r) => !r)}>
+          <Button variant="outline" aria-expanded={replacing} disabled={busy} onClick={() => (setReplacing((r) => !r), setFailure(null), setKey(""))}>
             {replacing ? "Keep this key" : "Replace key"}
           </Button>
           <Button variant="outline" disabled={busy} focusableWhenDisabled onClick={() => void remove()}>
