@@ -256,5 +256,14 @@ _HARMLESS = {"app/gmail.py": {"users"}, "app/routers/sync.py": {"users"}}  # Gma
 def test_no_module_keeps_anything_of_a_person_outside_a_dictionary_by_person():
     """A module-level cache is shared by everybody. Every `lru_cache` of the app is listed here with why it holds nobody's data."""
     harmless = {"app/config.py", "app/db.py", "app/prompting.py", "app/people.py", "app/zone.py"}
-    cached = {f for f, tree in sources(APP).items() if {"lru_cache", "cache"} & {n for n, _ in names_in(tree)}}
-    assert cached <= harmless, f"new caches in {sorted(cached - harmless)}: whose data do they hold?"
+    # made anew inside each call and gone with it, so no other request ever sees it; anywhere else in the file is refused
+    in_one_call = {"app/followups.py": "mail_facts"}
+    app = sources(APP)
+    cached = {f for f, tree in app.items() if {"lru_cache", "cache"} & {n for n, _ in names_in(tree)}}
+    assert cached <= harmless | set(in_one_call), f"new caches in {sorted(cached - harmless - set(in_one_call))}: whose data do they hold?"
+    for f, function in in_one_call.items():
+        body = next(n for n in app[f].body if isinstance(n, ast.FunctionDef) and n.name == function)
+        uses = {id(n) for n in ast.walk(app[f]) if isinstance(n, (ast.Name, ast.Attribute)) and getattr(n, "id", getattr(n, "attr", "")) in ("cache", "lru_cache")}
+        inside = {id(n) for statement in body.body for n in ast.walk(statement)}  # its body: a decorator would live as long as the app
+        assert uses and uses <= inside, f"{f}: a cache outside {function}()"
+        assert not any(isinstance(n, (ast.Global, ast.Nonlocal)) for n in ast.walk(body)), f"{f}: {function}() keeps something"
