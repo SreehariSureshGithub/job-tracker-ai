@@ -11,6 +11,7 @@ from fastapi.routing import iter_route_contexts
 import recorded
 from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, NOBODY, UNINVITED, assert_nothing_of, code, letter, mail_id, seen_by, three, w  # noqa: F401
 from disconnect_support import forged_cookie
+from test_demo import demo, visitor  # noqa: F401
 
 OTHERS = (ALEX, ANA)
 HERS, NEVER = code(6), code(777)  # one of Ana's codes that Ben does not have; one that nobody ever had
@@ -445,3 +446,23 @@ def test_every_answer_says_it_must_not_be_stored(three):
            ben.call("POST", "/applications", json=NEW, headers={"Origin": "https://evil.example"})]
     assert [r.status_code for r in odd] == [404, 405, 422, 413, 422, 403]
     assert {r.headers.get("cache-control") for r in odd} == {"no-store"}
+
+
+# ---- the demo --------------------------------------------------------------------------------------------------------
+
+
+def test_the_demo_has_no_people_and_reaches_no_account(demo):  # noqa: F811
+    """No list of people, no sign-in, no time zone to change, and no way to the unscoped database; a header or cookie of the real app means nothing."""
+    from app import db
+
+    there = routes_of(demo)
+    assert not [r for r in there if "/people" in r or r in ("PATCH /auth/me", "GET /auth/callback", "GET /auth/connect-gmail")]
+    c = visitor(demo)
+    for method, path in (("GET", "/people"), ("POST", "/people"), ("POST", f"/people/{ANA.id}/block"), ("POST", f"/people/{ANA.id}/unblock")):
+        assert c.request(method, path).status_code == 404
+    me = c.get("/auth/me").json()
+    assert me["demo"] is True and me.get("role") != "owner"
+    plain = c.get("/applications").json()
+    assert c.get("/applications", headers={"X-ApplTrack-User": ANA.id}).json() == plain and plain["total"] > 0
+    with pytest.raises(RuntimeError):
+        db.system_client()
