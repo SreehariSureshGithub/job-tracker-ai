@@ -168,7 +168,7 @@ UNREAD_CODES = {
 }
 
 
-@pytest.mark.parametrize("name", [pytest.param(n, marks=owner("mail-dev", "goes to the AI with the code in it")) if n == "German" else n for n in UNREAD_CODES])
+@pytest.mark.parametrize("name", UNREAD_CODES)
 def test_a_code_in_other_words_is_ignored(name):
     r = read(EMPLOYER, *UNREAD_CODES[name])
     assert r.ignore and not r.needs_ai
