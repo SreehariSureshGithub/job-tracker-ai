@@ -39,7 +39,7 @@ from psycopg.types.json import Jsonb
 import recorded
 from app import config, crypto, sync_job
 from disconnect_support import FRONT, OWNER, TOKEN_KEY, World, mail, until
-from people_db import PeopleDB, email_key
+from people_db import OWNER_ID, PeopleDB, email_key
 
 SERVER, POSTGREST = os.environ.get("APPLTRACK_TEST_PG"), os.environ.get("APPLTRACK_TEST_POSTGREST")
 needs_postgres = pytest.mark.skipif(not (SERVER and POSTGREST), reason="set APPLTRACK_TEST_PG and APPLTRACK_TEST_POSTGREST to a local Postgres and PostgREST")
@@ -69,7 +69,7 @@ class Someone:
         return [t.lower() for t in (self.word, self.id, self.email, self.name, self.google_id)]
 
 
-ALEX = Someone("owner", "0a0a0a0a-1111-4111-8111-000000000001", OWNER, "Alex Morgan", "Quokkafern", "111100000000000000001", 1000, "owner")
+ALEX = Someone("owner", OWNER_ID, OWNER, "Alex Morgan", "Quokkafern", "111100000000000000001", 1000, "owner")
 ANA = Someone("ana", "0b0b0b0b-2222-4222-8222-000000000002", "ana.finch@mail.example", "Ana Finch", "Walrusmint", "222200000000000000002", 2000)
 BEN = Someone("ben", "0c0c0c0c-3333-4333-8333-000000000003", "ben.marlow@mail.example", "Ben Marlow", "Heronslate", "333300000000000000003", 3000)
 EVERYBODY = (ALEX, ANA, BEN)

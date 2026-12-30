@@ -15,6 +15,7 @@ import recorded
 from app.constants import PLATFORMS, STATUSES
 from app.demo.store import DemoDB, Query, Result
 
+OWNER_ID = "0a0a0a0a-1111-4111-8111-000000000001"  # the owner in every test
 TABLES = (*recorded.PERSONAL, *recorded.SYSTEM)
 
 UNIQUE = {  # the first one is the primary key
