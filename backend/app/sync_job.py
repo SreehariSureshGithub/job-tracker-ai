@@ -85,6 +85,10 @@ class Jobs:
         with self.lock:
             return self.jobs.get(key)
 
+    def forget(self, key: str) -> None:
+        with self.lock:
+            self.jobs.pop(key, None)
+
     def start(
         self, key: str, events: Callable[[], Iterator[dict[str, Any]]], *,
         on_error: Callable[[str, str | None], None] | None = None, on_done: Callable[[], None] | None = None,

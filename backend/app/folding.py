@@ -54,7 +54,7 @@ def _rejection(payload: dict[str, Any]) -> bool:
 def _foldable(type_: str, payload: dict[str, Any]) -> bool:
     """Incoming mail about one job that either needs you or asks whether the job is one you have. An e-mail naming
     several jobs keeps one item for each, and so does a rejection."""
-    if type_ == "conflict" or payload.get("direction") == "out" or payload.get("source_message_id") or _rejection(payload):
+    if type_ in ("conflict", "unsure_email") or payload.get("direction") == "out" or payload.get("source_message_id") or _rejection(payload):
         return False
     return _needs_you(payload) or payload.get("group") == "duplicate"
 
@@ -181,6 +181,8 @@ def open_question(store, idx: Index, payload: dict[str, Any]) -> str | None:
     added nor taken off the list: later mail about it is asked too."""
     mine = _job(idx, None, payload)
     for item in store.open_review_items():
+        if item["type"] == "unsure_email":  # nobody knows yet what it asks
+            continue
         theirs = item.get("payload") or {}
         code = theirs.get("similar_app_code") or theirs.get("suggested_app_code")
         if code and _same_job(mine, _job(idx, item.get("app_code"), theirs)):

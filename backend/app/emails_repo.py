@@ -122,6 +122,12 @@ def thread_apps(client, thread_id: str) -> list[str]:
     return sorted({r["app_code"] for r in rows if r.get("app_code")})
 
 
+def thread_emails(client, thread_id: str) -> list[dict[str, Any]]:
+    """The stored mail of one conversation, both directions."""
+    return (client.table(EMAILS).select("gmail_message_id,direction,received_at").eq("gmail_thread_id", thread_id)
+            .execute().data)
+
+
 def linked_emails(client) -> list[dict[str, Any]]:
     """Every stored e-mail that is linked to an application."""
     rows = _all_pages(lambda: client.table(EMAILS).select("gmail_message_id,gmail_thread_id,app_code").order("gmail_message_id"))
@@ -241,6 +247,11 @@ def _all_pages(query) -> list[dict[str, Any]]:
             return rows
 
 
+def all_rows(client, table: str, order: str) -> list[dict[str, Any]]:
+    """Every row a person has in one table."""
+    return _all_pages(lambda: client.table(table).select("*").order(order))
+
+
 def mail_for_facts(client) -> list[dict[str, Any]]:
     """What followups.mail_facts needs, for all applications at once: every stored e-mail, without its summary."""
     cols = "gmail_message_id,gmail_thread_id,app_code,received_at,direction,from_address,subject"
@@ -258,6 +269,29 @@ def pending_emails(client, limit: int) -> list[dict[str, Any]]:
         .execute()
     )
     return [r for r in res.data if (r.get("direction") or "in") == "in"][:limit]
+
+
+def all_pending(client) -> list[dict[str, Any]]:
+    """Every incoming e-mail that is still unread, however many."""
+    cols = "gmail_message_id,gmail_thread_id,app_code,from_address,subject,received_at,direction,classification,summary"
+    rows = _all_pages(lambda: client.table(EMAILS).select(cols).eq("summary_source", "pending").order("gmail_message_id"))
+    return [r for r in rows if (r.get("direction") or "in") == "in"]
+
+
+def is_pending(client, message_id: str) -> bool:
+    """Read now: the person may have answered it a moment ago."""
+    rows = client.table(EMAILS).select("summary_source").eq("gmail_message_id", message_id).limit(1).execute().data
+    return bool(rows) and rows[0]["summary_source"] == "pending"
+
+
+def close_read_item(client, item: dict[str, Any]) -> None:
+    """A question about mail that could not be read, which has been read now. Marked, since nobody answered it."""
+    changed = (client.table(REVIEW).update({
+        "status": "dismissed", "resolved_at": datetime.now(timezone.utc).isoformat(),
+        "payload": _clean({**(item.get("payload") or {}), "read_later": True}),
+    }).eq("id", item["id"]).eq("status", "open").execute().data)
+    if changed and (message_id := item_message_id(item)):
+        clear_needs_review_if_done(client, message_id)
 
 
 def count_pending(client) -> int:

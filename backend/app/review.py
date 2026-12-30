@@ -12,10 +12,13 @@ are attributed to you in activity_log and optimistic-concurrency checked):
 - conflict                Approve: re-apply the proposed changes on top of the CURRENT row (thread lists are merged).
 - new_application         Approve: create the application from the (edited) draft and attach the e-mail to it.
                           Reassign: it is not new after all - attach the e-mail to an existing application.
+- unsure_email            Mail nobody could read for sure. What it is comes first (unsure.py); here it can only be
+                          dismissed.
 - every type              Dismiss: close the item without changing anything else.
 
 Groups (what the page sorts by): `answer` (something waits for your reply; an unmatched_email item with an app_code is
-mail already on that application, and approving it just says it is dealt with), `duplicate`, `unconfirmed`, `other`.
+mail already on that application, and approving it just says it is dealt with), `duplicate`, `unconfirmed`, `other`; and
+`unsure`, named only when there is such mail.
 
 One e-mail can name several applications. Each of its items then carries payload.source_message_id (only one of them can
 also carry gmail_message_id), and resolving one never links the e-mail or its thread to an application: they belong to
@@ -45,6 +48,7 @@ from .textclean import tidy
 ACTIONS = ("approve", "reassign", "dismiss")
 BULK_ACTIONS = ("create", "dismiss")
 GROUPS = ("answer", "duplicate", "unconfirmed", "other")
+UNSURE, UNSURE_GROUP = "unsure_email", "unsure"
 _DRAFT_FIELDS = ("company", "role", "location", "platform", "job_ref", "contact", "status", "date_applied")
 
 
@@ -64,6 +68,9 @@ class Store(Protocol):
     def update_app(self, app_code: str, changes: dict[str, Any], expected_updated_at: str) -> dict[str, Any] | None: ...
     def insert_app(self, data: dict[str, Any]) -> dict[str, Any]: ...
     def all_apps(self) -> list[dict[str, Any]]: ...
+    def update_item(self, item_id: int, fields: dict[str, Any]) -> bool: ...
+    def update_email(self, message_id: str, fields: dict[str, Any]) -> None: ...
+    def thread_emails(self, thread_id: str | None) -> list[dict[str, Any]]: ...
 
 
 class SupabaseReviewStore:
@@ -101,11 +108,20 @@ class SupabaseReviewStore:
     def all_apps(self):
         return applications_repo.fetch_all_applications(self.c)
 
+    def update_item(self, item_id, fields):
+        return emails_repo.update_review_item(self.c, item_id, fields)
+
+    def update_email(self, message_id, fields):
+        emails_repo.update_email(self.c, message_id, fields)
+
+    def thread_emails(self, thread_id):
+        return emails_repo.thread_emails(self.c, thread_id) if thread_id else []
+
 
 # ---- helpers ---------------------------------------------------------------------------------------------------
 
 
-def _app_or_fail(store: Store, app_code: str | None) -> dict[str, Any]:
+def app_or_fail(store: Store, app_code: str | None) -> dict[str, Any]:
     if not app_code:
         raise ReviewError("Choose an application first.")
     app = store.get_app(app_code)
@@ -114,7 +130,7 @@ def _app_or_fail(store: Store, app_code: str | None) -> dict[str, Any]:
     return app
 
 
-def _write(store: Store, app: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+def write_app(store: Store, app: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     if not changes:
         return app
     row = store.update_app(app["app_code"], changes, app["updated_at"])
@@ -123,7 +139,7 @@ def _write(store: Store, app: dict[str, Any], changes: dict[str, Any]) -> dict[s
     return row
 
 
-def _local_date(ts: str | None):
+def local_date(ts: str | None):
     return datetime.fromisoformat(str(ts)).astimezone(zone.current()).date() if ts else None
 
 
@@ -137,7 +153,7 @@ def attach_changes(app: dict[str, Any], email: dict[str, Any] | None, suggested_
         changes["gmail_thread_ids"] = [*threads, email["gmail_thread_id"]]
     if email.get("direction") == "out" or email.get("classification") not in HUMAN_REPLY_CLASSES:
         return changes  # an acknowledgement or your own mail: link it, nothing more
-    received = _local_date(email.get("received_at"))
+    received = local_date(email.get("received_at"))
     last = str(app.get("last_update_date") or "")[:10]
     if received and received.isoformat() > last:
         changes["last_update_date"] = received.isoformat()
@@ -168,11 +184,11 @@ def _cover(store: Store, item: dict[str, Any], app: dict[str, Any]) -> dict[str,
             store.link_email(message_id, app["app_code"])
             if (thread := email.get("gmail_thread_id")) and thread not in threads:
                 threads.append(thread)
-    return _write(store, app, {"gmail_thread_ids": threads}) if threads != list(app.get("gmail_thread_ids") or []) else app
+    return write_app(store, app, {"gmail_thread_ids": threads}) if threads != list(app.get("gmail_thread_ids") or []) else app
 
 
 def _attach(store: Store, item: dict[str, Any], app_code: str | None) -> dict[str, Any]:
-    app = _app_or_fail(store, app_code)
+    app = app_or_fail(store, app_code)
     email = _email_of(store, item)
     suggested = (item.get("payload") or {}).get("suggested_status")
     changes = attach_changes(app, email, suggested)
@@ -181,7 +197,7 @@ def _attach(store: Store, item: dict[str, Any], app_code: str | None) -> dict[st
         changes.update(posting_to_fill(app, (payload.get("draft") or payload).get("job_ref")))
     if _one_of_many(item):
         changes.pop("gmail_thread_ids", None)
-    row = _write(store, app, changes)
+    row = write_app(store, app, changes)
     if email is not None and not _one_of_many(item):
         store.link_email(email["gmail_message_id"], app["app_code"])
     return row
@@ -197,7 +213,7 @@ def _create(store: Store, item: dict[str, Any], application: dict[str, Any]) -> 
             # Created from a rejection or a reply: that mail is the latest thing that happened to it.
             if email.get("summary"):
                 data.setdefault("latest_reply_summary", email["summary"])
-            if received := _local_date(email.get("received_at")):
+            if received := local_date(email.get("received_at")):
                 data["last_update_date"] = max(str(data.get("last_update_date") or ""), received.isoformat())
     row = store.insert_app(data)
     if email is not None and not _one_of_many(item):
@@ -211,6 +227,8 @@ def _create(store: Store, item: dict[str, Any], application: dict[str, Any]) -> 
 def group_of(item: dict[str, Any]) -> str:
     """The group the sync gave the item, else (items written before there were groups) derived from what it is."""
     payload = item.get("payload") or {}
+    if item["type"] == UNSURE:
+        return UNSURE_GROUP
     if payload.get("group") in GROUPS:
         return payload["group"]
     if item["type"] == "unmatched_email" and (item.get("app_code") or payload.get("classification") in
@@ -243,7 +261,7 @@ def application_from_draft(item: dict[str, Any], today: date) -> dict[str, Any]:
         raise ReviewError("Open this one: the draft has no company or no role.")
     payload = item.get("payload") or {}
     data = {k: v for k in _DRAFT_FIELDS if (v := payload["draft"].get(k))}
-    received = _local_date(payload.get("received_at"))
+    received = local_date(payload.get("received_at"))
     data.setdefault("date_applied", (received or today).isoformat())
     data.setdefault("last_update_date", data["date_applied"])
     try:
@@ -317,6 +335,8 @@ def resolve(
         raise ReviewError(f"This item was already {item['status']}.", 409)
     kind, payload = item["type"], item.get("payload") or {}
     row: dict[str, Any] | None = None
+    if kind == UNSURE and action != "dismiss":
+        raise ReviewError("Say first what this e-mail is.")
 
     if action == "dismiss":
         status = "dismissed"
@@ -327,28 +347,28 @@ def resolve(
         status = "reassigned"
     elif kind == "unmatched_email":
         if item.get("app_code") and app_code in (None, item["app_code"]):
-            row = _app_or_fail(store, item["app_code"])  # already on that application: it is only dealt with
+            row = app_or_fail(store, item["app_code"])  # already on that application: it is only dealt with
         else:
             row = _attach(store, item, app_code or payload.get("suggested_app_code"))
         status = "approved"
     elif kind == "blocked_status_change":
-        app = _app_or_fail(store, item.get("app_code"))
+        app = app_or_fail(store, item.get("app_code"))
         suggested = payload.get("suggested_status")
         if not suggested:
             raise ReviewError("This item has no suggested status.")
         changes = {"status": suggested} if app["status"] != suggested else {}
         if payload.get("suggested_interview_at") and not app.get("interview_at"):  # a time the e-mail stated
             changes["interview_at"] = payload["suggested_interview_at"]
-        row = _write(store, app, changes)
+        row = write_app(store, app, changes)
         status = "approved"
     elif kind == "conflict":
-        app = _app_or_fail(store, item.get("app_code"))
+        app = app_or_fail(store, item.get("app_code"))
         proposed = dict(payload.get("proposed_changes") or {})
         if "gmail_thread_ids" in proposed:  # merge, never drop a thread someone added meanwhile
             cur = list(app.get("gmail_thread_ids") or [])
             proposed["gmail_thread_ids"] = [*cur, *[t for t in proposed["gmail_thread_ids"] if t not in cur]]
         changes = {k: v for k, v in proposed.items() if k in applications_repo.WRITABLE_COLUMNS and app.get(k) != v}
-        row = _write(store, app, changes)
+        row = write_app(store, app, changes)
         status = "approved"
     elif kind == "new_application":
         if not application:

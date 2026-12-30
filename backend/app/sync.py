@@ -20,7 +20,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator, Protocol
 
-from . import applications_repo, emails_repo, folding, gmail_link, state_repo, zone
+from . import applications_repo, emails_repo, folding, gmail_link, state_repo, unsure, welcome, zone
 from .ai import AiService
 from .classifier import Classification, classify
 from .filing import Filed, distinct_jobs, file_mail, job_key, template_summary
@@ -79,11 +79,14 @@ class Store(Protocol):
     def thread_apps(self, thread_id: str) -> list[str]: ...
     def open_review_items(self) -> list[dict[str, Any]]: ...
     def update_review_item(self, item_id: int, fields: dict[str, Any]) -> bool: ...
+    def all_pending(self) -> list[dict[str, Any]]: ...
+    def is_pending(self, message_id: str) -> bool: ...
+    def close_read_item(self, item: dict[str, Any]) -> None: ...
 
 
 # The methods of Store that write: with a gate, each is a unit of its own.
 STORE_WRITES = ("set_state", "insert_email", "create_review_item", "update_app", "update_email", "insert_app",
-                "close_review_item", "close_answer_items", "update_review_item")
+                "close_review_item", "close_answer_items", "update_review_item", "close_read_item")
 
 
 class SupabaseStore:
@@ -160,6 +163,15 @@ class SupabaseStore:
 
     def update_review_item(self, item_id, fields):
         return emails_repo.update_review_item(self.c, item_id, fields)
+
+    def all_pending(self):
+        return emails_repo.all_pending(self.c)
+
+    def is_pending(self, message_id):
+        return emails_repo.is_pending(self.c, message_id)
+
+    def close_read_item(self, item):
+        emails_repo.close_read_item(self.c, item)
 
 
 # ---- helpers ---------------------------------------------------------------------------------------------------
@@ -288,9 +300,11 @@ def process_email(
     existing: bool = False,
     can_create: bool = True,
     own: str = "",
+    invited: bool = False,
 ) -> None:
     """Process one incoming e-mail. `ai` is Gemini's answer for it, if it was asked (only ever for mail the rules were
-    unsure about). `existing=True` updates a row stored earlier instead of inserting a new one."""
+    unsure about). `existing=True` updates a row stored earlier instead of inserting a new one. `invited`: its person is
+    not the owner, and is asked about mail that nobody could read (see unsure.py)."""
     cls: Classification = reading.classification
     jobs = distinct_jobs(reading.jobs)
     if reading.complete and jobs:
@@ -301,11 +315,13 @@ def process_email(
     if use_ai:
         cls = Classification(ai.classification, ai.confidence, hits=["ai"])
         summary = _storable(mask_codes(ai.summary or "")) or summary
+    pending = reading.needs_ai and not use_ai  # unsure and no AI yet: it waits for a later sync
     filed = file_mail(store, idx, meta, reading, cls, summary, ai=ai if use_ai else None, counters=counters, own=own,
-                      can_create=can_create)
+                      can_create=can_create, ask_what=invited and pending)
 
     needs_review = bool(filed.review)
-    pending = reading.needs_ai and not use_ai  # unsure and no AI yet: it waits for a later sync
+    if invited and not needs_review:  # the rules know enough, and nothing is left to ask: it does not wait
+        pending = False
     row = {
         "gmail_message_id": meta.id,
         "gmail_thread_id": meta.thread_id,
@@ -320,7 +336,12 @@ def process_email(
         "needs_review": needs_review,
         "direction": "in",
     }
+    def ask() -> None:
+        _store_items(store, idx, meta, filed, several=len(jobs) > 1, again=existing, counters=counters)
+
     if existing:
+        if invited:  # the new question before the mail counts as read: cut short in between, it is read once more
+            ask()
         fields = ["app_code", "classification", "confidence", "summary", "summary_source"]
         if needs_review:  # never cleared here: a question asked earlier may still be open
             fields.append("needs_review")
@@ -330,7 +351,10 @@ def process_email(
         store.insert_email(row)
     counters.bump("by_ai" if use_ai else "pending" if pending else "by_rules")
     counters.layout(meta, reading)
-    _store_items(store, idx, meta, filed, several=len(jobs) > 1, again=existing, counters=counters)
+    if not (existing and invited):
+        ask()
+    elif not pending:
+        unsure.close_read(store, meta.id)
 
     for entry in filed.away:
         away.append({"gmail_message_id": meta.id, "subject": mask_codes(meta.subject)[:160],
@@ -349,9 +373,11 @@ def run_sync(
     ai: AiService | None = None,
     gate: Gate | None = None,
     allowed: Callable[[], bool] | None = None,
+    invited: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Yield progress events: start, listed, progress..., done | error | stopped. Only one run of a person at a time.
-    `allowed` says whether they may still be synced; it is asked with every look at the connection."""
+    `allowed` says whether they may still be synced; it is asked with every look at the connection. `invited`: they are
+    not the owner. They may have chosen a first import, and mail nobody could read becomes a question to them."""
     lock = _locks.get(getattr(store, "user_id", None))
     if not lock.acquire(blocking=False):
         yield {"type": "busy", "message": "A sync is already running."}
@@ -363,7 +389,7 @@ def run_sync(
             store = Gated(store, gate, STORE_WRITES)
             if ai is not None:
                 ai.usage = Gated(usage, gate, ("log",))
-        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate, allowed)
+        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate, allowed, invited)
     except SyncStopped:
         stopped = True
     except Exception:
@@ -380,7 +406,7 @@ def run_sync(
 
 def _run(
     store: Store, source, own_address: str | None, now: datetime, ai: AiService | None = None, gate: Gate | None = None,
-    allowed: Callable[[], bool] | None = None,
+    allowed: Callable[[], bool] | None = None, invited: bool = False,
 ) -> Iterator[dict[str, Any]]:
     unit = gate.unit if gate is not None else nullcontext
     connection = store.get_state(gmail_link.KEY)
@@ -403,6 +429,13 @@ def _run(
     idx = build_index(apps)
     last = (store.get_state(KEY_LAST_SYNC) or {}).get("at")
     since, first_run = compute_since(apps, last, now)
+    chosen = store.get_state(welcome.IMPORT_KEY) if invited else None
+    from_day = welcome.waiting_import(chosen)
+    if from_day:  # on a first run the chosen day is the answer to "how far back?"
+        since = from_day if first_run else min(since, from_day)
+    if invited:
+        with unit(), unsure.settling(store.user_id):
+            unsure.make_good(store)
     yield {"type": "start", "since": since.isoformat(), "first_run": first_run}
 
     history_id = source.profile_history_id()
@@ -412,7 +445,7 @@ def _run(
     # (since the last sync) never reaches back to it. Until the backfill has completed once, also list ALL sent mail
     # from the earliest date_applied. Already-stored mail is skipped by the usual de-duplication.
     backfill = store.get_state(KEY_SENT_BACKFILL) is None
-    backfill_since, _ = compute_since(apps, None, now)
+    backfill_since = from_day or compute_since(apps, None, now)[0]
     backfill_listed = 0
     if backfill and backfill_since < since:
         have = {r.id for r in refs}
@@ -476,6 +509,10 @@ def _run(
     if ai is not None:
         ai.begin()  # today's usage, from ai_usage
 
+    def settling():
+        """While a mail of an invited person is settled, they cannot be answering it at the same moment."""
+        return unsure.settling(store.user_id) if invited else nullcontext()
+
     # Backlog: e-mails stored 'pending' by earlier syncs (the rules were unsure and the AI was out of quota or off).
     # First pass is free: a pending e-mail whose sender + subject are now recognisably junk is closed without a call.
     backlog: list[str] = []
@@ -483,8 +520,13 @@ def _run(
     for row in sorted(pending_rows, key=lambda r: r["received_at"] or ""):
         c = classify(row.get("subject"), "", row.get("from_address"))
         if c.classification == "Irrelevant" and c.confident:
-            store.update_email(row["gmail_message_id"], {"classification": "Irrelevant", "confidence": round(c.confidence, 2),
-                                                         "summary_source": "rules"})
+            with unit(), settling():
+                if invited and not store.is_pending(row["gmail_message_id"]):
+                    continue
+                store.update_email(row["gmail_message_id"], {
+                    "classification": "Irrelevant", "confidence": round(c.confidence, 2), "summary_source": "rules"})
+                if invited:
+                    unsure.close_read(store, row["gmail_message_id"])
             counters.bump("backlog_irrelevant")
         else:
             backlog.append(row["gmail_message_id"])
@@ -503,6 +545,7 @@ def _run(
         """Process one chunk, oldest first: AI answers for the unsure incoming mail (most important first), then each
         e-mail through its own path. Sent mail never reaches the AI."""
         nonlocal done_n
+        waited = invited and existing and not can_create  # asked about in Needs review
         readings: dict[str, Any] = {}  # incoming: a Reading; sent: the cleaned text
         for m, b in items:
             try:
@@ -523,6 +566,8 @@ def _run(
                 if not meta.is_sent:
                     # Read again: an earlier e-mail of this chunk may have started tracking this thread.
                     reading = _read(idx, meta, b)
+                    if waited and not store.is_pending(meta.id):
+                        continue  # answered meanwhile: never sent
                     if meta.id in selected and ai is not None and ai.available and reading.needs_ai:
                         try:  # the AI must never fail the sync
                             answer = yield from ai.request(message_id=meta.id, from_header=meta.from_header,
@@ -530,8 +575,12 @@ def _run(
                                                            to_header=meta.to_header)
                         except Exception:
                             answer = None
+                    if waited and answer is None and reading.needs_ai:
+                        continue  # no answer: its question stands as it is
                 # Written right away (no yield in between): an interrupted sync never throws a paid answer away.
-                with unit():  # the whole of one mail, or none of it
+                with unit(), settling():  # the whole of one mail, or none of it
+                    if waited and not store.is_pending(meta.id):
+                        continue  # answered while Gemini was reading it: the person's word counts
                     if meta.is_sent:
                         before = len(touched)
                         process_outbound(store, idx, meta, readings[meta.id], b.attachments, own, counters,
@@ -540,7 +589,7 @@ def _run(
                             remember_dirty()  # before the next yield: an abort must not lose the follow-up count
                     else:
                         process_email(store, idx, meta, reading, counters, away, ai=answer, existing=existing,
-                                      can_create=can_create, own=own)
+                                      can_create=can_create, own=own, invited=invited)
                     save_away()
             except Exception as e:  # one bad email must not stop the sync
                 counters.bump("errors")
@@ -636,6 +685,8 @@ def _run(
             store.set_state(KEY_LAST_SYNC, {"at": now.isoformat(), "summary": summary})
             if history_id:
                 store.set_state(KEY_HISTORY, {"id": history_id})
+            if from_day and (rec := store.get_state(welcome.IMPORT_KEY) or {}).get("id") == chosen["id"]:
+                store.set_state(welcome.IMPORT_KEY, {**rec, "finished_at": datetime.now(timezone.utc).isoformat()})
         if connection and not partial:  # the first sync of a connection is through: reminders run again
             store.set_state(gmail_link.KEY_CAUGHT_UP, {"id": connection.get("id")})
         save_away()

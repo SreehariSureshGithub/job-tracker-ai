@@ -2,9 +2,9 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from .. import people
+from .. import leaving, people
 from ..auth import require_owner
 
 router = APIRouter(prefix="/people", tags=["people"], dependencies=[Depends(require_owner)])
@@ -41,3 +41,20 @@ def block(person_id: str) -> dict[str, Any]:
 @router.post("/{person_id}/unblock")
 def unblock(person_id: str) -> dict[str, Any]:
     return _made(people.unblock, person_id)
+
+
+class RemoveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: str = Field(max_length=300)
+
+
+@router.post("/{person_id}/remove")
+def remove(person_id: str, body: RemoveIn) -> dict[str, Any]:
+    """The person and everything about them. The answer says nothing of what there was."""
+    person = _made(people.to_remove, person_id, body.confirm)
+    try:
+        leaving.delete(person)
+    except leaving.NotDeleted:
+        raise HTTPException(503, "This person could not be removed just now. Nothing was deleted; they are signed out. "
+                                 "Try again.") from None
+    return {"removed": True}

@@ -1,10 +1,10 @@
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import auth_sessions, crypto, gmail_link, oauth, people, zone
+from .. import auth_sessions, crypto, gmail_link, oauth, people, welcome, zone
 from ..auth import current_person, require_user
 from ..config import Settings, get_settings
 from ..db import user_db
@@ -13,6 +13,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 # The session a browser had when a sign-in began, kept in its cookie under this name: it signs nobody in.
 PREVIOUS_SID = "previous_sid"
+# Where a browser goes back to after connecting Gmail: Settings, or the welcome steps when it came from there.
+CONNECT_FROM, FROM_WELCOME = "connect_from", "welcome"
 
 
 def _to_frontend(path: str = "/", **params: str) -> RedirectResponse:
@@ -57,14 +59,18 @@ def _start_over(request: Request, previous: str | None) -> None:
 
 
 @router.get("/connect-gmail")
-def connect_gmail(request: Request):
-    """Give a signed-in user the Gmail permission screen. The session is kept whatever happens there."""
+def connect_gmail(request: Request, came_from: str | None = Query(default=None, alias="from")):
+    """Give a signed-in user the Gmail permission screen. The session is kept whatever happens there. `from` is never an
+    address: the one word that counts leads back to the welcome steps."""
     s = get_settings()
     if s.auth_disabled:
         return _to_frontend("/settings")
     if not current_person(request):
         return _to_frontend("/login")
     _require_configured(s)
+    request.session.pop(CONNECT_FROM, None)
+    if came_from == FROM_WELCOME:
+        request.session[CONNECT_FROM] = FROM_WELCOME
     return _to_google(request, oauth.start_connect, s, purpose="connect", session=request.session.get("sid"))
 
 
@@ -72,12 +78,13 @@ def connect_gmail(request: Request):
 def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
     s = get_settings()
     pending = auth_sessions.oauth_take(request.session.pop("oauth", None))
+    back_to = "/welcome" if request.session.pop(CONNECT_FROM, None) == FROM_WELCOME else "/settings"
     if pending and pending.purpose == "connect":
-        return _finish_connect(request, s, pending, code, state, error)
+        return _finish_connect(request, s, pending, code, state, error, back_to)
     # Signing in starts by ending the session, so whoever still has one was connecting Gmail, too long ago to say more.
     stale = not pending or not state or state != pending.state
     if stale and current_person(request):
-        return _to_frontend("/settings", gmail="expired")
+        return _to_frontend(back_to, gmail="expired")
 
     if error:  # e.g. user pressed Cancel on the consent screen
         return _to_frontend("/login", error="denied")
@@ -109,12 +116,13 @@ def callback(request: Request, code: str | None = None, state: str | None = None
 
 
 def _finish_connect(
-    request: Request, s: Settings, pending: auth_sessions.Pending, code: str | None, state: str | None, error: str | None
+    request: Request, s: Settings, pending: auth_sessions.Pending, code: str | None, state: str | None, error: str | None,
+    back_to: str,
 ) -> RedirectResponse:
     """Back from the Gmail permission screen. Nothing is stored unless the answer is `connected`."""
 
     def answer(outcome: str) -> RedirectResponse:
-        return _to_frontend("/settings", gmail=outcome)
+        return _to_frontend(back_to, gmail=outcome)
 
     person = current_person(request)
     if not person:
@@ -166,7 +174,8 @@ def logout(request: Request) -> dict:
 
 def _me(person: people.Person, time_zone: str) -> dict:
     return {"id": person.id, "email": person.email, "name": person.name, "picture": person.picture,
-            "role": people.OWNER if person.is_owner else people.MEMBER, "time_zone": time_zone}
+            "role": people.OWNER if person.is_owner else people.MEMBER, "time_zone": time_zone,
+            "welcome": welcome.shown_to(person)}
 
 
 @router.get("/me")

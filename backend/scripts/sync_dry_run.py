@@ -229,6 +229,21 @@ class DryRunStore(sync.SupabaseStore):
         found = {i["id"]: i for i in [*stored, *planned]}
         return sum(self.close_review_item(i["id"], "approved") for i in self._still_open(list(found.values())))
 
+    def all_pending(self):
+        stored = [] if self.replay else super().all_pending()
+        changed = {message_id: fields for message_id, fields in self.would_email_updates}
+        stored = [r for r in stored if changed.get(r["gmail_message_id"], {}).get("summary_source", "pending") == "pending"]
+        return [*stored, *(e for e in self.would_email if e.get("summary_source") == "pending" and e.get("direction") != "out")]
+
+    def is_pending(self, message_id):
+        planned = next((e for e in self.would_email if e["gmail_message_id"] == message_id), None)
+        if planned:
+            return planned.get("summary_source") == "pending"
+        return not self.replay and super().is_pending(message_id)
+
+    def close_read_item(self, item):  # NEVER write in a preview
+        self.close_review_item(item["id"], "dismissed")
+
     def unfinished_emails(self, limit):
         return [] if self.replay else super().unfinished_emails(limit)
 

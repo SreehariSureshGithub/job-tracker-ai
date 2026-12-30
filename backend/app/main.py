@@ -11,7 +11,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import logs
 from .config import Settings, get_settings
 from .ratelimit import Limiter, client_ip
-from .routers import ai, applications, auth, extract, feed, gmail, people, review, stats, sync
+from .routers import account, ai, applications, auth, extract, feed, gmail, people, review, stats, sync, welcome
 
 SESSION_DAYS = 30  # the cookie's lifetime; the server-side record also ends after 30 days (see auth_sessions)
 BODY_LIMIT = 64_000  # bytes per request body
@@ -23,12 +23,12 @@ _ready_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ready")
 
 
 def _database_answers() -> bool:
-    """One tiny query (a single id from users, so that a database without the accounts step says it is not ready).
+    """One tiny query (one row of users, with the newest column: a database without its last step is not ready).
     False on any error or after READY_TIMEOUT; never raises."""
     from .db import system_client
 
     def probe() -> None:
-        system_client().table("users").select("id").limit(1).execute()
+        system_client().table("users").select("id,welcomed_at").limit(1).execute()
 
     try:
         _ready_pool.submit(probe).result(timeout=READY_TIMEOUT)
@@ -196,6 +196,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(ai.router)
         app.include_router(extract.router)
         app.include_router(people.router)
+        app.include_router(welcome.router)
+        app.include_router(account.router)
+        app.include_router(review.answers)
     # These work on whatever user_db() returns: one person's view of the database, or the visitor's in-memory demo copy.
     app.include_router(applications.router)
     app.include_router(stats.router)

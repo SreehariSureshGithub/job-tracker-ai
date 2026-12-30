@@ -49,6 +49,8 @@ def notifications(person: Person = Depends(require_user)) -> dict[str, Any]:
         if n["id"].startswith("review:"):
             n["id"] = public_ids.public_key(n["id"], person.id)
             n["href"] = "/review#item-" + n["id"].partition(":")[2]
+        if "member_ids" in n:
+            n["member_ids"] = [public_ids.public_key(m, person.id) for m in n["member_ids"]]
     return {"unread": sum(1 for i in items if not i["read"]), "items": items}
 
 

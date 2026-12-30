@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 
-from . import folding, zone
+from . import folding, unsure, zone
 from .ai import AiResult
 from .classifier import HUMAN_REPLY_CLASSES, STATUS_FOR_CLASS, Classification, asking_sentence
 from .emails_repo import item_message_id
@@ -129,8 +129,9 @@ class _Mail:
 
 def file_mail(
     store, idx: Index, meta: MailMeta, reading: Reading, cls: Classification, summary: str, *,
-    ai: AiResult | None, counters, own: str = "", can_create: bool = True,
+    ai: AiResult | None, counters, own: str = "", can_create: bool = True, ask_what: bool = False,
 ) -> Filed:
+    """`ask_what`: nobody could read this mail for sure, and its person is asked what it is (see unsure.py)."""
     m = _Mail(store, idx, meta, reading, cls, summary, ai, counters, own, can_create)
     if reading.bounce:
         _bounced(m)
@@ -142,12 +143,26 @@ def file_mail(
         _from_broken_layout(m)
     else:
         _from_words(m)
+    if ask_what:
+        _ask_what_it_is(m)
     m.out.summary = m.summary
     for item in m.out.review:  # an item on an application shows its names when the e-mail states none
         if app := idx.apps.get(item.app_code or ""):
             for key in ("company", "role"):
                 item.payload[key] = item.payload.get(key) or app.get(key)
     return m.out
+
+
+def _ask_what_it_is(m: _Mail) -> None:
+    """One question in place of what the rules would have asked. Mail in which they found a question to you says enough,
+    and mail about several jobs has a question for each already."""
+    asked = m.out.review
+    if m.cls.confident or len(asked) > 1:
+        return
+    job = m.reading.jobs[0] if m.reading.jobs else None
+    payload = asked[0].payload if asked else m.payload(
+        "other" if m.verified else "unconfirmed", company=job.company if job else None, role=job.role if job else None)
+    m.out.review = [Item(unsure.TYPE, m.out.app_code, unsure.payload_of(payload), unsure.REASON)]
 
 
 # ---- shared -----------------------------------------------------------------------------------------------------

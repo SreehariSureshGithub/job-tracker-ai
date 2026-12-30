@@ -3,7 +3,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import gmail, gmail_link, logs, public_ids, review
+from .. import gmail, gmail_link, logs, public_ids, review, unsure
 from ..auth import require_user
 from ..config import get_settings
 from ..db import user_db
@@ -16,6 +16,7 @@ from ..textclean import tidy
 from .applications import computed_after_write
 
 router = APIRouter(prefix="/review", tags=["review"])
+answers = APIRouter(prefix="/review", tags=["review"])  # not in the demo: it has no mail that could not be read
 
 _EMAIL_COLS = "gmail_message_id,gmail_thread_id,app_code,from_address,subject,received_at,classification,confidence,summary,summary_source,direction"
 _APP_COLS = "app_code,company,role,status,status_locked,platform,updated_at,last_update_date"
@@ -23,7 +24,10 @@ _APP_COLS = "app_code,company,role,status,status_locked,platform,updated_at,last
 
 def open_items(client) -> list[dict[str, Any]]:
     """Open review items, newest first, with their group and the e-mail and the application(s) they refer to."""
-    items = client.table("review_items").select("*").eq("status", "open").order("created_at", desc=True).limit(500).execute().data
+    return _shown(client, client.table("review_items").select("*").eq("status", "open").order("created_at", desc=True).limit(500).execute().data)
+
+
+def _shown(client, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     mids = sorted({m for i in items if (m := item_message_id(i))})
     emails = {e["gmail_message_id"]: e for e in client.table("emails").select(_EMAIL_COLS).in_("gmail_message_id", mids).execute().data} if mids else {}
     codes = set()
@@ -52,7 +56,7 @@ def list_review(person: Person = Depends(require_user)) -> dict[str, Any]:
     groups = dict.fromkeys(review.GROUPS, 0)
     for i in items:
         counts[i["type"]] = counts.get(i["type"], 0) + 1
-        groups[i["group"]] += 1
+        groups[i["group"]] = groups.get(i["group"], 0) + 1
     return {"total": len(items), "counts": counts, "groups": groups, "items": items}
 
 
@@ -72,7 +76,8 @@ class Bulk(BaseModel):
 def bulk_resolve(body: Bulk, person: Person = Depends(require_user)) -> dict[str, Any]:
     """Create the complete drafts, or dismiss, several items at once. The answer says what happened to each."""
     sent = {public_ids.raw(public_ids.REVIEW, person.id, i): i for i in body.ids}  # keeps the order, drops repeats
-    results = review.bulk(review.SupabaseReviewStore(user_db(person)), list(sent), body.action, today=today_local())
+    with unsure.settling(person.id):
+        results = review.bulk(review.SupabaseReviewStore(user_db(person)), list(sent), body.action, today=today_local())
     for r in results:
         r["id"] = sent[r["id"]]
     done = sum(r["ok"] for r in results)
@@ -132,10 +137,31 @@ def resolve_item(item_id: int, body: Resolve, person: Person = Depends(require_u
         application.setdefault("date_applied", today)
         application.setdefault("last_update_date", application["date_applied"])
     try:
-        out = review.resolve(review.SupabaseReviewStore(client), public_ids.raw(public_ids.REVIEW, person.id, item_id),
-                             body.action, app_code=body.app_code, application=application)
+        with unsure.settling(person.id):
+            out = review.resolve(review.SupabaseReviewStore(client), public_ids.raw(public_ids.REVIEW, person.id, item_id),
+                                 body.action, app_code=body.app_code, application=application)
     except review.ReviewError as e:
         raise HTTPException(e.status, str(e)) from e
     if out["application"]:
         out["application"] = computed_after_write(client, out["application"])
     return {**out, "item_id": item_id}
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal[tuple(unsure.KINDS)]  # type: ignore[valid-type]
+
+
+@answers.post("/{item_id}/answer")
+def answer_item(item_id: int, body: Answer, person: Person = Depends(require_user)) -> dict[str, Any]:
+    """What a mail is that could not be read. `item` is the ordinary question that takes its place, if one does."""
+    client, raw_id = user_db(person), public_ids.raw(public_ids.REVIEW, person.id, item_id)
+    try:
+        with unsure.settling(person.id):
+            out = unsure.answer(review.SupabaseReviewStore(client), raw_id, body.kind)
+    except review.ReviewError as e:
+        raise HTTPException(e.status, str(e)) from e
+    if out["application"]:
+        out["application"] = computed_after_write(client, out["application"])
+    item = _shown(client, client.table("review_items").select("*").eq("id", raw_id).eq("status", "open").execute().data)
+    return {**out, "item_id": item_id, "item": {**item[0], "id": item_id} if item else None}

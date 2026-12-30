@@ -23,7 +23,7 @@ from .db import system_client, user_db
 TABLE = "users"
 OWNER, MEMBER = "owner", "member"
 INVITED, ACTIVE, BLOCKED = "invited", "active", "blocked"
-_COLUMNS = "id,email,name,picture,role,status,time_zone,google_id,joined_at,last_sign_in_at,created_at"
+_COLUMNS = "id,email,name,picture,role,status,time_zone,google_id,joined_at,last_sign_in_at,created_at,welcomed_at"
 _GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
 _ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _UNIQUE_VIOLATION, _CHECK_VIOLATION = "23505", "23514"
@@ -67,6 +67,7 @@ class Person:
     status: str = INVITED
     time_zone: str = DISPLAY_TZ
     google_id: str | None = None
+    welcomed_at: str | None = None  # when the welcome steps ended (see welcome.py)
 
     @property
     def is_owner(self) -> bool:
@@ -78,7 +79,7 @@ class Person:
 def _person(row: dict[str, Any]) -> Person:
     return Person(id=str(row["id"]), email=row["email"], name=row.get("name"), picture=row.get("picture"),
                   role=row["role"], status=row["status"], time_zone=row.get("time_zone") or DISPLAY_TZ,
-                  google_id=row.get("google_id"))
+                  google_id=row.get("google_id"), welcomed_at=row.get("welcomed_at"))
 
 
 def public(row: dict[str, Any]) -> dict[str, Any]:
@@ -257,4 +258,58 @@ def unblock(user_id: str) -> dict[str, Any]:
 
 def set_time_zone(user_id: str, name: str) -> None:
     _users().update({"time_zone": name}).eq("id", user_id).execute()
+    auth_sessions.forget()
+
+
+def set_welcomed(user_id: str) -> None:
+    """The welcome steps are over, for good."""
+    now = datetime.now(timezone.utc).isoformat()
+    _users().update({"welcomed_at": now}).eq("id", user_id).is_("welcomed_at", "null").execute()
+    auth_sessions.forget()
+
+
+def listed(user_id: str) -> dict[str, Any]:
+    """A person's own entry in the list, for their download."""
+    row = _row("id", user_id)
+    return public(row) if row else {}
+
+
+# ---- leaving (see leaving.py, which says in which order) ---------------------------------------------------------
+
+
+def same_text(typed: str, address: str) -> bool:
+    """Was this address typed to confirm? Spaces around it and capitals do not matter."""
+    return bool(address) and typed.strip().lower() == address.strip().lower()
+
+
+def to_remove(user_id: str, typed: str) -> Person:
+    """The person the owner wants removed, once their address has been typed."""
+    try:
+        uuid.UUID(user_id)
+        row = _row("id", user_id)
+    except ValueError:
+        row = None
+    if row is None:
+        raise Refused(404, "Person not found.")
+    if row["role"] == OWNER:
+        raise Refused(400, "The owner cannot be removed.")
+    if not same_text(typed, row["email"]):
+        raise Refused(400, "That is not this person's address. Nothing was removed.")
+    return _person(row)
+
+
+def shut_out(user_id: str) -> None:
+    """From now on nothing lets them in, and nothing they have open works."""
+    _users().update({"status": BLOCKED}).eq("id", user_id).neq("role", OWNER).execute()
+    auth_sessions.end_all(user_id)
+
+
+def let_back(user_id: str, status: str) -> None:
+    _users().update({"status": status}).eq("id", user_id).neq("role", OWNER).execute()
+
+
+def delete_rows(user_id: str) -> None:
+    """Every row of this person in every table, in one transaction. The database refuses it for the owner. Somebody who
+    is gone already is no error."""
+    system_client().rpc("delete_person", {"p_user": user_id}).execute()
     auth_sessions.forget()

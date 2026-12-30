@@ -8,13 +8,13 @@ from fastapi import APIRouter, Depends
 from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
-from .. import emails_repo, gmail, gmail_link, logs, people, state_repo, sync, sync_gate, sync_turns, zone
+from .. import emails_repo, gmail, gmail_link, logs, people, state_repo, sync, sync_gate, sync_turns, welcome, zone
 from ..ai import AiService, available_to
 from ..auth import require_user
 from ..config import get_settings
 from ..db import user_db
 from ..people import Person
-from ..sync_job import JOBS
+from ..sync_job import JOBS, Job
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -67,7 +67,7 @@ def _sync(person: Person, gate: sync_gate.Gate) -> Iterator[dict[str, Any]]:
     ai = AiService.from_settings(client, settings, names, person)  # AI problems never fail the sync (see ai.py)
     try:
         yield from sync.run_sync(sync.SupabaseStore(client), source, own_address=own, ai=ai, gate=gate,
-                                 allowed=partial(people.is_active, person.id))
+                                 invited=not person.is_owner, allowed=partial(people.is_active, person.id))
     except gmail.ReconnectRequired as e:
         yield {"type": "error", "reconnect_required": True, "message": str(e)}
     except Exception as e:  # noqa: BLE001 - reported on the page and in the log (type and location only)
@@ -93,14 +93,19 @@ def _record_success(person: Person) -> None:
             store.set_state(KEY_LAST_ERROR, {})
 
 
+def start_job(person: Person) -> tuple[Job, bool]:
+    """(their job, whether this call started it)."""
+    return JOBS.start(person.id, partial(_events, person), on_error=partial(_record_error, person),
+                      on_done=partial(_record_success, person))
+
+
 @router.post("", status_code=202)
 def start_sync(person: Person = Depends(require_user)) -> dict[str, Any]:
     """Start a sync in the background (or return the one already running). Poll GET /sync/status for progress."""
     client = user_db(person)
     if gmail_link.state(client)[0] != gmail_link.CONNECTED:
         return gmail_link.refused_sync(client)
-    job, started = JOBS.start(person.id, partial(_events, person), on_error=partial(_record_error, person),
-                              on_done=partial(_record_success, person))
+    job, started = start_job(person)
     return {"started": started, "job": job.public()}
 
 
@@ -125,6 +130,7 @@ def sync_status(person: Person = Depends(require_user)) -> dict[str, Any]:
         "job": gmail_link.shown_job(job, info),
         "gmail": info,
         "ai": {"available": available_to(get_settings(), person, client), "waiting": store.count_pending()},
+        "import": None if person.is_owner else welcome.import_of(client),
     }
 
 

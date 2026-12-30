@@ -4,6 +4,7 @@ tables; the only write is the notification read state, kept in sync_state (no sc
 Notifications, action-needed only:
 - an interview invitation, an assessment, or a recruiter reply from a PERSON (last 30 days);
 - every open review item;
+- ONE grouped notification for all mail that could not be read for sure ("12 e-mails to look at");
 - ONE grouped notification for all Direct Email follow-ups that are due ("12 follow-ups due").
 Order: interview invites, recruiter replies, assessments, review items, then the follow-up group.
 IDs are stable per thing ("email:<id>", "review:<id>"). The follow-up group ("followups") lists its members
@@ -18,6 +19,7 @@ from . import zone
 from .actions import follow_ups_due
 from .emails_repo import item_message_id
 from .logic import is_import_created
+from .review import UNSURE
 from .senders import sender_is_human
 from .textclean import tidy
 
@@ -32,6 +34,7 @@ _REVIEW_TITLES = {
     "unmatched_email": "E-mail needs matching",
     "blocked_status_change": "Status change needs your OK",
     "conflict": "Conflicting change",
+    UNSURE: "an e-mail we could not read",
 }
 
 
@@ -102,7 +105,23 @@ def build_notifications(
             "app_code": app["app_code"] if app else None,
             "status": app["status"] if app else None,  # the CURRENT status, never what the e-mail once implied
         })
+    if unread := [r for r in review_items if r["type"] == UNSURE]:
+        n = len(unread)
+        out.append({
+            "id": "unsure",
+            "member_ids": [f"review:{r['id']}" for r in unread],
+            "kind": "review",
+            "title": f"{n} e-mail{'s' if n != 1 else ''} we could not read for sure",
+            "detail": "Say what each one is: it takes one click.",
+            "at": max(r["created_at"] for r in unread),
+            "href": "/review",
+            "app_code": None,
+            "status": None,
+            "count": n,
+        })
     for r in review_items:
+        if r["type"] == UNSURE:
+            continue
         app = apps.get(r.get("app_code") or "")
         p = r.get("payload") or {}
         out.append({
@@ -232,6 +251,8 @@ def build_activity(*, log: list[dict], emails: list[dict], reviews: list[dict], 
             "group_title": "You sent {n} e-mails" if out else "{n} e-mails received: " + str(e.get("classification")),
         })
     for r in reviews:
+        if (r.get("payload") or {}).get("read_later"):
+            continue  # nobody answered it: the mail was read after all
         app = apps.get(r.get("app_code") or "") or {}
         events.append({
             "id": f"review:{r['id']}", "at": r.get("resolved_at"), "actor": "user", "app_code": r.get("app_code"),
