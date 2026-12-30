@@ -255,9 +255,9 @@ def test_what_he_does_to_his_own_leaves_hers_alone(three, route):
     """The same code, mail id and company belong to all three. Only his change, only his are read, only his are shown."""
     furnish(three)
     three.google.gemini = '{"insight": "You are doing well."}'
-    method, ben = route.split()[0], three.enter(BEN)
+    method, ben, case = route.split()[0], three.enter(BEN), CASES[route](three)
     with three.untouched(*OTHERS):
-        for call in CASES[route](three).own:
+        for call in case.own:
             with recorded.since() as made:
                 r = send(ben, method, call)
                 three.finish(ben) if route in ("POST /sync", "POST /import") else None

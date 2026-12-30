@@ -159,14 +159,27 @@ def test_it_is_not_for_the_owner(three):
     assert alex.get("/sync/status")["import"] is None and alex.get("/welcome")["import"] is None
 
 
-# ---- never less than the normal start --------------------------------------------------------------------------------
+# ---- beside the normal start -----------------------------------------------------------------------------------------
 
 
-def test_a_short_import_never_reads_less_than_a_normal_sync_would(w):
-    """Five days chosen, but an application of three weeks ago is there: its mail is not left out."""
-    tab = newcomer(w, ANA, tracked_app(ANA, 1, "Umber Works", days=21), gmail=True)
-    w.deliver(ANA, unclear(ANA, 1, at=w.clock.now - timedelta(days=18), thread="t-1"))
-    imported(w, tab, {"since": (today(w) - timedelta(days=5)).isoformat()})
+def test_on_the_very_first_sync_the_chosen_day_counts(w):
+    """Five days chosen, and an application of three weeks ago was typed in: the person decides how far back is read."""
+    tab = newcomer(w, ANA, tracked_app(ANA, 1, "Umber Works", days=21))
+    w.deliver(ANA, unclear(ANA, 1, at=w.clock.now - timedelta(days=18), thread="t-1"), unclear(ANA, 2, at=w.clock.now - timedelta(days=4)))
+    first = today(w) - timedelta(days=5)
+    imported(w, tab, {"since": first.isoformat()})
+    assert stored(w) == {mail_id(2)} and min(asked_since(w)) == start_of(first)
+
+
+def test_a_short_import_later_on_never_reads_less_than_a_normal_sync_would(w):
+    """A week without the app, then "since yesterday" is chosen: the mail in between is not jumped over."""
+    tab = newcomer(w, ANA)
+    sync(w, tab)
+    w.clock.now += timedelta(days=7)
+    w.reset_memory()
+    tab = w.enter(ANA)
+    w.deliver(ANA, unclear(ANA, 1, at=w.clock.now - timedelta(days=5)))
+    imported(w, tab, {"since": (today(w) - timedelta(days=1)).isoformat()})
     assert stored(w) == {mail_id(1)}
 
 
