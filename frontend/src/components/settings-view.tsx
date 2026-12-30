@@ -136,124 +136,124 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
 
   return (
     <>
-    <section className="surface grid min-w-0 gap-3 p-4">
-      <h3 className="section-title">Connection</h3>
-      {notice && (
-        <div role="status" className="rounded-md bg-muted p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
-          {noticeText(notice, status?.expected_email)}
-        </div>
-      )}
-      {error && (
-        <>
-          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-            Could not check Gmail: {error}
-          </p>
-          <Button variant="outline" className="w-fit" onClick={retryGmail}>
-            Retry
-          </Button>
-        </>
-      )}
-      {!status && !error && <Skeleton className="h-12 w-full" />}
-      {status?.connected && (
-        <>
-          <p className="flex min-w-0 items-start gap-2 text-[0.8125rem]">
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              Connected as <strong>{status.email}</strong> (read-only)
-            </span>
-          </p>
-          <p className="meta">
-            Mailbox: {status.messages_total?.toLocaleString()} messages in {status.threads_total?.toLocaleString()} threads.
-          </p>
-          {disconnectButton}
-        </>
-      )}
-      {status && off && (
-        <>
-          <p className="flex items-start gap-2 text-[0.8125rem]">
-            <CircleSlash className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <span>
-              Gmail not connected{status.since ? ` since ${formatDate(status.since)}` : ""}
-            </span>
-          </p>
-          {status.reminders_paused_on && (
-            <p className="meta">Follow-up reminders and “Ghosted” are paused since {formatDate(status.reminders_paused_on)}.</p>
-          )}
-          {status.withdrawn === false && (
-            <div className="text-[0.8125rem]">
-              Google did not confirm that the access was removed. You can remove it in your Google account.
-              <PermissionsLink />
-            </div>
-          )}
-          <ConnectGmail ref={connectRef} label="Connect Gmail" onConnected={focusDisconnect} />
-        </>
-      )}
-      {reconnect && (
-        <>
-          <p className="flex items-start gap-2 rounded-md bg-amber-500/10 p-3 text-[0.8125rem] text-amber-900 dark:text-amber-200">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              Gmail needs to be reconnected. Google test-mode tokens expire after about 7 days, or the access was
-              revoked. <span className="opacity-75">({status.reason})</span>
-            </span>
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <ConnectGmail ref={connectRef} label="Reconnect Gmail" onConnected={focusDisconnect} />
-            {disconnectButton}
+      <section className="surface grid min-w-0 gap-3 p-4">
+        <h3 className="section-title">Connection</h3>
+        {notice && (
+          <div role="status" className="rounded-md bg-muted p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
+            {noticeText(notice, status?.expected_email)}
           </div>
-        </>
-      )}
-      {unreachable && (
-        <>
-          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-            {status.reason}
-          </p>
-          {/* disconnecting has to work exactly when Google cannot be reached */}
-          <div className="flex flex-wrap gap-2">
+        )}
+        {error && (
+          <>
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              Could not check Gmail: {error}
+            </p>
             <Button variant="outline" className="w-fit" onClick={retryGmail}>
               Retry
             </Button>
-            {disconnectButton}
-          </div>
-        </>
-      )}
-
-      <Dialog open={confirming} onOpenChange={(next) => !busy && setConfirming(next)}>
-        <DialogContent
-          showCloseButton={false}
-          overlayProps={{ forceRender: true }}
-          // the button that opened this is gone once disconnected: go to "Connect Gmail" instead
-          finalFocus={() => (disconnectRef.current?.isConnected ? disconnectRef.current : connectRef.current)}
-        >
-          <DialogHeader>
-            <DialogTitle>Disconnect Gmail?</DialogTitle>
-            <DialogDescription>
-              ApplTrack will stop reading your Gmail. Your account, applications and history stay. You can connect again
-              at any time.
-            </DialogDescription>
-          </DialogHeader>
-          {failure && (
-            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-              Could not disconnect: {failure}
+          </>
+        )}
+        {!status && !error && <Skeleton className="h-12 w-full" />}
+        {status?.connected && (
+          <>
+            <p className="flex min-w-0 items-start gap-2 text-[0.8125rem]">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                Connected as <strong>{status.email}</strong> (read-only)
+              </span>
             </p>
-          )}
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />} disabled={busy}>
-              Cancel
-            </DialogClose>
-            <Button variant="destructive" disabled={busy} focusableWhenDisabled onClick={() => void disconnect()}>
-              {busy ? "Disconnecting…" : "Disconnect Gmail"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </section>
-    {joining && member && status?.connected && (
-      <section className="surface grid min-w-0 gap-3 p-4">
-        <h3 className="section-title">Import older mail</h3>
-        <ImportCard />
+            <p className="meta">
+              Mailbox: {status.messages_total?.toLocaleString()} messages in {status.threads_total?.toLocaleString()} threads.
+            </p>
+            {disconnectButton}
+          </>
+        )}
+        {status && off && (
+          <>
+            <p className="flex items-start gap-2 text-[0.8125rem]">
+              <CircleSlash className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <span>
+                Gmail not connected{status.since ? ` since ${formatDate(status.since)}` : ""}
+              </span>
+            </p>
+            {status.reminders_paused_on && (
+              <p className="meta">Follow-up reminders and “Ghosted” are paused since {formatDate(status.reminders_paused_on)}.</p>
+            )}
+            {status.withdrawn === false && (
+              <div className="text-[0.8125rem]">
+                Google did not confirm that the access was removed. You can remove it in your Google account.
+                <PermissionsLink />
+              </div>
+            )}
+            <ConnectGmail ref={connectRef} label="Connect Gmail" onConnected={focusDisconnect} />
+          </>
+        )}
+        {reconnect && (
+          <>
+            <p className="flex items-start gap-2 rounded-md bg-amber-500/10 p-3 text-[0.8125rem] text-amber-900 dark:text-amber-200">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                Gmail needs to be reconnected. Google test-mode tokens expire after about 7 days, or the access was
+                revoked. <span className="opacity-75">({status.reason})</span>
+              </span>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <ConnectGmail ref={connectRef} label="Reconnect Gmail" onConnected={focusDisconnect} />
+              {disconnectButton}
+            </div>
+          </>
+        )}
+        {unreachable && (
+          <>
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {status.reason}
+            </p>
+            {/* disconnecting has to work exactly when Google cannot be reached */}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" className="w-fit" onClick={retryGmail}>
+                Retry
+              </Button>
+              {disconnectButton}
+            </div>
+          </>
+        )}
+
+        <Dialog open={confirming} onOpenChange={(next) => !busy && setConfirming(next)}>
+          <DialogContent
+            showCloseButton={false}
+            overlayProps={{ forceRender: true }}
+            // the button that opened this is gone once disconnected: go to "Connect Gmail" instead
+            finalFocus={() => (disconnectRef.current?.isConnected ? disconnectRef.current : connectRef.current)}
+          >
+            <DialogHeader>
+              <DialogTitle>Disconnect Gmail?</DialogTitle>
+              <DialogDescription>
+                ApplTrack will stop reading your Gmail. Your account, applications and history stay. You can connect again
+                at any time.
+              </DialogDescription>
+            </DialogHeader>
+            {failure && (
+              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                Could not disconnect: {failure}
+              </p>
+            )}
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />} disabled={busy}>
+                Cancel
+              </DialogClose>
+              <Button variant="destructive" disabled={busy} focusableWhenDisabled onClick={() => void disconnect()}>
+                {busy ? "Disconnecting…" : "Disconnect Gmail"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
-    )}
+      {joining && member && status?.connected && (
+        <section className="surface grid min-w-0 gap-3 p-4">
+          <h3 className="section-title">Import older mail</h3>
+          <ImportCard />
+        </section>
+      )}
     </>
   );
 }

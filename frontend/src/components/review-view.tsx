@@ -15,17 +15,27 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
 import { formatDate, formatDateTime, tidy, todayLocal } from "@/lib/format";
-import type { Application, BulkResult, ListResponse, ReviewApp, ReviewGroup, ReviewItem, ReviewList } from "@/lib/types";
+import type { AnswerResult, Application, BulkResult, ListResponse, ReviewApp, ReviewGroup, ReviewItem, ReviewList, UnsureKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const GROUPS: { group: ReviewGroup; title: string; help: string }[] = [
   { group: "answer", title: "Needs an answer", help: "Somebody is waiting for you: a message, a test or an interview. Nearest deadline first." },
+  { group: "unsure", title: "We could not read this for sure", help: "Say what each e-mail is. Nothing is guessed for you." },
   { group: "duplicate", title: "Possible duplicates", help: "These look like applications you already have." },
   { group: "unconfirmed", title: "Unconfirmed", help: "The sync could not confirm who sent these or which job they are about." },
   { group: "other", title: "Everything else", help: "New applications, unmatched e-mails and changes the sync may not make alone." },
 ];
 
 const SOURCE: Record<string, string> = { ai: "✨ AI", rules: "⚡ Quick", pending: "⏳ Pending" };
+
+const KINDS: { kind: UnsureKind; label: string }[] = [
+  { kind: "received", label: "Received" },
+  { kind: "rejection", label: "Rejection" },
+  { kind: "interview", label: "Interview" },
+  { kind: "test", label: "Test" },
+  { kind: "reply", label: "Needs a reply" },
+  { kind: "not_job", label: "Not about a job" },
+];
 
 function notify() {
   window.dispatchEvent(new Event(REVIEW_CHANGED));
@@ -107,6 +117,26 @@ function MoreEmails({ mails }: { mails: NonNullable<ReviewItem["payload"]["relat
   );
 }
 
+/** The six answers to mail nobody could read, with the mail itself one tap away. */
+function UnsureActions({ item, busy, onAnswer }: { item: ReviewItem; busy: boolean; onAnswer: (kind: UnsureKind) => void }) {
+  const [reading, setReading] = useState(false);
+  return (
+    <>
+      <Button variant="ghost" className="h-11 w-fit md:h-8" aria-expanded={reading} onClick={() => setReading((r) => !r)}>
+        {reading ? "Close the e-mail" : "Read the e-mail"}
+      </Button>
+      {reading && <ReviewEmailPanel item={item} foldable={false} />}
+      <div role="group" aria-label="What is this e-mail?" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        {KINDS.map(({ kind, label }) => (
+          <Button key={kind} variant="outline" className="h-11 md:h-8" disabled={busy} onClick={() => onAnswer(kind)}>
+            {label}
+          </Button>
+        ))}
+      </div>
+    </>
+  );
+}
+
 /** Inline search for the application to attach an e-mail to (works the same on phone and laptop). */
 function AppPicker({ onPick, onCancel, busy }: { onPick: (code: string) => void; onCancel: () => void; busy: boolean }) {
   const [q, setQ] = useState("");
@@ -168,6 +198,7 @@ function Card({
   error,
   onSelect,
   onDone,
+  onReplace,
 }: {
   item: ReviewItem;
   selected: boolean;
@@ -177,6 +208,8 @@ function Card({
   error?: string;
   onSelect: (id: number, on: boolean) => void;
   onDone: (id: number) => void;
+  /** an answer made an ordinary question of it */
+  onReplace: (id: number, next: ReviewItem) => void;
 }) {
   const { openWith } = useAddApplication();
   const [working, setBusy] = useState(false);
@@ -207,6 +240,26 @@ function Card({
       toast.error((err as Error).message);
       if (err instanceof ApiError && err.status === 409) onDone(item.id); // resolved elsewhere: drop it from the list
       throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const unsure = item.type === "unsure_email";
+
+  async function answer(kind: UnsureKind) {
+    setBusy(true);
+    try {
+      const r = await api<AnswerResult>(`/review/${item.id}/answer`, { method: "POST", body: { kind } });
+      const app = r.application;
+      if (app) toast.success(`${app.app_code} ${app.company}: ${app.status}`, { description: "Updated with this e-mail." });
+      else if (!r.item) toast.success("Done. Nothing was changed.");
+      notify();
+      if (r.item) onReplace(item.id, r.item);
+      else onDone(item.id);
+    } catch (err) {
+      toast.error((err as Error).message);
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409)) onDone(item.id); // answered elsewhere
     } finally {
       setBusy(false);
     }
@@ -248,7 +301,7 @@ function Card({
     approve = { label: `Attach to ${suggested.app_code}`, run: () => void resolve("approve").catch(() => {}) };
 
   return (
-    <li id={`item-${item.id}`} className="surface grid min-w-0 scroll-mt-20 grid-cols-1 gap-3 p-4 text-[0.8125rem] [overflow-wrap:anywhere] transition-shadow data-[flash]:ring-2 data-[flash]:ring-primary/50">
+    <li id={`item-${item.id}`} tabIndex={-1} className="surface grid min-w-0 scroll-mt-20 grid-cols-1 gap-3 p-4 text-[0.8125rem] [overflow-wrap:anywhere] transition-shadow data-[flash]:ring-2 data-[flash]:ring-primary/50">
       <div className="-my-2 -ml-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <Tick label={`Select: ${subject}`} checked={selected} disabled={locked} onChange={(on) => onSelect(item.id, on)} />
         {out ? <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem] font-medium">📤 You sent</span> : e?.classification && (
@@ -294,7 +347,7 @@ function Card({
           {p.draft.platform || "—"} · applied {formatDate(p.draft.date_applied ?? null)}
         </p>
       )}
-      {item.reason && <p className="text-xs text-muted-foreground">{item.reason}</p>}
+      {item.reason && !unsure && <p className="text-xs text-muted-foreground">{item.reason}</p>}
 
       {item.applications.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -310,7 +363,9 @@ function Card({
         </p>
       )}
 
-      {picking ? (
+      {unsure ? (
+        <UnsureActions item={item} busy={busy} onAnswer={(kind) => void answer(kind)} />
+      ) : picking ? (
         <AppPicker busy={busy} onCancel={() => setPicking(false)} onPick={(code) => void resolve("reassign", { app_code: code }).catch(() => {})} />
       ) : (
         <div className="flex flex-wrap gap-2">
@@ -353,6 +408,7 @@ function Group({
   onSelect,
   onBulk,
   onDone,
+  onReplace,
 }: {
   title: string;
   help: string;
@@ -363,6 +419,7 @@ function Group({
   onSelect: (ids: number[], on: boolean) => void;
   onBulk: (action: "create" | "dismiss", ids: number[]) => void;
   onDone: (id: number) => void;
+  onReplace: (id: number, next: ReviewItem) => void;
 }) {
   const id = useId();
   const picked = items.filter((i) => selected.has(i.id));
@@ -418,6 +475,7 @@ function Group({
             error={errors[i.id]}
             onSelect={(itemId, on) => onSelect([itemId], on)}
             onDone={onDone}
+            onReplace={onReplace}
           />
         ))}
       </ul>
@@ -507,6 +565,13 @@ export function ReviewView() {
 
   const drop = (id: number) => setData((d) => (d ? { ...d, total: d.total - 1, items: d.items.filter((i) => i.id !== id) } : d));
 
+  /** The new question stands where the old one was asked from; focus follows it, as its buttons replace the old ones. */
+  const replace = (id: number, next: ReviewItem) => {
+    select([id], false);
+    setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === id ? next : i)) } : d));
+    requestAnimationFrame(() => document.getElementById(`item-${next.id}`)?.focus());
+  };
+
   return (
     <div className="grid grid-cols-1 gap-4">
       <div className="grid gap-0.5">
@@ -557,6 +622,7 @@ export function ReviewView() {
               onSelect={select}
               onBulk={(action, ids) => (action === "dismiss" ? setDismissing(ids) : void bulk(action, ids))}
               onDone={drop}
+              onReplace={replace}
             />
           );
         })}

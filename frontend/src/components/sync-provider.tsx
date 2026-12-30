@@ -232,7 +232,7 @@ export function SyncProvider({ children, auto = true }: { children: React.ReactN
         const due = (auto && (stale || s.gmail?.first_sync_pending)) || (s.import && !s.import.finished_at);
         if (!s.syncing && due) return run().then(() => {});
       })
-      .catch(() => {});
+      .catch(() => setImportRun((known) => known ?? null)); // unread: the import step offers a start all the same
   }, [auto, applyStatus, follow, run, show]);
 
   const value = useMemo<SyncCtx>(
