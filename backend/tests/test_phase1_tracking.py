@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from people_db import shown
 from phase1_support import FIX, OWNER, MemDB, counting_ai, draft_of, fixture_msg, items_for, msg, run_sync, sent_msg, substitute, tracked, unchanged
 
 from app import actions, config, db as dbmod, feed, gmail, logic
@@ -400,7 +401,7 @@ def test_bulk_dismiss_closes_items_and_changes_nothing_else(site):
     db = full_review()
     before = {c: dict(a) for c, a in db.apps.items()}
     s = site.open(db, "2026-12-10")
-    r = s.post("/review/bulk", {"ids": [i["id"] for i in db.open_reviews], "action": "dismiss"})
+    r = s.post("/review/bulk", {"ids": [shown(i["id"]) for i in db.open_reviews], "action": "dismiss"})
     assert r.status_code == 200 and db.open_reviews == [] and db.apps == before
     assert not [e for e in db.emails.values() if e["needs_review"]]
 
@@ -432,7 +433,7 @@ def test_a_draft_from_a_rejection_is_created_as_rejected(site):
     db = MemDB()
     run_sync(db, [fixture_msg(FIX["li_update_6"], "m1")])
     s = site.open(db, "2026-12-10")
-    assert s.post("/review/bulk", {"ids": [db.open_reviews[0]["id"]], "action": "create"}).status_code == 200
+    assert s.post("/review/bulk", {"ids": [shown(db.open_reviews[0]["id"])], "action": "create"}).status_code == 200
     (a,) = db.apps.values()
     assert (a["company"], a["role"], a["status"]) == ("Blue Falaj Labs", "Data Engineer", "Rejected")
 
@@ -452,7 +453,7 @@ def test_the_email_beside_the_form_comes_from_gmail_and_is_never_stored(site, mo
     monkeypatch.setattr(gmail.GmailSource, "fetch_full", lambda self, ids: {"draft": (meta, body)})
     before = db.dump()
     (item,) = items_for(db, "draft")
-    out = site.open(db, "2026-12-10").get(f"/review/{item['id']}/email")
+    out = site.open(db, "2026-12-10").get(f"/review/{shown(item['id'])}/email")
     assert out["source"] == "gmail" and out["subject"] == f["subject"] and "jobs-noreply@linkedin.com" in out["from"] and out["received_at"]
     assert "Harbour Nine Tech" in out["text"] and "Lantern Bay" not in out["text"] and "<" not in out["text"]
     assert db.dump() == before
@@ -466,7 +467,7 @@ def test_when_gmail_refuses_the_stored_summary_is_shown(site, monkeypatch):
     db = full_review()
     connect_gmail(db)
     (item,) = items_for(db, "nobody")
-    out = site.open(db, "2026-12-10").get(f"/review/{item['id']}/email")
+    out = site.open(db, "2026-12-10").get(f"/review/{shown(item['id'])}/email")
     assert out["source"] == "summary" and out["text"] == db.emails["nobody"]["summary"] and out["subject"] == FIX["unverified_interview"]["subject"]
 
 

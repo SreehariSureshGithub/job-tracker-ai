@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from postgrest.exceptions import APIError
 
 import recorded
+from app import public_ids
 from app.constants import PLATFORMS, STATUSES
 from app.demo.store import DemoDB, Query, Result
 
@@ -39,6 +40,11 @@ NOT_NULL = {"applications": ("date_applied", "company", "role", "last_update_dat
             "sessions": ("id_hash", "user_id", "created_at", "seen_at"), "sign_ins": ("id_hash", "state", "verifier", "purpose", "created_at")}
 LINKS = {"emails": {"app_code": ("applications", "app_code")}, "activity_log": {"app_code": ("applications", "app_code")},
          "review_items": {"app_code": ("applications", "app_code"), "gmail_message_id": ("emails", "gmail_message_id")}}
+
+
+def shown(item_id, user_id=OWNER_ID):
+    """The number under which a page of this person knows the review item with this id (app/public_ids.py)."""
+    return public_ids.public(public_ids.REVIEW, user_id, item_id)
 
 
 def now_iso():

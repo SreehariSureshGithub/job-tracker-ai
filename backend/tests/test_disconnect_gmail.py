@@ -10,6 +10,7 @@ import requests
 from disconnect_support import (
     AWAY, CONNECTION, CURSOR, ERROR, FRONT, OWNER, TOKEN, four_mails, logged, rows_of, tracked_two, world, writes_state,  # noqa: F401
 )
+from people_db import shown
 from fastapi.testclient import TestClient
 
 from app import config, gmail
@@ -314,7 +315,7 @@ DATA_ROUTES = {"/applications", "/applications/{app_code}", "/applications/{app_
 def every_get(w):
     paths = {p for p, ways in w.app.openapi()["paths"].items() if "get" in ways} - NOT_PAGES
     assert DATA_ROUTES <= paths, "the routes have moved: fix the test"
-    item = w.db.reviews[0]["id"]
+    item = shown(w.db.reviews[0]["id"])
     out = [p.replace("{app_code}", "APP-001").replace("{item_id}", str(item)) for p in sorted(paths)]
     assert not [p for p in out if "{" in p]
     return out + ["/applications?due=followup", "/applications?q=globex&status=Rejected&sort=company", "/activity?limit=5"]
@@ -345,10 +346,10 @@ def test_the_pages_writes_work_while_disconnected(world):  # noqa: F811
     assert added["app_code"] in world.db.apps
     assert world.patch("APP-002", status="Under Review", notes="They called.")["display_status"] == "Under Review"
     (item,) = world.db.open_reviews
-    assert world.post(f"/review/{item['id']}/resolve", {"action": "reassign", "app_code": "APP-002"})["app_code"] == "APP-002"
+    assert world.post(f"/review/{shown(item['id'])}/resolve", {"action": "reassign", "app_code": "APP-002"})["app_code"] == "APP-002"
     drafts = [{"type": "new_application", "status": "open", "app_code": None, "gmail_message_id": None, "reason": "Not on your list.", "resolved_at": None,
                "payload": {"draft": {"company": c, "role": "Analyst", "platform": "Indeed", "date_applied": "2026-12-20"}}} for c in ("Lark Field", "Moss End")]
-    ids = [world.db.mine.table("review_items").insert(d).execute().data[0]["id"] for d in drafts]
+    ids = [shown(world.db.mine.table("review_items").insert(d).execute().data[0]["id"]) for d in drafts]
     assert world.post("/review/bulk", {"ids": ids[:1], "action": "create"})["done"] == 1
     assert world.post("/review/bulk", {"ids": ids[1:], "action": "dismiss"})["done"] == 1
     assert "Lark Field" in {a["company"] for a in world.db.apps.values()} and world.db.open_reviews == []
@@ -388,12 +389,12 @@ def test_asking_for_a_sync_is_answered_calmly(world, logged, state):  # noqa: F8
 def test_a_mails_full_text_falls_back_to_the_stored_summary(world, logged):  # noqa: F811
     full(world)
     (item,) = world.db.open_reviews
-    out = world.get(f"/review/{item['id']}/email")
+    out = world.get(f"/review/{shown(item['id'])}/email")
     assert (out["source"], out["gmail_connected"]) == ("gmail", True) and "last year" in out["text"]
     world.disconnect()
     world.google.calls.clear()
     logged.clear()
-    out = world.get(f"/review/{item['id']}/email")
+    out = world.get(f"/review/{shown(item['id'])}/email")
     assert (out["source"], out["gmail_connected"]) == ("summary", False)
     assert out["text"] == world.db.emails["m3"]["summary"] and out["subject"] == "Your application"
     assert world.google.calls == [] and not logged

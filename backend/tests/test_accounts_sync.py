@@ -12,6 +12,7 @@ import recorded
 from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, Someone, Tab, assert_nothing_of, letter, mail_id, three, w  # noqa: F401
 from app import sync_job
 from disconnect_support import hours_ago, mail, until
+from people_db import shown
 
 CLEO = Someone("cleo", "0e0e0e0e-5555-4555-8555-000000000005", "cleo.vance@mail.example", "Cleo Vance", "Otterplum", "555500000000000000005", 5000)
 MAIL_TABLES = ("applications", "emails", "review_items", "activity_log")
@@ -449,6 +450,8 @@ def test_the_owner_keeps_the_ai_and_only_the_owners_mail_goes_there(busy, keys):
     for p in (ANA, BEN):
         assert not [t for t in p.traces if t in " ".join(sent)]
     assert set(keys) == {"test-gemini-key"}
+    # in Postgres the rows carry the real time, not the one of this test
+    busy.place.change("ai_usage", {"user_id": ALEX.id, "model": "gemini-test"}, called_at=busy.clock.now.isoformat())
     after = alex.get("/ai/usage")
     assert after["today"]["used"] == before["today"]["used"] + len(sent)
     assert not [r for r in busy.place.rows("ai_usage", user_id=ANA.id) if r["model"] == "gemini-test"]
@@ -511,7 +514,7 @@ def test_the_same_mail_id_opens_each_persons_own_mail(busy):
     for p in EVERYBODY:
         tab = busy.enter(p)
         busy.deliver(p, letter(p, 1, at=hours_ago(30, busy.clock.now)))
-        r = tab.http.get(f"/review/{p.base + 1}/email")
+        r = tab.http.get(f"/review/{shown(p.base + 1, p.id)}/email")
         assert r.status_code == 200 and p.word in r.json()["text"] and r.json()["source"] == "gmail"
         assert_nothing_of([q for q in EVERYBODY if q is not p], r)
 

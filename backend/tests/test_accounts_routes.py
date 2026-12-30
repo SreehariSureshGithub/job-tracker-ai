@@ -11,6 +11,7 @@ from fastapi.routing import iter_route_contexts
 import recorded
 from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, NOBODY, UNINVITED, assert_nothing_of, code, letter, mail_id, seen_by, three, w  # noqa: F401
 from disconnect_support import forged_cookie
+from people_db import shown
 from test_demo import demo, visitor  # noqa: F401
 
 OTHERS = (ALEX, ANA)
@@ -38,6 +39,21 @@ def version(world, person, app_code):
 
 def patch(world, person, app_code, path_code=None, **changes):
     return (f"/applications/{path_code or app_code}", {**changes, "expected_updated_at": version(world, person, app_code)}, None)
+
+
+def his(w, item):
+    """The number Ben's page would show for the review item with this id. Not worked out while only the `door` is asked for."""
+    return item if w is _Any else shown(item, BEN.id)
+
+
+def hers(w, item):
+    """The number Ana's page shows for it: what she could send him, and what he could copy from her screen."""
+    return item if w is _Any else shown(item, ANA.id)
+
+
+def names_of_her_item(w):
+    """Ana's item in every way Ben could name it: as his page would, as hers does, and by its id in the database."""
+    return his(w, HER_ITEM), hers(w, HER_ITEM), HER_ITEM
 
 
 def resolve(item, action="dismiss", **more):
@@ -91,19 +107,20 @@ CASES = {
     "POST /stats/insight/refresh": lambda _w: Case([("/stats/insight/refresh", None, None)]),
     "GET /review": lambda _w: Case([("/review", None, None)]),
     "GET /review/count": lambda _w: Case([("/review/count", None, None)]),
-    "POST /review/bulk": lambda _w: Case(
-        [("/review/bulk", {"ids": [BENS_ITEM], "action": "dismiss"}, None)],
-        [(("/review/bulk", {"ids": [HER_ITEM], "action": a}, None), ("/review/bulk", {"ids": [NO_ITEM], "action": a}, None)) for a in ("dismiss", "create")],
-        ids=(HER_ITEM, NO_ITEM)),
-    "GET /review/{}/email": lambda _w: Case([(f"/review/{BENS_ITEM}/email", None, None)],
-                                            [((f"/review/{HER_ITEM}/email", None, None), (f"/review/{NO_ITEM}/email", None, None))]),
-    "POST /review/{}/resolve": lambda _w: Case(
-        [resolve(BENS_ITEM, "reassign", app_code=code(3))],
-        [(resolve(HER_ITEM, a, **more), resolve(NO_ITEM, a, **more)) for a, more in
+    "POST /review/bulk": lambda w: Case(
+        [("/review/bulk", {"ids": [his(w, BENS_ITEM)], "action": "dismiss"}, None)],
+        [(("/review/bulk", {"ids": [n], "action": a}, None), ("/review/bulk", {"ids": [his(w, NO_ITEM)], "action": a}, None))
+         for a in ("dismiss", "create") for n in names_of_her_item(w)],
+        ids=(*names_of_her_item(w), his(w, NO_ITEM))),
+    "GET /review/{}/email": lambda w: Case([(f"/review/{his(w, BENS_ITEM)}/email", None, None)],
+                                           [((f"/review/{n}/email", None, None), (f"/review/{his(w, NO_ITEM)}/email", None, None)) for n in names_of_her_item(w)]),
+    "POST /review/{}/resolve": lambda w: Case(
+        [resolve(his(w, BENS_ITEM), "reassign", app_code=code(3))],
+        [(resolve(n, a, **more), resolve(his(w, NO_ITEM), a, **more)) for n in names_of_her_item(w) for a, more in
          (("dismiss", {}), ("approve", {}), ("approve", {"application": NEW}), ("reassign", {"app_code": SHARED}), ("reassign", {"app_code": HERS}))]
-        + [(resolve(BENS_ITEM, "reassign", app_code=HERS), resolve(BENS_ITEM, "reassign", app_code=NEVER))]),
+        + [(resolve(his(w, BENS_ITEM), "reassign", app_code=HERS), resolve(his(w, BENS_ITEM), "reassign", app_code=NEVER))]),
     "GET /notifications": lambda _w: Case([("/notifications", None, None)]),
-    "POST /notifications/read": lambda _w: Case([("/notifications/read", {"ids": [f"review:{HER_ITEM}", f"email:{mail_id(2)}"]}, None)]),
+    "POST /notifications/read": lambda w: Case([("/notifications/read", {"ids": [f"review:{his(w, HER_ITEM)}", f"review:{hers(w, HER_ITEM)}", f"email:{mail_id(2)}"]}, None)]),
     "GET /activity": lambda _w: Case([("/activity", None, None), ("/activity", None, {"limit": 300})]),
 }
 
@@ -213,7 +230,7 @@ def test_no_answer_to_a_question_leads_to_a_code_he_does_not_have(three, kind, a
     ben = three.enter(BEN)
     with three.untouched(*OTHERS):
         assert_nothing_of(OTHERS, ben.http.get("/review"))
-        r = ben.call("POST", f"/review/{BENS_ITEM}/resolve", json={"action": action, "app_code": HERS})
+        r = ben.call("POST", f"/review/{shown(BENS_ITEM, BEN.id)}/resolve", json={"action": action, "app_code": HERS})
         assert r.status_code < 500, r.text
         assert_nothing_of(OTHERS, r)
     for t in ("applications", "emails", "review_items", "activity_log"):
@@ -229,7 +246,7 @@ def test_each_case_with_hers_really_names_something_of_hers(three):
     ana = three.enter(ANA)
     assert ana.get(f"/applications/{HERS}")["notes"] == f"note of {ANA.word}"
     assert ana.get("/applications", q=ANA.word)["total"] == 6
-    assert ana.post(f"/review/{HER_ITEM}/resolve", {"action": "dismiss"})
+    assert ana.post(f"/review/{shown(HER_ITEM, ANA.id)}/resolve", {"action": "dismiss"})
     assert ANA.word in seen_by(ana.http.get("/applications"))
 
 
@@ -244,7 +261,7 @@ PAGES = [("/applications", {}), ("/applications", {"q": "globex"}), ("/applicati
 
 
 def all_pages(tab):
-    own = str(tab.person.base + 1)
+    own = str(shown(tab.person.base + 1, tab.person.id))
     return {f"{path} {params}": tab.get(path.replace(str(BENS_ITEM), own), **params) for path, params in PAGES}
 
 
@@ -266,7 +283,7 @@ def test_he_sees_exactly_what_he_would_see_if_he_were_alone(w):
         all_pages(busy)
         busy.post("/applications", NEW, status=201)
         busy.http.patch(f"/applications/{code(1)}", json={"status": "Withdrawn", "notes": "gone", "expected_updated_at": version(w, busy.person, code(1))})
-        busy.post(f"/review/{busy.person.base + 1}/resolve", {"action": "dismiss"})
+        busy.post(f"/review/{shown(busy.person.base + 1, busy.person.id)}/resolve", {"action": "dismiss"})
         busy.post("/notifications/read", {"ids": [f"email:{mail_id(3)}"]})
         busy.post("/stats/insight/refresh")
         busy.post("/sync/away/dismiss")
@@ -281,7 +298,7 @@ def test_no_page_of_anybody_names_anybody_else(three):
     for p in EVERYBODY:
         tab, others = three.enter(p), [q for q in EVERYBODY if q is not p]
         for path, params in PAGES:
-            path = path.replace(str(BENS_ITEM), str(p.base + 1))
+            path = path.replace(str(BENS_ITEM), str(shown(p.base + 1, p.id)))
             r = tab.http.get(path, params=params)
             assert r.status_code == 200, (path, r.text)
             assert_nothing_of(others, r)

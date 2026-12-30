@@ -9,6 +9,7 @@ import pytest
 from disconnect_support import (
     CURSOR, four_mails, hours_ago, mail_results, question, rejection, results_after, tracked_two, unsure, world, writes,  # noqa: F401
 )
+from people_db import shown
 
 FIRST = ["m1", "m2", "m3", "m4"]
 pauses = pytest.mark.parametrize("days", [3, 92], ids=["3 days", "3 months"])
@@ -94,7 +95,7 @@ def test_what_you_dismissed_is_not_asked_again(world):  # noqa: F811
     before_the_pause(world)
     (item,) = world.db.open_reviews
     away(world, 92)
-    world.post(f"/review/{item['id']}/resolve", {"action": "dismiss"})  # while disconnected
+    world.post(f"/review/{shown(item['id'])}/resolve", {"action": "dismiss"})  # while disconnected
     world.connect()
     world.clean_sync()
     world.clean_sync()

@@ -419,7 +419,43 @@ def test_a_new_person_in_the_same_browser_is_only_the_new_person(three):
     assert three.sign_in_at(shared, BEN.email) == IN
     assert shared.get("/auth/me")["id"] == BEN.id
     assert_nothing_of([ANA], shared.http.get("/applications"))
-    del old
+    assert not old.signed_in, "a copy of Ana's cookie still opens her account"
+
+
+@pytest.mark.parametrize("who", [BEN, ANA], ids=lambda p: p.key)
+def test_a_sign_in_ends_the_session_the_browser_had_and_no_other(three, who):
+    tab, phone, ben = three.enter(ANA), three.enter(ANA), three.enter(BEN)
+    old = three.stranger(dict(tab.http.cookies))
+    assert old.signed_in
+    assert three.sign_in_at(Tab(three, tab.http, who), who.email) == IN
+    assert not old.signed_in and phone.signed_in and ben.signed_in
+    assert tab.get("/auth/me")["id"] == who.id
+    assert "previous_sid" not in cookie_of(tab.http)
+
+
+def test_a_sign_in_that_leads_nowhere_ends_no_session(three):
+    """A link on another site can open /auth/login: if that ended the session, anybody could sign people out."""
+    tab = three.enter(ANA)
+    old = three.stranger(dict(tab.http.cookies))
+    with three.untouched(ANA):
+        way = tab.http.get("/auth/login").headers["location"]  # only opened
+        assert old.signed_in and not tab.signed_in
+        params = three.google.consent(way, ANA.email)
+        r = tab.http.get("/auth/callback", params={"state": params["state"], "error": "access_denied"})  # cancelled
+        assert r.headers["location"] == f"{FRONT}/login?error=denied" and old.signed_in
+        assert three.sign_in_at(tab, UNINVITED) == OUT and old.signed_in and not tab.signed_in  # refused
+    assert three.sign_in_at(Tab(three, tab.http, BEN), BEN.email) == IN
+    assert not old.signed_in, "forgotten on the way through the failed attempts"
+
+
+def test_the_remembered_session_signs_nobody_in(three):
+    tab = three.enter(ANA)
+    sid = cookie_of(tab.http)["sid"]
+    held = three.stranger({"jt_session": forged_cookie({"previous_sid": sid})})
+    for path in ("/auth/me", "/applications", "/review"):
+        assert held.http.get(path).status_code == 401
+    assert held.http.get("/auth/connect-gmail").headers["location"] == f"{FRONT}/login"
+    assert held.call("POST", "/auth/logout").status_code == 200 and tab.signed_in
 
 
 # ---- the owner's other mailbox ---------------------------------------------------------------------------------------
@@ -484,6 +520,78 @@ def test_the_owners_own_address_of_another_google_account_is_refused(three):
     alex = recorded_as(three, ALEX, ALEX.email)
     three.google.profiles[ALEX.email]["sub"] = "888800000000000000008"
     not_connected(three, alex, ALEX.email)
+
+
+GMAIL_BOX = f"{LONG}@gmail.com"  # a mailbox of the owner that has more than one spelling
+SPELLINGS = [GMAIL_BOX, GMAIL_BOX.upper(), f"{LONG.replace('.', '')}+jobs@googlemail.com"]
+
+
+@pytest.fixture(params=["connected", "disconnected"])
+def owners_box(three, request):
+    """The owner's Gmail connection names a mailbox that is not the address they sign in with, and nobody on the list has it."""
+    three.google.profiles[GMAIL_BOX] = {"sub": "888800000000000000008"}
+    alex = recorded_as(three, ALEX, GMAIL_BOX)
+    if request.param == "connected":
+        assert three.connect_at(alex, GMAIL_BOX) == "connected"
+        three.google.calls.clear()
+    return alex
+
+
+@pytest.mark.parametrize("address", SPELLINGS)
+def test_the_owners_mailbox_cannot_be_added_as_a_person(three, owners_box, address):
+    """Whoever has that mailbox would connect it as theirs, while the owner's sync goes on reading it into the owner's account."""
+    before = stored(three)
+    r = owners_box.call("POST", "/people", json={"email": address})
+    assert r.status_code == 409 and "connected to your own tracker" in r.json()["detail"], r.text
+    assert stored(three) == before
+    assert three.sign_in_at(three.stranger(), GMAIL_BOX) == OUT
+
+
+def test_a_mailbox_the_owner_no_longer_uses_can_be_added(three, owners_box):
+    if owners_box.get("/gmail/status")["state"] == "connected":
+        owners_box.post("/gmail/disconnect")
+    rec = three.state(ALEX, "gmail_connection")
+    three.place.change("sync_state", {"user_id": ALEX.id, "key": "gmail_connection"}, value={**rec, "email": ALEX.email})
+    assert three.connect_at(owners_box, ALEX.email) == "connected"
+    assert invite(three, GMAIL_BOX)["status"] == "invited"
+
+
+@pytest.mark.parametrize("address", SPELLINGS)
+def test_a_member_who_shows_the_owners_mailbox_ends_nothing_of_the_owners(three, owners_box, address):
+    """Google withdraws a permission for the whole account: the owner's connection would end with the member's attempt."""
+    three.google.profiles[address.lower()] = {"sub": "888800000000000000008"}
+    ben = three.enter(BEN)
+    ben.post("/gmail/disconnect")
+    three.google.calls.clear()
+    with three.untouched(ALEX, ANA):
+        assert not_connected(three, ben, address) is False, "the owner's permission at Google was withdrawn"
+    assert_nothing_of([ALEX], ben.http.get("/gmail/status"))
+
+
+def test_any_other_mailbox_a_member_shows_is_withdrawn_again(three, owners_box):
+    ben = three.enter(BEN)
+    ben.post("/gmail/disconnect")
+    three.google.calls.clear()
+    assert not_connected(three, ben, "ben.other@mail.example") is True
+
+
+@pytest.mark.parametrize("state", ["connected", "disconnected"])
+def test_when_the_owners_record_names_a_members_address_neither_reaches_the_other(three, state):
+    """The app lets it come to this in no order: such an address is neither added nor connected. If it stands in the database all the same,
+    one mailbox never serves two accounts: a connection Ana has stays hers and works, and until the record is put right neither makes a new one."""
+    alex, ana = recorded_as(three, ALEX, ANA.email), three.enter(ANA)
+    if state == "disconnected":
+        ana.post("/gmail/disconnect")
+        three.google.calls.clear()
+    with three.untouched(ANA, BEN):
+        assert not_connected(three, alex, ANA.email) is False
+    assert alex.call("POST", "/people", json={"email": ANA.email}).status_code == 409
+    with three.untouched(*EVERYBODY):
+        assert three.connect_at(ana) == "wrong_account_not_withdrawn" and not three.google.asked("revoke")
+        assert ana.get("/gmail/status")["state"] == state and alex.get("/gmail/status")["state"] == "disconnected"
+    if state == "connected":
+        three.start(ana)
+        assert three.finish(ana)["last_error"] is None
 
 
 # ---- the list of people ----------------------------------------------------------------------------------------------

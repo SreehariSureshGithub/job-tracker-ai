@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 from disconnect_support import CONNECTION, CURSOR, OWNER, hours_ago, rejection, tracked, unsure, world, writes  # noqa: F401
+from people_db import shown
 
 WAITING = "Waiting for Reply"
 ANSWERED = "APP-007"  # an open review item is about it
@@ -131,7 +132,7 @@ def test_the_answer_of_a_review_action_pauses_too(world):  # noqa: F811
     item = world.db.mine.table("review_items").insert({"type": "unmatched_email", "app_code": ANSWERED, "payload": {"group": "answer"},
                                                   "reason": "They asked you something."}).execute().data[0]
     world.later(days=60)
-    out = world.post(f"/review/{item['id']}/resolve", {"action": "approve"})
+    out = world.post(f"/review/{shown(item['id'])}/resolve", {"action": "approve"})
     assert out["application"]["app_code"] == ANSWERED and out["application"]["display_status"] == WAITING
 
 
