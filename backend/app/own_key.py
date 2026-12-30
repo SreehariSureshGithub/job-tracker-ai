@@ -2,7 +2,7 @@
 
 One row of sync_state, `gemini_key`: {"id", "ciphertext", "last4", "state", "added_at", "agreed"}. The encryption is
 bound to the person (crypto.seal_key), so a row copied into somebody else's cannot be opened there. No answer, log line,
-usage row, export or backup holds the key; `last4` is what the person sees of it.
+usage row, download or backup of ours holds the key (a backup made by Supabase holds the row, encrypted); `last4` is what the person sees of it.
 
 The stored key is read again before every single call (OwnKeyClient), so that removing or replacing it counts at once,
 also in the middle of a sync. The owner has no row here: their mail goes with the server's key (ai.key_for).
@@ -27,16 +27,18 @@ TRIES = ("gemini-key", 10, 600)  # keys tried per person in ten minutes
 
 CONSENT_VERSION = "1"
 CONSENT = [
-    "When the app’s own rules cannot read a job mail for sure, it sends three things to Google’s Gemini: the subject, "
+    "When the app’s own rules cannot read a mail for sure that may be about a job (also private mail from a contact or a "
+    "company in your list), it sends three things to Google’s Gemini: the subject, "
     "the sender’s domain (the part after the @) and up to the first 2,000 characters of the text. Mail you have already "
     "answered yourself is not sent.",
     "Links, e-mail addresses, phone numbers, one-time codes and the names it recognises are taken out first. This is "
     "automatic and can miss something.",
-    "Two more things use your key: the text of a job post that you give the app to read, and, for the weekly sentence on your "
+    "Two more things use your key: the text of a job post that you give the app to read, with the name of its site, and, for the weekly sentence on your "
     "dashboard, counts from your search and the name of the job site that answers you most.",
     "On a free Gemini key, Google may use what is sent to improve its products, and people may read it. Google’s terms "
     "for the Gemini API say what applies to your key.",
-    "Your key is stored encrypted and used only for you. You can remove it at any time; after that nothing more is sent.",
+    "Your key is stored encrypted (its last four characters readable, to show you which one it is) and used only for you. "
+    "You can remove it at any time; after that nothing more is sent.",
 ]
 MESSAGES = {
     USED_UP: "Your key works, but its limit at Google is used up for now. Mail that could not be read stays in Needs "
