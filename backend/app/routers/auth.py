@@ -156,8 +156,10 @@ def _finish_connect(
 
 @router.post("/logout")
 def logout(request: Request) -> dict:
-    """Ends this session on the server too: a copy of the old cookie no longer works."""
+    """Ends this session on the server too: a copy of the old cookie no longer works. Also the one from before a sign-in
+    that was begun and given up."""
     auth_sessions.revoke(request.session.get("sid"))
+    auth_sessions.revoke(request.session.get(PREVIOUS_SID))
     request.session.clear()
     return {"ok": True}
 

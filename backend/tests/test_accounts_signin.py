@@ -455,7 +455,17 @@ def test_the_remembered_session_signs_nobody_in(three):
     for path in ("/auth/me", "/applications", "/review"):
         assert held.http.get(path).status_code == 401
     assert held.http.get("/auth/connect-gmail").headers["location"] == f"{FRONT}/login"
-    assert held.call("POST", "/auth/logout").status_code == 200 and tab.signed_in
+    assert tab.signed_in
+
+
+def test_signing_out_after_a_sign_in_was_given_up_ends_the_session_from_before(three):
+    """The page is open, the login page was opened in another tab and left again: "Sign out" must mean it all the same."""
+    tab, phone = three.enter(ANA), three.enter(ANA)
+    old = three.stranger(dict(tab.http.cookies))
+    tab.http.get("/auth/login")
+    assert old.signed_in
+    assert tab.post("/auth/logout") == {"ok": True}
+    assert not old.signed_in and phone.signed_in
 
 
 # ---- the owner's other mailbox ---------------------------------------------------------------------------------------

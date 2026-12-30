@@ -35,10 +35,10 @@ export const personHeaders = (): Record<string, string> => (person ? { "X-ApplTr
 
 /**
  * Go elsewhere with a full page load, which ends every bit of state above. What is on screen goes at once: the load may
- * take long, or never come.
+ * take long, or never come. The whole document, not the body: that one comes back when a page is uncovered (auth-gate).
  */
 export const leavePage = (to: "/" | "/login") => {
-  document.body.style.display = "none";
+  document.documentElement.style.display = "none";
   window.location.replace(to);
 };
 
