@@ -25,7 +25,7 @@ from urllib.parse import urljoin, urlparse
 import urllib3
 
 from .constants import PLATFORMS
-from .mail_text import html_to_text
+from .mail_text import html_to_text, mask_codes
 from .prompting import fill, load_prompt, neutralise, redact
 from .demo.guard import forbid_in_demo
 
@@ -275,7 +275,7 @@ def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=f
             source = "ai" if source == "none" else "page+ai"
     elif missing and not (ai is not None and ai.available):
         why = ("AI is unavailable right now" if ai is None or ai.configured
-               else "Reading with AI is not available for your account yet")
+               else "Reading with AI needs a Gemini key (Settings, AI)")
         note = f"{why}, so only what the page states plainly was filled in."
     if not fields["platform"]:
         fields["platform"] = "Other"
