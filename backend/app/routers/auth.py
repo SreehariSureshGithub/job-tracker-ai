@@ -117,14 +117,16 @@ def _finish_connect(
         return answer("failed")
 
     client = user_db(person)
-    # A member connects their own mail only. The owner may reconnect the address that was connected before.
+    # A member connects their own mail only: the address and the Google account they sign in with. The owner may reconnect
+    # the address that was connected before; if that is another mailbox, it has another Google account than the sign-in.
     connected = (gmail_link.record(client) or {}).get("email") if person.is_owner else None
-    if (not result.email_verified
-            or people.email_key(result.email) != people.email_key(connected or person.email)
-            or (person.google_id and result.google_id != person.google_id)):
+    expected = people.email_key(connected or person.email)
+    own = expected == people.email_key(person.email)
+    theirs = people.belongs_to_another(result.email, result.google_id, person.id)
+    if (not result.email_verified or theirs or people.email_key(result.email) != expected
+            or (own and person.google_id and result.google_id != person.google_id)):
         token = result.refresh_token or result.access_token
         # Somebody else's account is not withdrawn: that would end THEIR connection.
-        theirs = people.belongs_to_another(result.email, result.google_id, person.id)
         withdrawn = bool(token) and not theirs and oauth.revoke(token)
         return answer("wrong_account" if withdrawn else "wrong_account_not_withdrawn")
     # Right account without the permission: not withdrawn, that would end a connection it may already have.
