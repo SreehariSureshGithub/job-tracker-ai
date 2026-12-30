@@ -274,7 +274,9 @@ def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=f
                     fields[k] = got[k]
             source = "ai" if source == "none" else "page+ai"
     elif missing and not (ai is not None and ai.available):
-        note = "AI is unavailable right now, so only what the page states plainly was filled in."
+        why = ("AI is unavailable right now" if ai is None or ai.configured
+               else "Reading with AI is not available for your account yet")
+        note = f"{why}, so only what the page states plainly was filled in."
     if not fields["platform"]:
         fields["platform"] = "Other"
     return {"fields": fields, "source": source, "note": note}
