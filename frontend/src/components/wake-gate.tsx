@@ -52,6 +52,8 @@ export function WakeGate({ children }: { children: React.ReactNode }) {
   const shown = useRef(false);
 
   useEffect(() => {
+    // The privacy page asks the backend for nothing, so it does not wake it either.
+    if (window.location.pathname === "/privacy") return;
     let cancelled = false;
     const start = Date.now();
     const showTimer = setTimeout(() => {

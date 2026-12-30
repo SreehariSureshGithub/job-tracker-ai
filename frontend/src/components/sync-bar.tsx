@@ -5,7 +5,7 @@ import { Info, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { memberAiText } from "@/components/ai-usage-card";
-import { useUser } from "@/components/auth-gate";
+import { useJoining, useUser } from "@/components/auth-gate";
 import { useSettings } from "@/components/settings-context";
 import { useSync } from "@/components/sync-provider";
 import { buttonVariants } from "@/components/ui/button";
@@ -109,6 +109,8 @@ export function SyncNotice() {
   const s = useSync();
   const [hidden, setHidden] = useState<string | null>(null);
   const member = useUser()?.role === "member";
+  // with this backend a member's unread mail is in Needs review, where they can answer it: it waits for nothing else
+  const asks = useJoining() && member;
   let message: string | null = null;
   let tone: "error" | "warn" | "info" = "warn";
   if (s.offline) message = null; // also nothing from an old sync's summary
@@ -117,7 +119,13 @@ export function SyncNotice() {
     message = s.error.reconnect ? "Gmail needs to be reconnected before the next sync." : `Sync problem: ${s.error.message}`;
   } else if (!s.syncing && s.warning) message = s.warning;
   else if (!s.syncing && s.lastSummary?.partial) message = "Gmail rate limit: the rest will sync next time.";
-  else if (!s.syncing && member && s.aiWaiting > 0) {
+  else if (!s.syncing && asks) {
+    const ai = s.lastSummary?.ai;
+    if (ai?.configured && (ai.stopped_reason || ai.daily_limit_hit)) {
+      tone = "info";
+      message = "Gemini could not read everything this time. What is left is in Needs review.";
+    }
+  } else if (!s.syncing && member && s.aiWaiting > 0) {
     tone = "info"; // nothing is wrong
     message = memberAiText(s.aiWaiting);
   } else if (!s.syncing && s.lastSummary) message = aiNote(s.lastSummary);

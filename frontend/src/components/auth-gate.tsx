@@ -8,10 +8,22 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { markAuthReady } from "@/lib/auth-ready";
 import { DEMO } from "@/lib/demo";
-import { type User, announceHere, announceSignedOut, enterSession, isSomebodyElse, leavePage, onSessionNews } from "@/lib/session";
+import { type User, announceHere, announceSignedOut, enterSession, firstWelcome, isSomebodyElse, leavePage, onSessionNews } from "@/lib/session";
 
 const UserCtx = createContext<User | null>(null);
 export const useUser = () => useContext(UserCtx);
+
+/** Whether this backend knows joining and privacy (it sends `welcome`). The demo and older backends show none of it. */
+export function useJoining(): boolean {
+  const user = useUser();
+  return !DEMO && typeof user?.welcome === "boolean";
+}
+
+/** Also notes the visit, when it is the welcome page itself that is open. */
+function sendToWelcome(user: User): boolean {
+  if (DEMO || user.welcome !== true || !user.id) return false;
+  return firstWelcome(user.id) && window.location.pathname !== "/welcome";
+}
 
 /**
  * Ends the session on the server, then returns to the login page. Signing out never looks done when it is not: unless
@@ -151,6 +163,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       api<User>("/auth/me")
         .then((u) => {
           if (!enterSession(u)) return leavePage("/");
+          // before any data is asked for, so the app's automatic sync has not started
+          if (sendToWelcome(u)) return leavePage("/welcome");
           setBusyUntil(null);
           setUser(u);
           markAuthReady(); // only now: the zone and the person are known before the first data arrives

@@ -31,16 +31,19 @@ function qs(query?: Query): string {
   return s ? `?${s}` : "";
 }
 
+/** `blob`: the answer is a file, not JSON. */
+type Options = { method?: string; query?: Query; body?: unknown; signal?: AbortSignal; blob?: boolean };
+
 export function api<T>(
   path: string,
-  opts: { method?: string; query?: Query; body?: unknown; signal?: AbortSignal } = {},
+  opts: Options = {},
 ): Promise<T> {
   return trackRequest(request<T>(path, opts));
 }
 
 async function request<T>(
   path: string,
-  opts: { method?: string; query?: Query; body?: unknown; signal?: AbortSignal } = {},
+  opts: Options = {},
 ): Promise<T> {
   // Everything except the auth endpoints themselves waits for the session check (see auth-ready.ts).
   if (!path.startsWith("/auth/")) await authReady;
@@ -84,5 +87,5 @@ async function request<T>(
     const retry = Number(res.headers.get("Retry-After"));
     throw new ApiError(res.status, message, detail, Number.isFinite(retry) && retry > 0 ? retry : undefined);
   }
-  return res.json() as Promise<T>;
+  return (opts.blob ? res.blob() : res.json()) as Promise<T>;
 }

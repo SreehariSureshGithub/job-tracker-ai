@@ -8,7 +8,7 @@ import { APPLICATIONS_CHANGED } from "@/components/add-application";
 import { ApiError, api } from "@/lib/api";
 import { REVIEW_CHANGED } from "@/lib/events";
 import { type GmailLink, gmailSyncFinished, notConnected, setGmailLink, useGmail } from "@/lib/gmail-status";
-import type { AwayItem, SyncGmail, SyncJob, SyncStatus, SyncSummary } from "@/lib/types";
+import type { AwayItem, ImportRun, SyncGmail, SyncJob, SyncStatus, SyncSummary } from "@/lib/types";
 
 /** Opening the app syncs automatically unless the last successful sync was this recent. */
 const AUTO_SYNC_AFTER_MIN = 10;
@@ -36,6 +36,10 @@ export type SyncCtx = {
   offline: boolean;
   /** resolves to false when the server answered that Gmail is not connected */
   syncNow: () => Promise<boolean>;
+  /** the latest import of older mail; undefined until the server has said */
+  importRun: ImportRun | null | undefined;
+  /** follow the sync that POST /import started */
+  adopt: (job: SyncJob, importRun: ImportRun) => Promise<void>;
 };
 
 const Ctx = createContext<SyncCtx | null>(null);
@@ -51,8 +55,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * The sync runs on the server as a background job (it carries on if this tab closes). POST /sync starts it, then this
  * provider reads /sync/status every 2 s and shows the job's progress, rate-limit pause and outcome.
+ * Without `auto` (the welcome steps) opening the page starts nothing but the rest of an unfinished import.
  */
-export function SyncProvider({ children }: { children: React.ReactNode }) {
+export function SyncProvider({ children, auto = true }: { children: React.ReactNode; auto?: boolean }) {
   const router = useRouter();
   const watching = useRef<string | null>(null); // the job id being followed
   const handled = useRef<Set<string>>(new Set()); // finished jobs whose outcome has been shown
@@ -67,6 +72,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<SyncCtx["error"]>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [aiWait, setAiWait] = useState<SyncCtx["aiWait"]>(null);
+  const [importRun, setImportRun] = useState<SyncCtx["importRun"]>(undefined);
   const { link } = useGmail();
   const offline = notConnected(link);
   // what the page still holds from before a disconnect is dropped, so it does not come back after connecting again
@@ -108,7 +114,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (job.error) setError({ message: job.error.message, reconnect: job.error.reconnect_required });
         if (job.summary) {
           setLastSummary(job.summary);
-          celebrate(job.away);
+          if (auto) celebrate(job.away); // the welcome steps end with their own summary
           // after the catch-up sync, follow-ups and "Ghosted" move again even if no application changed
           const resumed = gmailSyncFinished() || catchingUp.current;
           catchingUp.current = false;
@@ -118,11 +124,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       }
       return true;
     },
-    [celebrate],
+    [auto, celebrate],
   );
 
   const applyStatus = useCallback((s: SyncStatus) => {
     setLastSyncAt(s.last_sync_at);
+    setImportRun(s.import ?? null);
     setAiWaiting(s.ai && !s.ai.available ? s.ai.waiting : 0);
     setLastSummary(notConnected(s.gmail?.state) ? null : s.last_summary);
     if (s.gmail) setGmailLink(s.gmail.state);
@@ -185,13 +192,28 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       }
       show(job);
       if (job.running) await follow(job.id);
-      else setSyncing(false);
+      else {
+        setSyncing(false);
+        await api<SyncStatus>("/sync/status").then(applyStatus);
+      }
     } catch (e) {
       setSyncing(false);
       setError({ message: e instanceof Error ? e.message : "Sync failed", reconnect: false });
     }
     return true;
-  }, [follow, show]);
+  }, [applyStatus, follow, show]);
+
+  const adopt = useCallback(
+    async (job: SyncJob, started: ImportRun) => {
+      setError(null);
+      setWarning(null);
+      setImportRun(started);
+      show(job);
+      if (job.running) await follow(job.id);
+      else await api<SyncStatus>("/sync/status").then(applyStatus).catch(() => {});
+    },
+    [applyStatus, follow, show],
+  );
 
   // On open: read the status; follow a sync that is already running, otherwise sync unless one ran recently.
   useEffect(() => {
@@ -206,11 +228,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           return follow(s.job.id);
         }
         const stale = !s.last_sync_at || Date.now() - new Date(s.last_sync_at).getTime() > AUTO_SYNC_AFTER_MIN * 60_000;
-        // just connected again: catch up now, however recent the last sync was
-        if (!s.syncing && (stale || s.gmail?.first_sync_pending)) return run().then(() => {});
+        // just connected again: catch up now, however recent the last sync was. An import that was cut short goes on.
+        const due = (auto && (stale || s.gmail?.first_sync_pending)) || (s.import && !s.import.finished_at);
+        if (!s.syncing && due) return run().then(() => {});
       })
       .catch(() => {});
-  }, [applyStatus, follow, run, show]);
+  }, [auto, applyStatus, follow, run, show]);
 
   const value = useMemo<SyncCtx>(
     () => ({
@@ -227,8 +250,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       gmail: link,
       offline,
       syncNow: run,
+      importRun,
+      adopt,
     }),
-    [syncing, progress, firstRun, queued, aiWaiting, lastSyncAt, lastSummary, error, warning, aiWait, link, offline, run],
+    [syncing, progress, firstRun, queued, aiWaiting, lastSyncAt, lastSummary, error, warning, aiWait, link, offline, run, importRun, adopt],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

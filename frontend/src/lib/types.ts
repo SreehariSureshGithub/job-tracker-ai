@@ -168,6 +168,35 @@ export type SyncStatus = {
   ai?: { available: boolean; waiting: number };
   /** absent on a backend that cannot disconnect Gmail yet */
   gmail?: SyncGmail;
+  /** members only: the latest import of older mail */
+  import?: ImportRun | null;
+};
+
+/** An import stays open (`finished_at` null) until a sync has gone through to its end. */
+export type ImportRun = { since: string; chosen_at: string; finished_at: string | null };
+
+export type WelcomeStep = "about" | "gmail" | "import" | "key" | "done";
+
+/** GET and POST /welcome. */
+export type Welcome = {
+  show: boolean;
+  step: WelcomeStep;
+  gmail: { state: "connected" | "disconnected" | "not_connected"; expected_email: string };
+  import: ImportRun | null;
+  import_limits: { earliest: string; today: string; default_days: number };
+  found: { applications: number; mails: number; questions: number };
+};
+
+/** GET /ai/key: what may be known about a person's own Gemini key. The key itself never comes back. */
+export type AiKey = {
+  allowed: boolean;
+  saved: boolean;
+  last4: string | null;
+  added_at: string | null;
+  state: "ok" | "used_up" | "refused" | null;
+  message: string | null;
+  key_page: string;
+  consent: { version: string; points: string[] };
 };
 
 export type SyncGmail = {
@@ -177,7 +206,7 @@ export type SyncGmail = {
   first_sync_pending: boolean;
 };
 
-export type ReviewType = "unmatched_email" | "blocked_status_change" | "conflict" | "new_application";
+export type ReviewType = "unmatched_email" | "blocked_status_change" | "conflict" | "new_application" | "unsure_email";
 
 export type ReviewEmail = {
   gmail_message_id: string;
@@ -194,7 +223,7 @@ export type ReviewEmail = {
 };
 
 /** How the review page sorts open items; chosen by the backend, never derived from the type. */
-export type ReviewGroup = "answer" | "duplicate" | "unconfirmed" | "other";
+export type ReviewGroup = "answer" | "duplicate" | "unconfirmed" | "other" | "unsure";
 
 export type ReviewApp = Pick<Application, "app_code" | "company" | "role" | "status" | "status_locked" | "platform" | "updated_at" | "last_update_date">;
 
@@ -248,6 +277,11 @@ export type ReviewEmailText = {
   /** false: disconnected, so only the summary is there */
   gmail_connected?: boolean;
 };
+
+/** The six answers to mail that could not be read. */
+export type UnsureKind = "received" | "rejection" | "interview" | "test" | "reply" | "not_job";
+
+export type AnswerResult = { item_id: number; status: string; item: ReviewItem | null; application: Application | null; app_code: string | null };
 
 export type BulkResult = {
   results: { id: number; ok: boolean; status: string | null; app_code: string | null; error: string | null }[];
