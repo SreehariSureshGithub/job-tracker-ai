@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { useJoining } from "@/components/auth-gate";
@@ -49,6 +49,8 @@ export function PeopleSection() {
   const [blocking, setBlocking] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
   const removable = useJoining();
+  const list = useRef<HTMLElement>(null);
+  const removeButton = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -140,7 +142,7 @@ export function PeopleSection() {
         </p>
       </section>
 
-      <section className="surface grid min-w-0 gap-2 p-4">
+      <section ref={list} tabIndex={-1} className="surface grid min-w-0 gap-2 p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
         <h3 className="section-title">Who can sign in</h3>
         {loadError && (
           <>
@@ -182,7 +184,7 @@ export function PeopleSection() {
                   </Button>
                 )}
                 {p.role !== "owner" && removable && (
-                  <Button variant="ghost" className="text-destructive" disabled={busy} aria-label={`Remove ${p.email}`} onClick={() => setRemoving(p)}>
+                  <Button variant="ghost" className="text-destructive" disabled={busy} aria-label={`Remove ${p.email}`} onClick={(e) => ((removeButton.current = e.currentTarget), setRemoving(p))}>
                     Remove
                   </Button>
                 )}
@@ -225,6 +227,8 @@ export function PeopleSection() {
         address={removing?.email ?? ""}
         action="Remove"
         busyLabel="Removing…"
+        // once removed, the row and its button are gone
+        finalFocus={() => (removeButton.current?.isConnected ? removeButton.current : list.current)}
         onConfirm={(typed) => (removing ? remove(removing, typed) : Promise.resolve())}
       />
     </>

@@ -60,7 +60,7 @@ function Body({
         <DialogClose render={<Button variant="outline" />} disabled={busy}>
           Cancel
         </DialogClose>
-        <Button type="submit" variant="destructive" disabled={!matches || busy} focusableWhenDisabled>
+        <Button type="submit" variant="destructive" className="data-disabled:opacity-50" disabled={!matches || busy} focusableWhenDisabled>
           {busy ? busyLabel : action}
         </Button>
       </DialogFooter>
@@ -73,8 +73,11 @@ export function ConfirmByAddress({
   onClose,
   title,
   description,
+  finalFocus,
   ...body
 }: {
+  /** where the focus goes on closing, when what opened the dialog may be gone */
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"];
   open: boolean;
   onClose: () => void;
   title: string;
@@ -83,7 +86,7 @@ export function ConfirmByAddress({
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent showCloseButton={false} overlayProps={{ forceRender: true }} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <DialogContent showCloseButton={false} overlayProps={{ forceRender: true }} finalFocus={finalFocus} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">{description}</DialogDescription>

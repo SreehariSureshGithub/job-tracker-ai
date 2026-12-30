@@ -132,10 +132,10 @@ export function GeminiKeyCard() {
         <form onSubmit={save} noValidate className="grid min-w-0 gap-3">
           <ol className="grid list-decimal gap-1 pl-5">
             <li>
-              <a href={info.key_page} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 font-medium text-primary underline underline-offset-2 md:min-h-0">
-                Open Google&apos;s key page <ExternalLink aria-hidden className="size-3.5" />
-              </a>{" "}
-              and sign in.
+              <a href={info.key_page} target="_blank" rel="noopener noreferrer" className="flex min-h-11 w-fit items-center gap-1 font-medium text-primary underline underline-offset-2 md:min-h-0">
+                Open Google&apos;s key page <ExternalLink aria-hidden className="size-3.5 shrink-0" />
+              </a>
+              Sign in there.
             </li>
             <li>Press &ldquo;Create API key&rdquo; and copy the key.</li>
             <li>Paste it below and save.</li>
