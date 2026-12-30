@@ -5,11 +5,13 @@ import { useMemo, useState } from "react";
 import { Mail, Palette, Sparkles, UserRound, UsersRound, X } from "lucide-react";
 
 import { AiUsageCard } from "@/components/ai-usage-card";
-import { useUser } from "@/components/auth-gate";
+import { useJoining, useUser } from "@/components/auth-gate";
+import { GeminiKeyCard } from "@/components/gemini-key-card";
 import { PeopleSection } from "@/components/people-card";
 import { SettingsContext, type SettingsSection } from "@/components/settings-context";
 import { AccountSection, AppearanceSection, GmailCard } from "@/components/settings-view";
 import { TimeZoneSection } from "@/components/time-zone-card";
+import { YourDataCard } from "@/components/your-data-card";
 import { DEMO } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
@@ -23,16 +25,28 @@ const SECTIONS: { id: SettingsSection; label: string; short: string; icon: React
 ];
 
 function Body({ section, notice, clearNotice }: { section: SettingsSection; notice: string | null; clearNotice: () => void }) {
+  const joining = useJoining();
+  const member = useUser()?.role === "member";
   if (section === "account")
     return (
       <>
         <AccountSection />
         <TimeZoneSection />
+        {joining && <YourDataCard />}
       </>
     );
   if (section === "appearance") return <AppearanceSection />;
   if (section === "gmail") return <GmailCard notice={notice} clearNotice={clearNotice} />;
   if (section === "people") return <PeopleSection />;
+  // a member's AI is their own key; the usage numbers are the server key's, which only the owner uses
+  if (joining && member)
+    return (
+      <section className="surface grid min-w-0 gap-3 p-4">
+        <h3 className="section-title">Your Gemini key (optional)</h3>
+        <p className="meta">Without a key the app still works: mail it cannot read for sure waits in Needs review.</p>
+        <GeminiKeyCard />
+      </section>
+    );
   return <AiUsageCard />;
 }
 
@@ -52,6 +66,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const user = useUser();
+  const joining = useJoining();
   // no People in the demo, for a member, or with a backend from before separate accounts (it sends no role)
   const sections = SECTIONS.filter((s) => s.id !== "people" || (!DEMO && user?.role === "owner"));
   const current = sections.find((s) => s.id === section) ?? sections[0];
@@ -104,7 +119,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               </div>
               <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
                 <Body section={current.id} notice={notice} clearNotice={() => setNotice(null)} />
-                {current.id === "account" && (
+                {current.id === "account" && !joining && (
                   <p className="meta">
                     {DEMO ? "This is the demo: invented data, no Gmail, no AI calls." : "Thresholds and CSV export arrive in later steps."}
                   </p>

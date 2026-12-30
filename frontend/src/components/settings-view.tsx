@@ -6,7 +6,9 @@ import { toast } from "sonner";
 
 import { Avatar, ThemeSwitch } from "@/components/account-menu";
 import { useDemoReset } from "@/components/demo-banner";
-import { useSignOut, useUser } from "@/components/auth-gate";
+import { useJoining, useSignOut, useUser } from "@/components/auth-gate";
+import { ImportCard } from "@/components/import-card";
+import { PrivacyLink } from "@/components/privacy-link";
 import { useSync } from "@/components/sync-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,7 +22,7 @@ import { cn } from "@/lib/utils";
 const PERMISSIONS_URL = "https://myaccount.google.com/permissions";
 
 /** What `/settings?gmail=<code>` says after the round trip to Google. */
-function noticeText(code: string, expected: string | undefined): React.ReactNode {
+export function noticeText(code: string, expected: string | undefined): React.ReactNode {
   const account = expected ?? "the expected address";
   switch (code) {
     case "connected":
@@ -100,6 +102,8 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const disconnectRef = useRef<HTMLButtonElement>(null);
+  const joining = useJoining();
+  const member = useUser()?.role === "member";
   const connectRef = useRef<HTMLElement>(null);
 
   useEffect(() => void loadGmail(0), []);
@@ -131,6 +135,7 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
   );
 
   return (
+    <>
     <section className="surface grid min-w-0 gap-3 p-4">
       <h3 className="section-title">Connection</h3>
       {notice && (
@@ -243,6 +248,13 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
         </DialogContent>
       </Dialog>
     </section>
+    {joining && member && status?.connected && (
+      <section className="surface grid min-w-0 gap-3 p-4">
+        <h3 className="section-title">Import older mail</h3>
+        <ImportCard />
+      </section>
+    )}
+    </>
   );
 }
 
@@ -250,6 +262,7 @@ export function AccountSection() {
   const user = useUser();
   const { signOut, busy: signingOut } = useSignOut();
   const demo = useDemoReset();
+  const joining = useJoining();
   return (
     <section className="surface grid min-w-0 gap-3 p-4">
       <h3 className="section-title">Signed in as</h3>
@@ -269,6 +282,15 @@ export function AccountSection() {
           </Button>
         )}
       </div>
+      {joining && user?.welcome && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <p className="text-[0.8125rem]">You have not finished setting up.</p>
+          <a href="/welcome" className={cn(buttonVariants(), "w-fit")}>
+            Continue setup
+          </a>
+        </div>
+      )}
+      {!joining && <PrivacyLink className="meta" />}
     </section>
   );
 }

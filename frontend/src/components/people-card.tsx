@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { useJoining } from "@/components/auth-gate";
+import { ConfirmByAddress } from "@/components/confirm-by-address";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -45,6 +47,8 @@ export function PeopleSection() {
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [blocking, setBlocking] = useState<Person | null>(null);
+  const [removing, setRemoving] = useState<Person | null>(null);
+  const removable = useJoining();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -77,6 +81,13 @@ export function PeopleSection() {
     } finally {
       setAdding(false);
     }
+  }
+
+  async function remove(p: Person, confirm: string) {
+    await api(`/people/${p.id}/remove`, { method: "POST", body: { confirm } });
+    setPeople((list) => (list ?? []).filter((x) => x.id !== p.id));
+    setRemoving(null);
+    toast.success("Removed, together with their data.");
   }
 
   async function change(p: Person, action: "block" | "unblock") {
@@ -170,6 +181,11 @@ export function PeopleSection() {
                     {p.status === "blocked" ? "Unblock" : "Block"}
                   </Button>
                 )}
+                {p.role !== "owner" && removable && (
+                  <Button variant="ghost" className="text-destructive" disabled={busy} aria-label={`Remove ${p.email}`} onClick={() => setRemoving(p)}>
+                    Remove
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -200,6 +216,17 @@ export function PeopleSection() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmByAddress
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title="Remove this person?"
+        description="All of this person's data is deleted and cannot be brought back. They are no longer invited."
+        address={removing?.email ?? ""}
+        action="Remove"
+        busyLabel="Removing…"
+        onConfirm={(typed) => (removing ? remove(removing, typed) : Promise.resolve())}
+      />
     </>
   );
 }
