@@ -343,12 +343,17 @@ def _free(port):
 class Postgres:
     """The data in this process's own database."""
 
-    _one = None
+    _one = _broken = None
 
     @classmethod
     def ready(cls):
+        assert not cls._broken, cls._broken  # one database for the run, not one for every test that finds PostgREST does not start
         if cls._one is None:
-            cls._one = cls()
+            try:
+                cls._one = cls()
+            except Exception as e:
+                cls._broken = f"no database for these tests: {e}"
+                raise
         cls._one.wipe()
         return cls._one
 
