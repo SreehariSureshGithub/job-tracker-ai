@@ -218,6 +218,7 @@ function Card({
   const e = item.email;
   const p = item.payload;
   const out = (e?.direction ?? p.direction) === "out";
+  const unsure = item.type === "unsure_email";
   const suggested = p.suggested_app_code && item.applications.find((a) => a.app_code === p.suggested_app_code);
   // mail already on an application that waits for your answer: it is marked done, never turned into a new one
   const answered = item.type === "unmatched_email" && item.app_code;
@@ -245,8 +246,6 @@ function Card({
     }
   }
 
-  const unsure = item.type === "unsure_email";
-
   async function answer(kind: UnsureKind) {
     setBusy(true);
     try {
@@ -256,7 +255,13 @@ function Card({
       else if (!r.item) toast.success("Done. Nothing was changed.");
       notify();
       if (r.item) onReplace(item.id, r.item);
-      else onDone(item.id);
+      else {
+        // the card goes: whoever uses the keyboard goes on from its neighbour, not from the top of the page
+        const card = document.getElementById(`item-${item.id}`);
+        const near = card?.nextElementSibling ?? card?.previousElementSibling;
+        onDone(item.id);
+        requestAnimationFrame(() => (near as HTMLElement | null)?.focus({ preventScroll: true }));
+      }
     } catch (err) {
       toast.error((err as Error).message);
       if (err instanceof ApiError && (err.status === 404 || err.status === 409)) onDone(item.id); // answered elsewhere
@@ -304,10 +309,10 @@ function Card({
     <li id={`item-${item.id}`} tabIndex={-1} className="surface grid min-w-0 scroll-mt-20 grid-cols-1 gap-3 p-4 text-[0.8125rem] [overflow-wrap:anywhere] transition-shadow data-[flash]:ring-2 data-[flash]:ring-primary/50">
       <div className="-my-2 -ml-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <Tick label={`Select: ${subject}`} checked={selected} disabled={locked} onChange={(on) => onSelect(item.id, on)} />
-        {out ? <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem] font-medium">📤 You sent</span> : e?.classification && (
+        {out ? <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem] font-medium">📤 You sent</span> : !unsure && e?.classification && (
           <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem] font-medium">✉️ {e.classification}</span>
         )}
-        {e?.summary_source && !out && <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem]">{SOURCE[e.summary_source]}</span>}
+        {e?.summary_source && !out && !unsure && <span className="rounded bg-muted px-1.5 py-px text-[0.6875rem]">{SOURCE[e.summary_source]}</span>}
         <span className="tabular-nums">{formatDateTime(e?.received_at ?? item.created_at)}</span>
       </div>
 
@@ -565,11 +570,14 @@ export function ReviewView() {
 
   const drop = (id: number) => setData((d) => (d ? { ...d, total: d.total - 1, items: d.items.filter((i) => i.id !== id) } : d));
 
-  /** The new question stands where the old one was asked from; focus follows it, as its buttons replace the old ones. */
+  /**
+   * The new question stands where the old one was asked from, in the same group until the list is loaded again: moved to
+   * its own group it would leave the screen. Focus follows it, as its buttons replace the old ones.
+   */
   const replace = (id: number, next: ReviewItem) => {
     select([id], false);
-    setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === id ? next : i)) } : d));
-    requestAnimationFrame(() => document.getElementById(`item-${next.id}`)?.focus());
+    setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === id ? { ...next, group: i.group } : i)) } : d));
+    requestAnimationFrame(() => document.getElementById(`item-${next.id}`)?.focus({ preventScroll: true }));
   };
 
   return (
