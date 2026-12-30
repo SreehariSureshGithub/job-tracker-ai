@@ -31,6 +31,7 @@ MAX_CONSECUTIVE_FAILURES = 3
 CONFIG_ERRORS = {401, 403, 404}  # the key or the model is wrong: retrying cannot help
 BACKOFF_BASE_SECONDS = 2.0
 PROGRESS_STEP_SECONDS = 5.0
+MAX_RETRY_WAIT = 65.0  # a minute's limit is over by then; whoever is told to wait longer is done for this sync
 
 _limiters: dict[str, Limiter] = {}  # by user id
 
@@ -197,6 +198,9 @@ class AiService:
                     self.daily_hit = True  # spec: after 3 retries treat it as the daily limit
                     return "stop", None
                 delay = e.retry_after if e.retry_after else BACKOFF_BASE_SECONDS * 2 ** (tries_429 - 1)
+                if delay > MAX_RETRY_WAIT:
+                    self.daily_hit = True
+                    return "stop", None
                 yield from self._wait(delay, "retry")
                 continue
             except GeminiError as e:
