@@ -54,12 +54,14 @@ Both steps below come back to the one registered redirect URI; the server, never
   blocked, whose Google account id is the one stored at its first sign-in; and `ALLOWED_EMAIL`, which is always the owner.
   Addresses are compared without capitals and, for Gmail, without dots and "+" parts. Every refusal looks the same
   (`/login?error=not_allowed`) and does not say whether the address is on the list. `tz` sets the time zone at the first
-  sign-in only.
+  sign-in only. A successful sign-in also ends, on the server, the session the browser had when it began, whoever's it
+  was; a refused one ends none.
 - **Connect Gmail** (`GET /auth/connect-gmail`, signed-in users): account chooser, then the permission screen, with those
   scopes plus `gmail.readonly` and offline access. It never ends the session and goes back to Settings with the outcome. A
   person connects only their own mail: the Google account and address they sign in with (for the owner, the address
   connected before if there was one, and the same Google account). For any other, nothing is stored, and the permission is withdrawn unless that account
-  belongs to somebody else on the list (withdrawing it would end their connection). If Gmail access is not ticked, nothing
+  belongs to somebody else on the list or is the mailbox the owner's connection names (withdrawing it would end their
+  connection). If Gmail access is not ticked, nothing
   changes.
 - **Disconnect** (`POST /gmail/disconnect`): stops a running sync between two e-mails, deletes the stored token, records
   the date and withdraws the permission at Google (if Google cannot be reached the token is deleted anyway, and Settings says
@@ -254,7 +256,8 @@ available for your account yet."
 
 **Settings:** Gmail connection (status; Connect, Reconnect, Disconnect with a confirmation; "Gmail not connected since <date>"), AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export, time zone. For the owner also **People**: add an address,
 see invited / active / blocked, joined and last sign-in, block and unblock. It shows nothing of anybody's applications or
-mail. No e-mail is sent to the person added.
+mail. No e-mail is sent to the person added. The mailbox of the owner's own Gmail connection, connected or disconnected,
+cannot be added as another person, also when it is not the address the owner signs in with (409).
 
 ## 10. API (FastAPI)
 - `GET /auth/login?tz=`, `GET /auth/connect-gmail`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
@@ -271,6 +274,9 @@ mail. No e-mail is sent to the person added.
 - `GET /export.csv`
 All endpoints except `/health`, `/health/ready` and signing in require the session of an active person (except demo
 mode), and answer with that person's data only. Another person's code or id answers exactly like one that does not exist.
+The ids of review items and history rows are numbered for everybody together in the database, so they are never sent as
+they are: each is an opaque number, different for every person, that says nothing about order (`app/public_ids.py`; the
+stored notification read marks keep the database ids).
 A request may carry `X-ApplTrack-User: <person id>`; if the session is somebody else's, the answer is 409 `other_person`
 and nothing is done (an old tab after somebody else signed in). Every API answer is `Cache-Control: no-store`.
 
