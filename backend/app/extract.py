@@ -265,7 +265,7 @@ def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=f
     if missing and ai is not None and ai.available and text and text.strip():
         prompt = fill(load_prompt("extract", "v1"), {
             "url": neutralise(url or "(pasted text)"),
-            "text": neutralise(redact(re.sub(r"\s+", " ", text), [])[:MAX_TEXT_FOR_AI]),
+            "text": neutralise(redact(mask_codes(re.sub(r"\s+", " ", text)), [])[:MAX_TEXT_FOR_AI]),
         })
         got = ask_json(ai, prompt, parse=_parse_ai, schema=SCHEMA, purpose=PURPOSE)
         if got:

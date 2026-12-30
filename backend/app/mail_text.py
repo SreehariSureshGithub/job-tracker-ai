@@ -7,6 +7,8 @@ import unicodedata
 from html import unescape
 from html.parser import HTMLParser
 
+from . import code_words
+
 MAX_BODY_CHARS = 4000  # what the classifier looks at; Gemini (step 6) gets a further-trimmed slice
 _INVISIBLE = {chr(0x034F), chr(0x00AD)}  # combining grapheme joiner, soft hyphen (category Cf covers the zero-width ones)
 
@@ -354,11 +356,25 @@ def _lone_codes(text: str) -> set[str]:
     }
 
 
+def _codes_elsewhere(text: str, cue: "re.Pattern[str]" = code_words.LIKELY) -> set[str]:
+    """Codes announced in another language."""
+    found = set()
+    for word in cue.finditer(text):
+        lo, hi = max(0, word.start() - _CODE_BEFORE), min(len(text), word.end() + _CODE_AFTER)
+        for pattern in (code_words.NUMBER, code_words.MIXED):
+            for m in pattern.finditer(text, lo, hi):
+                lead = text[max(0, m.start() - 40) : m.start()]
+                year = re.fullmatch(r"(19|20)\d\d", m.group()) and not re.search(r"[:：]\s*$", lead)
+                if not year and sum(c.isalnum() for c in m.group()) >= 4 and not code_words.NOT_A_CODE.search(lead):
+                    found.add(m.group())
+    return found
+
+
 def find_codes(text: str | None) -> set[str]:
     """The one-time codes in a piece of text, exactly as written there."""
     t = re.sub(r"https?://\S+", " ", text or "")
     found: set[str] = {m.group(1) for rx in (_USE_CODE, _SIGN_IN_WITH, *_PREFIXED) for m in rx.finditer(t)}
-    found |= _lone_codes(t) | _announced_secrets(t)
+    found |= _lone_codes(t) | _announced_secrets(t) | _codes_elsewhere(t)
     if prove := _PROVE_IT.search(t):
         found.update(c for c in _BARE_CODE_LINE.findall(t, prove.start()) if not re.fullmatch(r"(19|20)\d\d", c))
     for cue in _CODE_CUE.finditer(t):
@@ -383,6 +399,8 @@ def find_codes(text: str | None) -> set[str]:
 
 def delivers_a_code(text: str) -> bool:
     """A code to get in somewhere with. Whether the mail is about something else as well is the caller's question."""
+    if len(text) <= _SHORT_MAIL and not code_words.ABOUT_A_JOB.search(text) and _codes_elsewhere(text, code_words.SURE):
+        return True
     lets_you_in = _LETS_YOU_IN.search(text) or _SIGN_IN_WITH.search(text) or _GETTING_IN.search(text)
     return bool(lets_you_in) and bool(find_codes(text))
 

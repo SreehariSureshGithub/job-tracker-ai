@@ -4,7 +4,8 @@ apart from reading the prompt file.
 Minimisation (spec section 7): body trimmed to ~2,000 characters, the sender's DOMAIN (never the address), the subject,
 and phone numbers, e-mail addresses and personal names removed where possible. Names are removed three ways: names we
 know (yours, the sender's and recipients' display names), the name after a greeting ("Hi Priya"), and everything after
-a sign-off ("Best regards" + name/title/phone block). That is best effort, not a guarantee; the leak check in
+a sign-off ("Best regards" + name/title/phone block). One-time codes are masked before (mail_text), and in the prompt
+everything that could be one (number_mask). That is best effort, not a guarantee; the leak check in
 scripts/ai_preview.py shows what would still be sent.
 """
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from .mail_text import LINK
 from .matcher import addresses, domain_of, split_from
+from .number_mask import mask_numbers
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
 PROMPT_NAME = "classify"
@@ -219,8 +221,8 @@ def build_prompt(*, from_header: str | None, subject: str | None, body: str, nam
     return fill(load_prompt(), {
         "nonce": nonce or secrets.token_hex(6),
         "sender_domain": neutralise(domain),
-        "subject": neutralise(trim(redact(subject or "", names), MAX_SUBJECT_CHARS)),
-        "body": neutralise(trim(redact(body, names), MAX_BODY_CHARS)),
+        "subject": neutralise(trim(mask_numbers(redact(subject or "", names)), MAX_SUBJECT_CHARS)),
+        "body": neutralise(trim(mask_numbers(redact(body, names)), MAX_BODY_CHARS)),
     })
 
 
