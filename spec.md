@@ -43,7 +43,7 @@ FRONTEND_URL=http://localhost:3000
 GHOSTED_AFTER_DAYS=21
 FOLLOW_UP_AFTER_DAYS=7
 ```
-Frontend `.env.local`: `NEXT_PUBLIC_API_URL=http://localhost:8000`
+Frontend `.env.local`: `NEXT_PUBLIC_API_URL=http://localhost:8000`; optional `NEXT_PUBLIC_CONTACT_EMAIL`, the address shown on `/privacy`
 
 Google OAuth: Cloud project is owned by the dev account; the consent screen is External / Testing, so every person
 who is to sign in must also be listed there as a test user. Scopes: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/gmail.readonly`.
@@ -85,7 +85,9 @@ number.
 The accounts come in two migrations so that going back stays possible (`supabase/rollbacks/`), run with
 `backend/scripts/migrate_accounts.py`. Step 1 adds everything and gives the existing rows, and by default every new one, to
 the owner, so the single-user backend keeps working. Step 2, only with the new backend running, removes the default and
-allows other people.
+allows other people. Step 3 (`20261231010000_joining.sql`) adds `users.welcomed_at` (empty: the welcome steps are shown), the
+review item type `unsure_email`, and `delete_person(p_user)`, which deletes every row of one person in one transaction and
+refuses the owner.
 
 ### applications
 | column | type | notes |
@@ -210,9 +212,11 @@ Rule-based summary: a rejection, interview, assessment, reminder or message that
 Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules. Version prompts in `prompts/` with a version tag logged in `ai_usage.purpose`.
 
 ## 8. Gemini rate limiter
-- **The Gemini key is the owner's and is used for the owner only.** Nothing of anybody else is sent with it: their unclear
-  mails stay `pending` and are counted, and their weekly insight and job-link extraction work without AI. The limiter and
-  its counts are per person. Names removed before text is sent come from the person's own profile (`OWN_NAME` for the
+- **The server's Gemini key is used for the owner only.** Anybody else can add a key of their own in the welcome steps or in
+  Settings (`app/own_key.py`): used for them only, 8 calls a minute, 200 a day and 40 per sync, encrypted in their
+  `sync_state` row `gemini_key` and bound to them. Without it nothing of theirs is sent: an unclear mail stays `pending`
+  with an open `unsure_email` question (`app/unsure.py`), and their weekly insight and job-link extraction work without
+  AI. A key added later reads only mail whose question is still open. The limiter and its counts are per person. Names removed before text is sent come from the person's own profile (`OWN_NAME` for the
   owner only).
 - Track per-minute calls in memory and per-day calls from `ai_usage` (count today's rows; day resets at midnight America/Los_Angeles).
 - Minute limit hit → pause, show "Waiting Ns" in the UI (the page polls the sync job), resume automatically.
@@ -252,12 +256,19 @@ available for your account yet."
 
 **Add application:** manual form with all fields; duplicate warning (same company + similar role; note 3 duplicate company+role pairs already exist, so the warning must not block saving); optional "paste job URL/text" → Gemini extracts company, role, location, platform to prefill.
 
-**Needs review:** unmatched emails, suggested status changes blocked by rules, conflicts, detected new applications. Each has Approve / Reassign / Dismiss. The e-mail beside the form is read from Gmail; without a connection it is the stored summary, and says so.
+**Needs review:** unmatched emails, suggested status changes blocked by rules, conflicts, detected new applications. Each has Approve / Reassign / Dismiss. For invited people also mail nobody could read for sure, with six answers (Received, Rejection, Interview, Test, Needs a reply, Not about a job). The e-mail beside the form is read from Gmail; without a connection it is the stored summary, and says so.
 
 **Settings:** Gmail connection (status; Connect, Reconnect, Disconnect with a confirmation; "Gmail not connected since <date>"), AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export, time zone. For the owner also **People**: add an address,
-see invited / active / blocked, joined and last sign-in, block and unblock. It shows nothing of anybody's applications or
+see invited / active / blocked, joined and last sign-in, block, unblock and remove (with everything about the person). It shows nothing of anybody's applications or
 mail. No e-mail is sent to the person added. The mailbox of the owner's own Gmail connection, connected or disconnected,
-cannot be added as another person, also when it is not the address the owner signs in with (409).
+cannot be added as another person, also when it is not the address the owner signs in with (409). For everybody: download
+my data, privacy. For invited people: import older mail (up to 365 days back), your Gemini key, delete my account.
+
+**Welcome** (`/welcome`, invited people only, until finished): about, Gmail, first import, Gemini key, done. Each step can be
+skipped; the step is kept on the server, so a closed tab comes back to it.
+
+**Privacy** (`/privacy`, no sign-in): every statement has to match the code. Of an invited person's sent mail that has nothing to
+do with an application only the fact and the time are stored.
 
 ## 10. API (FastAPI)
 - `GET /auth/login?tz=`, `GET /auth/connect-gmail`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`

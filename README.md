@@ -82,17 +82,18 @@ decides those for free and only when it is sure. Everything else is stored as **
 - The AI is never required. With no key, no quota, a retired model or an outage, the sync still finishes, rule-based
   status updates still apply, and pending mail is picked up first on the next sync with quota.
 - What leaves the machine is minimised: e-mail addresses, phone numbers and personal names are redacted before a
-  prompt is sent (dates are kept). Sent mail never goes to the AI.
+  prompt is sent (dates are kept). Sent mail never goes to the AI. One-time codes are masked in any language: by the
+  words around them where those are known, and in the prompt every number or letter-digit mix that is not plainly a date,
+  a time, an amount or the number of a job.
 - Gemini answers are validated strictly (JSON schema, allowed classes, confidence). A "Recruiter Reply" may only move
   a status when the sender looks like a person, so an automated "your application is under review" cannot.
 - The weekly insight uses only aggregated numbers (the same ones the dashboard shows), and an answer that quotes a
   number not in the input is rejected.
 
 ### Rate limiter
-Gemini's free tier has per-minute and per-day quotas. The key is the owner's and is used for the owner only: invited people have no AI for now, and
-nothing of theirs is sent with that key (their unclear mails wait and are counted). The limiter tracks calls per minute
-in memory and per day from
-the `ai_usage` table, with the day resetting at midnight Los Angeles time (Google's quota day, including the 25-hour
+Gemini's free tier has per-minute and per-day quotas. The server's key is used for the owner only. An invited person can
+add a key of their own, which is used for them only (see Joining); without one nothing of theirs is sent to Gemini. The
+limiter tracks calls per minute in memory and per day from the `ai_usage` table, with the day resetting at midnight Los Angeles time (Google's quota day, including the 25-hour
 day when daylight saving ends). Hitting the minute limit pauses the sync and shows "resuming in 0:42" in the UI.
 Hitting the daily limit stops AI calls for the day. A 429 is retried with backoff (honouring the server's delay), then
 counts as the daily limit. When quota is low, unmatched job replies go first, then replies on tracked applications,
@@ -137,6 +138,19 @@ Nobody can see, change or guess at another person's data; in doubt the backend r
   line. The browser keeps nothing of one person after they sign out.
 - The backend uses the service key, so this separation is enforced by the backend and the keys above, not by
   row-level-security policies.
+
+### Joining and privacy
+- **Welcome steps** for an invited person: what the app does, Gmail, a first import (30, 60 or 90 days, or a date), a
+  Gemini key (optional), what was found. Each can be skipped and done later in Settings. An import that was cut short
+  goes on with the next sync, and mail that is stored already is skipped, so nothing is added twice.
+- **Complete without AI:** mail the rules cannot read for sure becomes a question in Needs review, "We could not read
+  this for sure", with six answers. A key added later reads only mail whose question is still open.
+- **Own Gemini key:** agreed to, tried with one small call without personal data, stored encrypted and bound to its
+  owner: a row copied to another person cannot be opened. It is read again before every call, so removing it counts at
+  once, and it is in no log, error, answer, download or backup.
+- **`/privacy`** says what is read, stored, sent and visible to whom. It has to match the code: change the two together.
+- **Download my data** gives a zip; **Delete my account** (or the owner's Remove) ends the sessions, stops the sync,
+  withdraws the Gmail permission and deletes every row in one database transaction.
 
 ### Follow-up detection
 Sent mail has its own path and never counts as a reply. A follow-up is a message you sent in the original
@@ -254,8 +268,10 @@ python -m scripts.migrate_accounts step1 --db-env DB_URL --host-confirm <host> -
 python -m scripts.migrate_accounts step2 --db-env DB_URL --host-confirm <host> --apply --backup-dir <folder>
 ```
 
-The old backend keeps working after step 1. Nobody can be invited before step 2. To go back use `back2`, then `back1`;
-both refuse once anybody but the owner exists.
+The old backend keeps working after step 1. Nobody can be invited before step 2. `step3`, run the same way before the
+backend with the welcome steps goes live, adds what joining, unread mail and deleting an account need; the backend before
+it keeps working on it. To go back use `back3`, `back2`, then `back1`; the last two refuse once anybody but the owner
+exists, and `back3` deletes the stored Gemini keys.
 
 ## Deploy (Render + Vercel)
 
@@ -289,7 +305,7 @@ on every push (`autoDeploy: false`): use "Manual Deploy" after the checks pass l
 |---|---|---|
 | Root directory | `frontend` | `frontend` |
 | Framework | Next.js (defaults for build and output) | Next.js |
-| Environment | `NEXT_PUBLIC_API_URL=/api`, `API_PROXY_TARGET=https://<real API>.onrender.com`, `NEXT_PUBLIC_DEMO_URL=https://<demo frontend>` | `NEXT_PUBLIC_DEMO=true`, `NEXT_PUBLIC_API_URL=https://<demo API>.onrender.com` |
+| Environment | `NEXT_PUBLIC_API_URL=/api`, `API_PROXY_TARGET=https://<real API>.onrender.com`, `NEXT_PUBLIC_DEMO_URL=https://<demo frontend>`, optional `NEXT_PUBLIC_CONTACT_EMAIL` (shown on `/privacy`, so public) | `NEXT_PUBLIC_DEMO=true`, `NEXT_PUBLIC_API_URL=https://<demo API>.onrender.com` |
 | How it reaches the API | Through its own `/api/*`, rewritten to the real API (the session cookie is first-party) | Directly (no cookies: each visitor sends a random id) |
 
 `NEXT_PUBLIC_*` values end up in the public JavaScript bundle, so they never hold a secret (`API_PROXY_TARGET` is read
@@ -364,8 +380,8 @@ menu restores the original data.
 
 - **Gemini's accuracy isn't measured yet.** The hand-labelled set has no "Recruiter Reply" e-mails, which are the ones
   that usually go to Gemini. Next: a labelled set of anonymised replies to score the AI path.
-- **Invited people have no AI yet.** The Gemini key is the owner's; giving each person their own key, a privacy page,
-  data export and account deletion are still to do.
+- **Backups outlive a deleted account.** `scripts/export_backup.py` writes files; a person who deletes their account is
+  still in the older ones until those are deleted by hand.
 - **Built for a small group** (about 20 people). Limits are held in memory, so it runs as one backend process.
 - **Gmail testing-mode tokens expire after about 7 days**, so Gmail needs reconnecting weekly until the Google app is
   verified for production.
