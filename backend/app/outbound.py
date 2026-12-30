@@ -118,7 +118,7 @@ def _location(subject: str | None, body: str) -> str | None:
     return m.group(1) if m else None
 
 
-def draft_from_sent(meta: MailMeta, recipients: list[str], attachments: list[str], body: str = "") -> dict[str, Any]:
+def draft_from_sent(meta: MailMeta, recipients: list[str], body: str = "") -> dict[str, Any]:
     """Draft new-application fields: company from the recipient's domain, role from the subject."""
     to = recipients[0] if recipients else None
     company = None
@@ -139,8 +139,7 @@ def draft_from_sent(meta: MailMeta, recipients: list[str], attachments: list[str
         "platform": "Direct Email",
         "contact": None if to and is_unmatchable_address(to) else to,  # a mailer's address is nobody's contact
         "date_applied": sent_date({"received_at": meta.received_at}).isoformat(),
-        "subject": (meta.subject or "")[:200],
-        "attachments": attachments[:5],
+        "subject": mask_codes(meta.subject or "")[:200],
     }
 
 
@@ -170,7 +169,7 @@ def _applies(meta: MailMeta, recipients: list[str], body: str) -> bool:
 
 
 def _add_from_sent(store, idx: Index, meta: MailMeta, draft: dict[str, Any]) -> dict[str, Any]:
-    values = {k: v for k, v in draft.items() if k not in ("subject", "attachments") and v is not None}
+    values = {k: v for k, v in draft.items() if k != "subject" and v is not None}
     values.update(status="Waiting for Reply", last_update_date=draft["date_applied"], gmail_thread_ids=[meta.thread_id])
     row = store.insert_app(values)
     index_app(idx, row)
@@ -226,7 +225,7 @@ def process_outbound(
             drafts_seen.add(key)
             employers = _one_per_employer(recipients)
             for to in employers:
-                draft = draft_from_sent(meta, to, attachments, body)
+                draft = draft_from_sent(meta, to, body)
                 certain = bool(len(employers) == 1 and cv and role and draft["company"] and _applies(meta, to, body)
                                and draft["company"] == _employer_domain_company(to))
                 # A requisition number is evidence on its own: it is looked up even when the rest is not certain.

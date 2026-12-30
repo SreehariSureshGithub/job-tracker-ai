@@ -17,7 +17,7 @@ from typing import Any
 from . import emails_repo
 from .classifier import STATUS_FOR_CLASS
 from .intake import CLASS_EVENT, platform_of
-from .review import UNSURE, UNSURE_GROUP, ReviewError, Store, app_or_fail, attach_changes, local_date, write_app
+from .review import UNSURE, UNSURE_GROUP, ReviewError, Store, app_or_fail, attach_changes, local_date, same_job, write_app
 from .sync_gate import KeyedLocks
 
 TYPE, GROUP = UNSURE, UNSURE_GROUP
@@ -99,13 +99,15 @@ def _on_application(store: Store, item: dict[str, Any], email: dict[str, Any], k
     return row, kind in _WAITING and not older and not _wrote_since(store, email)
 
 
-def _ordinary(item: dict[str, Any], email: dict[str, Any], kind: str) -> dict[str, Any]:
+def _ordinary(store: Store, item: dict[str, Any], email: dict[str, Any], kind: str) -> dict[str, Any]:
     """The question about an application that takes this one's place."""
     payload = {k: v for k, v in (item.get("payload") or {}).items() if k != "unconfirmed"}
     cls = KINDS[kind]
     payload.update(classification=cls, confidence=1.0, event=CLASS_EVENT[cls])
     unconfirmed = bool((item.get("payload") or {}).get("unconfirmed"))
-    similar = payload.get("similar_app_code") or payload.get("suggested_app_code")
+    draft = payload.get("draft") or payload
+    similar = (payload.get("similar_app_code") or payload.get("suggested_app_code")
+               or same_job(store, draft.get("company"), draft.get("role"), draft.get("job_ref")))  # added since the mail came
     if kind == "received":
         received = local_date(email.get("received_at") or payload.get("received_at"))
         payload["draft"] = payload.get("draft") or {
@@ -154,7 +156,7 @@ def answer(store: Store, item_id: int, kind: str) -> dict[str, Any]:
                        "event": CLASS_EVENT[KINDS[kind]], "company": row["company"], "role": row["role"]}
             change = {"type": "unmatched_email", "payload": payload, "reason": "Waits for your answer."}
     else:
-        change = _ordinary(item, email, kind)
+        change = _ordinary(store, item, email, kind)
     if mid:
         store.update_email(mid, read)
     if change:

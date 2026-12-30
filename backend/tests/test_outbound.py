@@ -267,7 +267,7 @@ def test_role_from_subject(subject, role):
 
 def test_draft_company_is_not_guessed_from_free_mail_domains():
     meta = MailMeta("x", "t", ME, "Application", datetime(2026, 11, 20, 8, tzinfo=timezone.utc), ["SENT"])
-    assert draft_from_sent(meta, ["recruiter@gmail.com"], [])["company"] is None
+    assert draft_from_sent(meta, ["recruiter@gmail.com"])["company"] is None
 
 
 def test_looks_like_application():

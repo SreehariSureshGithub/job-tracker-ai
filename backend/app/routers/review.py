@@ -18,13 +18,14 @@ from .applications import computed_after_write
 router = APIRouter(prefix="/review", tags=["review"])
 answers = APIRouter(prefix="/review", tags=["review"])  # not in the demo: it has no mail that could not be read
 
+_SHOWN = 500  # at once
 _EMAIL_COLS = "gmail_message_id,gmail_thread_id,app_code,from_address,subject,received_at,classification,confidence,summary,summary_source,direction"
 _APP_COLS = "app_code,company,role,status,status_locked,platform,updated_at,last_update_date"
 
 
 def open_items(client) -> list[dict[str, Any]]:
     """Open review items, newest first, with their group and the e-mail and the application(s) they refer to."""
-    return _shown(client, client.table("review_items").select("*").eq("status", "open").order("created_at", desc=True).limit(500).execute().data)
+    return _shown(client, client.table("review_items").select("*").eq("status", "open").order("created_at", desc=True).limit(_SHOWN).execute().data)
 
 
 def _shown(client, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -57,7 +58,8 @@ def list_review(person: Person = Depends(require_user)) -> dict[str, Any]:
     for i in items:
         counts[i["type"]] = counts.get(i["type"], 0) + 1
         groups[i["group"]] = groups.get(i["group"], 0) + 1
-    return {"total": len(items), "counts": counts, "groups": groups, "items": items}
+    total = count_review(person)["open"] if len(items) >= _SHOWN else len(items)  # the rest follows as these are answered
+    return {"total": total, "counts": counts, "groups": groups, "items": items}
 
 
 @router.get("/count")

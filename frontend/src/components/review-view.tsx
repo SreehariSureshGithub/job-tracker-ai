@@ -585,7 +585,7 @@ export function ReviewView() {
       <div className="grid gap-0.5">
         <h1 className="page-title">Needs review</h1>
         <p className="meta">
-          {data ? `${data.items.length} item${data.items.length === 1 ? "" : "s"} waiting for you` : "Loading…"}. Nothing here changes until you decide.
+          {data ? `${data.total} item${data.total === 1 ? "" : "s"} waiting for you${data.total > data.items.length ? `, the newest ${data.items.length} are here` : ""}` : "Loading…"}. Nothing here changes until you decide.
         </p>
       </div>
       {error && (
