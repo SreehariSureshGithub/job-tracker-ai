@@ -13,6 +13,7 @@ from pathlib import Path
 
 PERSONAL = ("applications", "emails", "activity_log", "review_items", "ai_usage", "sync_state")
 SYSTEM = ("users", "sessions", "sign_ins", "app_code_counters")
+FUNCTIONS = {"delete_person": "p_user"}  # the only ones the app may call, and the argument that names the one person
 
 # Repository files that may touch personal tables without a person, and why. Nothing of the app is on this list.
 ALLOWED_PLACES = {"scripts/export_backup.py": "a backup holds everybody's rows"}
@@ -41,7 +42,9 @@ class Statement:
 def problem_of(op, table, *, people_filtered=(), rows=(), on_conflict=None, columns="*"):
     """Why this statement breaks the rule, or None. `people_filtered`: the values of its `user_id = ...` filters."""
     if op == "call":
-        return "a function in the database is called, which no filter reaches"
+        if table not in FUNCTIONS:
+            return "a function in the database is called, which no filter reaches"
+        return None if len(people_filtered) == 1 and people_filtered[0] else "it does not say whom the function is for"
     if table not in PERSONAL:
         return None if table in SYSTEM else "a table nobody has said anything about"
     if op in ("select", "update", "delete"):
@@ -130,6 +133,12 @@ def since():
         out.extend(statements[start:])
 
 
+def of_call(name, given):
+    """Report the call of a function in the database with these arguments."""
+    who = given.get(FUNCTIONS.get(name, ""))
+    return report("call", name, people_filtered=[who] if who else [])
+
+
 # ---- one PostgREST request -------------------------------------------------------------------------------------------
 
 _OPS = {"GET": "select", "HEAD": "select", "PATCH": "update", "DELETE": "delete", "PUT": "upsert"}
@@ -140,7 +149,8 @@ def of_request(request):
     """Report the statement that this HTTP request to PostgREST is. For the client's `request` hook."""
     parts = [p for p in request.url.path.split("/") if p]
     if parts and parts[0] == "rpc":
-        return report("call", parts[-1])
+        given = json.loads(request.content) if request.content else dict(request.url.params)
+        return of_call(parts[-1], given)
     params = list(request.url.params.multi_items())
     op = _OPS.get(request.method) or ("upsert" if "resolution=" in request.headers.get("prefer", "") else "insert")
     rows = []

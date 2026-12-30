@@ -233,6 +233,24 @@ def _answer(status, body, url="https://oauth2.googleapis.com/"):
     return r
 
 
+def _refused(status, code, message, **detail):
+    return status, {"error": {"code": status, "message": message, "status": code, "details": [detail] if detail else []}}
+
+
+# What Google answers for a key that does not work. Some of its messages quote the key.
+AI_TROUBLE = {
+    "good": lambda key: None,
+    "wrong": lambda key: _refused(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.", reason="API_KEY_INVALID"),
+    "expired": lambda key: _refused(400, "INVALID_ARGUMENT", "API key expired. Please renew the API key.", reason="API_KEY_INVALID"),
+    "suspended": lambda key: _refused(403, "PERMISSION_DENIED", f"Permission denied: Consumer 'api_key:{key}' has been suspended.", reason="CONSUMER_SUSPENDED"),
+    "unknown": lambda key: _refused(401, "UNAUTHENTICATED", f"Request had invalid authentication credentials: {key}"),
+    "used_up": lambda key: _refused(429, "RESOURCE_EXHAUSTED", f"You exceeded your current quota for {key}, please check your plan and billing details."),
+    "down": lambda key: requests.ConnectionError(f"no route to generativelanguage.googleapis.com with {key}"),
+    "slow": lambda key: requests.Timeout(f"no answer in time to a request with {key}"),
+    "overloaded": lambda key: _refused(503, "UNAVAILABLE", "The model is overloaded. Please try again later."),
+}
+
+
 class Google:
     """Consent screens, the token endpoint, the revoke address, Gemini and the mailbox, all invented."""
 
@@ -250,6 +268,9 @@ class Google:
         self.rate_limited = False  # Gmail refuses with 429 to give whole mails. A set of addresses: to these accounts only
         self.in_flight = False  # True: an answer already under way still arrives after the permission was withdrawn
         self.gemini = None  # the text of the AI's answer; None: asking fails the test
+        self.ai_keys = {}  # Gemini key -> what Google thinks of it: a key of AI_TROUBLE. Any other key is a good one
+        self.key_owner = {}  # Gemini key -> the address of the person it belongs to, for `hold(..., who=)`
+        self.ai_calls = []  # (key, the whole request as text) of every call to Gemini, the refused ones too
         self.n, self._holds, self.lock = 0, [], threading.RLock()
         self.boxes = {}  # address -> a mailbox of its own; anybody without one reads `mails`
         self.profiles = {}  # address -> what Google says about the account, over the usual answer
@@ -324,7 +345,7 @@ class Google:
         if where == "https://oauth2.googleapis.com/revoke":
             return self._revoke(method, url, data or {}, kw)
         if method == "POST" and where.startswith("https://generativelanguage.googleapis.com/"):
-            return self._gemini(data)
+            return self._gemini(data, url, {k.lower(): v for k, v in (kw.get("headers") or {}).items()}.get("x-goog-api-key"))
         raise AssertionError(f"the app called {method} {where}")
 
     def _exchange(self, data):
@@ -376,8 +397,15 @@ class Google:
         self.end_permission(email)
         return _answer(200, {})
 
-    def _gemini(self, data):
-        self.reached("gemini", json.dumps(data))
+    def _gemini(self, data, url, key):
+        assert key and key not in url and "key=" not in url, "a key in an address ends up in logs"
+        self.reached("gemini", json.dumps(data), who=self.key_owner.get(key))
+        self.ai_calls.append((key, json.dumps(data, ensure_ascii=False)))
+        trouble = AI_TROUBLE[self.ai_keys[key]](key) if key in self.ai_keys else None
+        if isinstance(trouble, Exception):
+            raise trouble
+        if trouble:
+            return _answer(*trouble)
         assert self.gemini is not None, "the AI was asked"
         return _answer(200, {"candidates": [{"content": {"parts": [{"text": self.gemini}]}}],
                              "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20}})

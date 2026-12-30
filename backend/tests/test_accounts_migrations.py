@@ -111,7 +111,9 @@ class Db:
 
     def join(self, *people, data=True):
         for p in people:
-            put(self.c, {"users": [account(p, NOW)], **(belongings(p, NOW) if data else {})})
+            there = {r[0] for r in self.all("select attname::text from pg_attribute where attrelid = 'public.users'::regclass and attnum > 0")}
+            row = {k: v for k, v in account(p, NOW).items() if k in there}  # step 3 adds a column
+            put(self.c, {"users": [row], **(belongings(p, NOW) if data else {})})
         return self
 
     def schema(self):

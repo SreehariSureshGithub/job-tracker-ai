@@ -20,6 +20,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -38,6 +39,7 @@ from psycopg.types.json import Jsonb
 
 import recorded
 from app import config, crypto, sync_job
+from app.ratelimit import Limiter
 from disconnect_support import FRONT, OWNER, TOKEN_KEY, World, mail, until
 from people_db import OWNER_ID, PeopleDB, email_key
 
@@ -45,6 +47,7 @@ SERVER, POSTGREST = os.environ.get("APPLTRACK_TEST_PG"), os.environ.get("APPLTRA
 needs_postgres = pytest.mark.skipif(not (SERVER and POSTGREST), reason="set APPLTRACK_TEST_PG and APPLTRACK_TEST_POSTGREST to a local Postgres and PostgREST")
 REPO = Path(__file__).resolve().parents[2]
 MIGRATIONS, ROLLBACKS = REPO / "supabase" / "migrations", REPO / "supabase" / "rollbacks"
+STEPS = ("accounts_step_1.sql", "accounts_step_2.sql", "_joining.sql")
 PORTS = range(55140, 55200)
 
 
@@ -156,10 +159,11 @@ def belongings(p, now, *, gmail=True, rooted=True):
 
 
 def account(p, now, **over):
-    """The row of `users`, as after a first sign-in ten days ago."""
+    """The row of `users`, as after a first sign-in ten days ago, with the welcome steps behind them."""
     then = (now - timedelta(days=10)).isoformat()
     return {"id": p.id, "email": p.email, "google_id": p.google_id, "name": p.name, "picture": f"https://pictures.example/{p.key}.png", "role": p.role,
-            "status": "active", "time_zone": p.zone, "created_at": then, "joined_at": then, "last_sign_in_at": then, **over}
+            "status": "active", "time_zone": p.zone, "created_at": then, "joined_at": then, "last_sign_in_at": then, "welcomed_at": then,
+            **over}
 
 
 # ---- the two places --------------------------------------------------------------------------------------------------
@@ -228,7 +232,7 @@ def script(name):
 
 def before_accounts():
     """The migrations that are live today, in order."""
-    files = [f for f in sorted(MIGRATIONS.glob("*.sql")) if "_accounts_step_" not in f.name]
+    files = [f for f in sorted(MIGRATIONS.glob("*.sql")) if "_accounts_step_" not in f.name and "_joining" not in f.name]
     assert len(files) == 4, [f.name for f in files]
     return [f.read_text(encoding="utf-8") for f in files]
 
@@ -251,7 +255,7 @@ create function public.rls_auto_enable() returns void language sql as 'select';
 
 def template(stage):
     """The name of a database to copy: "before" (what is live today) or "after" (all migrations, on an empty database)."""
-    steps = [SUPABASE, *before_accounts()] + ([script("accounts_step_1.sql"), script("accounts_step_2.sql")] if stage == "after" else [])
+    steps = [SUPABASE, *before_accounts()] + ([script(s) for s in STEPS] if stage == "after" else [])
     name = f"tst_tpl_{stage}_" + hashlib.sha256("\0".join(steps).encode()).hexdigest()[:12]
     with _connect() as c:
         c.execute("select pg_advisory_lock(712001)")
@@ -301,7 +305,8 @@ class Rest:
     def __init__(self, name):
         self.port = next(p for p in _shuffled(PORTS) if _free(p))
         env = {**os.environ, "PGRST_DB_URI": make_conninfo(SERVER, dbname=name), "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "service_role",
-               "PGRST_SERVER_PORT": str(self.port), "PGRST_SERVER_HOST": "127.0.0.1", "PGRST_LOG_LEVEL": "crit", "PGRST_DB_POOL": "20"}
+               "PGRST_SERVER_PORT": str(self.port), "PGRST_SERVER_HOST": "127.0.0.1", "PGRST_LOG_LEVEL": "crit", "PGRST_DB_POOL": "20",
+               "PGRST_DB_MAX_ROWS": "1000"}  # as the live project: a longer answer is cut without a word
         self.process = subprocess.Popen([POSTGREST], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.url = f"http://127.0.0.1:{self.port}"
         end = time.monotonic() + 30
@@ -443,6 +448,12 @@ class Tab:
         return Tab(self.w, self.w.browser(dict(self.http.cookies)), self.person)
 
 
+def limiters(app):
+    """Every sliding-window limiter the app keeps, wherever it keeps it."""
+    kept = [v for name, m in list(sys.modules.items()) if m and name.startswith("app.") for v in vars(m).values()]
+    return [v for v in (*kept, *app.state._state.values()) if isinstance(v, Limiter)]
+
+
 class Accounts(World):
     """The app, its data, Google, and as many browsers as a test wants."""
 
@@ -455,6 +466,11 @@ class Accounts(World):
         self.finish_all()
         self._tab.__exit__(None, None, None)
         config.get_settings.cache_clear()
+
+    def reset_memory(self):
+        super().reset_memory()
+        for limiter in limiters(self.app):
+            limiter.__init__()
 
     # -- who there is
     def move_in(self, *people, gmail=True, **over):

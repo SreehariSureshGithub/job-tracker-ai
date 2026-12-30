@@ -1,4 +1,4 @@
-"""The database with accounts, in memory: the rules of the schema after migration step 2 that the app relies on, for the tests that must run
+"""The database with accounts, in memory: the rules of the schema after migration step 3 that the app relies on, for the tests that must run
 without a Postgres. What it checks is written down from the contract, not from the app or the migrations; test_accounts_migrations.py holds
 the real schema to the same rules.
 
@@ -30,7 +30,7 @@ CHECKS = {
     "emails": {"classification": {"Rejection", "Interview", "Assessment", "Recruiter Reply", "Auto-ack", "Application Confirmation",
                                   "Irrelevant", "Unknown", None},
                "summary_source": {"ai", "rules", "pending"}, "direction": {"in", "out", None}},
-    "review_items": {"type": {"unmatched_email", "blocked_status_change", "conflict", "new_application"},
+    "review_items": {"type": {"unmatched_email", "blocked_status_change", "conflict", "new_application", "unsure_email"},
                      "status": {"open", "approved", "dismissed", "reassigned"}},
     "users": {"role": {"owner", "member"}, "status": {"invited", "active", "blocked"}},
     "sign_ins": {"purpose": {"login", "connect"}},
@@ -69,7 +69,7 @@ DEFAULTS = {
                          "error": None},
     "sync_state": lambda: {"updated_at": now_iso()},
     "users": lambda: {"id": str(uuid.uuid4()), "google_id": None, "name": None, "picture": None, "role": "member", "status": "invited",
-                      "time_zone": "Asia/Dubai", "created_at": now_iso(), "joined_at": None, "last_sign_in_at": None},
+                      "time_zone": "Asia/Dubai", "created_at": now_iso(), "joined_at": None, "last_sign_in_at": None, "welcomed_at": None},
     "sessions": lambda: {"created_at": now_iso(), "seen_at": now_iso()},
     "sign_ins": lambda: {"purpose": "login", "session_hash": None, "time_zone": None, "created_at": now_iso()},
     "app_code_counters": lambda: {"last_number": 0},
@@ -228,6 +228,30 @@ class PeopleQuery(Query):
         return Result(copy.deepcopy(gone))
 
 
+class PersonCall:
+    """`delete_person(p_user)`: contract of phase 3, section 1. All of one person or, for the owner, an exception and nothing."""
+
+    def __init__(self, db, name, given):
+        self.db, self.name, self.given = db, name, given
+
+    def execute(self):
+        recorded.of_call(self.name, self.given)
+        if self.name != "delete_person" or set(self.given) != {"p_user"}:
+            refuse(f"Could not find the function public.{self.name} with these parameters", "PGRST202")
+        db, who = self.db, str(self.given["p_user"])
+        db.before_write("users")
+        with db.lock:
+            row = next((r for r in db.tables["users"] if r["id"] == who), None)
+            if row and row["role"] == "owner":
+                refuse("the owner cannot be deleted", "P0001")
+            hashes = {s["id_hash"] for s in db.tables["sessions"] if s["user_id"] == who}
+            db.tables["sign_ins"] = [r for r in db.tables["sign_ins"] if r.get("session_hash") not in hashes]
+            for t in (*recorded.PERSONAL, "sessions", "app_code_counters"):
+                db.tables[t] = [r for r in db.tables[t] if db.whose(t, r) != who]
+            db.tables["users"] = [r for r in db.tables["users"] if r["id"] != who]
+        return Result(row is not None)
+
+
 class PeopleDB(DemoDB):
     """`default_user`: whose the rows are that a test put into `tables` by hand without saying it. None: such a row is an error."""
 
@@ -240,6 +264,9 @@ class PeopleDB(DemoDB):
         if name not in TABLES:
             refuse(f"relation {name} does not exist", "42P01")
         return PeopleQuery(self, name)
+
+    def rpc(self, name, given=None, **_kw):
+        return PersonCall(self, name, dict(given or {}))
 
     def before_write(self, table):
         self.writes += 1

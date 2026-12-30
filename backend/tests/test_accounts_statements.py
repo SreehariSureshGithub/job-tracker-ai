@@ -30,13 +30,14 @@ UNSCOPED = {
     "insert of null": ("insert", "emails", {"rows": [{"user_id": None}]}), "insert for two": ("insert", "emails", {"rows": [ME, {"user_id": ANA.id}]}),
     "one row without": ("insert", "emails", {"rows": [ME, {}]}), "nothing": ("insert", "emails", {"rows": []}),
     "meeting another's mail": ("upsert", "emails", {"rows": [ME], "on_conflict": "gmail_message_id"}),
-    "a function": ("call", "anything", {}), "an unknown table": ("select", "profiles", {"people_filtered": [BEN.id]}),
+    "a function": ("call", "anything", {"people_filtered": [BEN.id]}), "deleting nobody in particular": ("call", "delete_person", {}),
+    "an unknown table": ("select", "profiles", {"people_filtered": [BEN.id]}),
 }
 SCOPED = {
     "read": ("select", "applications", {"people_filtered": [BEN.id]}), "twice the same": ("select", "applications", {"people_filtered": [BEN.id, BEN.id]}),
     "insert": ("insert", "emails", {"rows": [ME, ME]}), "state": ("upsert", "sync_state", {"rows": [ME]}),
     "mail": ("upsert", "emails", {"rows": [ME], "on_conflict": "user_id,gmail_message_id"}), "delete": ("delete", "emails", {"people_filtered": [BEN.id]}),
-    "a table of no person": ("select", "users", {}),
+    "a table of no person": ("select", "users", {}), "deleting one person": ("call", "delete_person", {"people_filtered": [BEN.id]}),
 }
 
 
@@ -242,10 +243,12 @@ def test_only_db_py_makes_clients_and_stores():
 
 
 def test_the_app_names_no_bare_table_and_no_other_way_in():
-    """No psycopg, no hand-made request to the database's address, no `rpc`, and only people.py and auth_sessions.py name the system tables."""
+    """No psycopg, no hand-made request to the database's address, and only people.py and auth_sessions.py name the system tables. The one function
+    of the database that is called, by people.py, deletes one person."""
     for f, tree in sources(APP).items():
         names = {n for n, _ in names_in(tree)}
-        assert not names & {"psycopg", "rpc", "supabase_url"} or f in ("app/db.py", "app/config.py"), f
+        assert not names & {"psycopg", "supabase_url"} or f in ("app/db.py", "app/config.py"), f
+        assert "rpc" not in names or f in ("app/people.py", "app/db.py"), f
         if f not in ("app/people.py", "app/auth_sessions.py", "app/main.py", "app/user_db.py", "app/db.py") and not f.startswith("app/demo/"):
             assert not names & {"users", "sessions", "sign_ins", "app_code_counters"} - _HARMLESS.get(f, set()), (f, names & set(recorded.SYSTEM))
 
