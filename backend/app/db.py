@@ -39,9 +39,17 @@ def owner_db() -> UserDB:
 
 @lru_cache
 def _real_client():
-    from supabase import create_client
+    """One client for every request and sync of the process, speaking HTTP/1.1 because many threads share it.
+
+    Over HTTP/2, the library's default, two threads can take the same stream number of the one connection: their
+    requests fail, and nothing then guarantees that each gets its own answer. Over HTTP/1.1 a connection serves one
+    request at a time. The time limit is the library's own.
+    """
+    import httpx
+    from supabase import ClientOptions, create_client
 
     forbid_in_demo("The Supabase client")
     s = get_settings()
     s.require_supabase()
-    return create_client(s.supabase_url, s.supabase_secret_key)
+    http = httpx.Client(http2=False, timeout=120, follow_redirects=True)
+    return create_client(s.supabase_url, s.supabase_secret_key, ClientOptions(httpx_client=http))
