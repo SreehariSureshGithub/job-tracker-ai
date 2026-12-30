@@ -1,10 +1,11 @@
 from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from .. import emails_repo, zone
-from ..ai import available_to, process_limiter
+from .. import emails_repo, own_key, zone
+from ..ai import available_to, limiter_of
 from ..ai_limiter import LA, la_date, next_reset_utc
 from ..ai_usage_repo import SupabaseUsage
 from ..auth import require_user
@@ -60,17 +61,55 @@ def usage_summary(rows: list[dict[str, Any]], now: datetime, *, rpd: int, rpm: i
 
 @router.get("/usage")
 def ai_usage(person: Person = Depends(require_user)) -> dict[str, Any]:
-    """The usage meter ("47/200 today, resets in 6h") and the last 7 days, straight from ai_usage. The quota is the
-    owner's: anybody else has no AI, sees no numbers of it, and is told how many mails are waiting."""
+    """The usage meter ("47/200 today, resets in 6h") and the last 7 days, straight from ai_usage. Everybody sees the
+    quota of the key their own mail goes with: the owner's, or their own. Without one there are no numbers, only how many
+    mails are waiting."""
     s = get_settings()
     now = datetime.now(timezone.utc)
     first_day = la_date(now) - timedelta(days=DAYS - 1)
     since = datetime.combine(first_day, dtime.min, tzinfo=LA).astimezone(timezone.utc)
     client = user_db(person)
     rows = SupabaseUsage(client).calls_since(since)
-    available, rpd, rpm = available_to(s, person), 0, 0
-    if person.is_owner:
-        limiter = process_limiter(s, person.id)
+    available, rpd, rpm = available_to(s, person, client), 0, 0
+    if person.is_owner or available:
+        limiter = limiter_of(s, person)
         rpd, rpm = limiter.rpd, limiter.rpm
     out = usage_summary(rows, now, rpd=rpd, rpm=rpm, model=s.gemini_model, configured=available)
     return {**out, "available": available, "waiting": emails_repo.count_pending(client)}
+
+
+# ---- a person's own key -----------------------------------------------------------------------------------------
+
+
+@router.get("/key")
+def key_status(person: Person = Depends(require_user)) -> dict[str, Any]:
+    """Whether a key is saved and its last four characters, never the key. The owner uses the server's."""
+    return own_key.status(user_db(person), allowed=not person.is_owner)
+
+
+class KeyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: SecretStr = Field(max_length=500)
+    agreed: bool
+    version: str = Field(max_length=20)
+
+
+@router.post("/key")
+def save_key(body: KeyIn, person: Person = Depends(require_user)) -> dict[str, Any]:
+    if person.is_owner:
+        raise HTTPException(403, "The app already uses the key set up on the server.")
+    if not body.agreed or body.version != own_key.CONSENT_VERSION:
+        raise HTTPException(422, "Read what is sent to Google and agree to it first.")
+    client = user_db(person)
+    try:
+        own_key.save(client, person.id, body.key.get_secret_value(), get_settings())
+    except own_key.KeyRefused as e:
+        raise HTTPException(e.status, str(e)) from None
+    return own_key.status(client, allowed=True)
+
+
+@router.post("/key/remove")
+def remove_key(person: Person = Depends(require_user)) -> dict[str, Any]:
+    client = user_db(person)
+    own_key.remove(client)
+    return own_key.status(client, allowed=not person.is_owner)

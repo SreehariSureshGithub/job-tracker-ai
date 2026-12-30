@@ -20,6 +20,15 @@ def set_state(client, key: str, value: Any) -> None:
     ).execute()
 
 
+def change_state(client, key: str, value: Any) -> None:
+    """Only if there is such a row: what was deleted meanwhile stays deleted."""
+    client.table(TABLE).update({"value": value, "updated_at": datetime.now(timezone.utc).isoformat()}).eq("key", key).execute()
+
+
+def delete_state(client, key: str) -> None:
+    client.table(TABLE).delete().eq("key", key).execute()
+
+
 def set_states(client, values: dict[str, Any]) -> None:
     """Several keys in one statement: all are written or none."""
     now = datetime.now(timezone.utc).isoformat()

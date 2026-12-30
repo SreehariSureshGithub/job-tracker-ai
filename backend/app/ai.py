@@ -9,7 +9,7 @@ Rules it follows:
   stop calling for the rest of the sync;
 - HTTP 429: retry up to 3 times, exponential backoff (Gemini's own retry delay when given), then treat as the daily limit;
 - invalid JSON: retry once, then give up (rules apply);
-- 401/403/404 (bad key, model not available to this key): stop for the rest of the sync, no retries;
+- a key Google refuses, 401/403/404 (model not available to this key): stop for the rest of the sync, no retries;
 - 5xx / network errors: retry up to twice with backoff, then give up on that e-mail only;
 - 3 consecutive failed e-mails of any other kind: stop for the rest of the sync;
 - every HTTP request is logged to ai_usage with the prompt version in `purpose`.
@@ -18,7 +18,7 @@ import math
 import time
 from typing import Any, Generator
 
-from . import ai_usage_repo, zone
+from . import ai_usage_repo, own_key, zone
 from .ai_limiter import Limiter
 from .config import Settings
 from .gemini import AiResult, GeminiClient, GeminiError, GeminiRateLimited, parse_result
@@ -35,29 +35,53 @@ PROGRESS_STEP_SECONDS = 5.0
 _limiters: dict[str, Limiter] = {}  # by user id
 
 
-def process_limiter(s: Settings, user_id: str) -> Limiter:
-    """One limiter per person and process, so the per-minute window survives across syncs."""
+def process_limiter(s: Settings, user_id: str, *, own: bool = False) -> Limiter:
+    """One limiter per person and process, so the per-minute window survives across syncs. The settings are the limits
+    of the owner's key; a key of one's `own` has other limits."""
+    rpm, rpd = (own_key.RPM, own_key.RPD) if own else (s.gemini_rpm_limit, s.gemini_rpd_limit)
     limiter = _limiters.get(user_id)
-    if limiter is None or (limiter.rpm, limiter.rpd) != (s.gemini_rpm_limit, s.gemini_rpd_limit):
-        limiter = _limiters[user_id] = Limiter(s.gemini_rpm_limit, s.gemini_rpd_limit)
+    if limiter is None or (limiter.rpm, limiter.rpd) != (rpm, rpd):
+        limiter = _limiters[user_id] = Limiter(rpm, rpd)
     return limiter
 
 
+def limiter_of(s: Settings, person) -> Limiter:
+    return process_limiter(s, person.id, own=not person.is_owner)
+
+
+def forget(user_id: str) -> None:
+    """What this process remembers of somebody who is gone."""
+    _limiters.pop(user_id, None)
+    own_key.forget(user_id)
+
+
 def key_for(s: Settings, person) -> str:
-    """The Gemini key this person's mail may be sent with. It is the owner's, so: the owner's only. The demo has none."""
+    """The server's Gemini key. It is the owner's, so it is for the owner's mail only. The demo has none."""
     return (s.gemini_api_key or "").strip() if person.is_owner and not s.demo_mode else ""
 
 
-def available_to(s: Settings, person) -> bool:
+def client_for(db_client, s: Settings, person):
+    """What this person's mail may be sent with: the owner's key for the owner, their own for everybody else, or None."""
+    if s.demo_mode:
+        return None
+    if person.is_owner:
+        key = key_for(s, person)
+        return GeminiClient(key, s.gemini_model, thinking_level=s.gemini_thinking_level) if key else None
+    return own_key.OwnKeyClient(db_client, person.id, s) if own_key.has_key(db_client) else None
+
+
+def available_to(s: Settings, person, db_client) -> bool:
     """Is there AI for this person at all (whatever is left of today's quota)?"""
-    return bool(key_for(s, person)) and s.gemini_rpd_limit > 0
+    return client_for(db_client, s, person) is not None and limiter_of(s, person).rpd > 0
 
 
 class AiService:
-    def __init__(self, client: GeminiClient | None, limiter: Limiter, usage, own_names: list[str], *, sleep=time.sleep):
+    def __init__(self, client: GeminiClient | None, limiter: Limiter, usage, own_names: list[str], *, sleep=time.sleep,
+                 max_calls: int | None = None):
         self.client, self.limiter, self.usage = client, limiter, usage
         self.own_names = own_names
         self.sleep = sleep
+        self.max_calls = max_calls  # in one sync; None = as many as the limits allow
         self.calls = 0  # HTTP requests this sync
         self.resolved = 0  # valid answers this sync
         self.invalid = 0
@@ -67,12 +91,12 @@ class AiService:
 
     @classmethod
     def from_settings(cls, db_client, s: Settings, own_names: list[str], person) -> "AiService":
-        """`db_client` and `person` are the one the work is for. For anybody but the owner there is no client and no
-        key in it: nothing of theirs can be sent."""
-        key = key_for(s, person)
-        client = GeminiClient(key, s.gemini_model, thinking_level=s.gemini_thinking_level) if key else None
-        limiter = process_limiter(s, person.id) if key else Limiter(0, 0)
-        return cls(client, limiter, ai_usage_repo.SupabaseUsage(db_client), own_names)
+        """`db_client` and `person` are the one the work is for. Somebody without a key of their own gets no client:
+        nothing of theirs can be sent."""
+        client = client_for(db_client, s, person)
+        limiter = limiter_of(s, person) if client else Limiter(0, 0)
+        return cls(client, limiter, ai_usage_repo.SupabaseUsage(db_client), own_names,
+                   max_calls=None if person.is_owner else own_key.PER_SYNC)
 
     # -- state
     @property
@@ -82,7 +106,8 @@ class AiService:
     @property
     def available(self) -> bool:
         """Can another call be attempted right now (ignoring the per-minute pause, which only delays)?"""
-        return self.configured and not self.stopped_reason and not self.daily_hit and not self.limiter.daily_exhausted()
+        return (self.configured and not self.stopped_reason and not self.daily_hit and not self.limiter.daily_exhausted()
+                and (self.max_calls is None or self.calls < self.max_calls))
 
     def learn_names(self, own_address: str | None, to_header: str | None) -> None:
         """Pick up the owner's display name from any mail addressed to them ("Sam Doe <you@gmail.com>"), so it
@@ -176,7 +201,7 @@ class AiService:
                 continue
             except GeminiError as e:
                 self._log(message_id, None, False, str(e), purpose=purpose)
-                if e.status in CONFIG_ERRORS:
+                if e.key_refused or e.status in CONFIG_ERRORS:
                     self.stopped_reason = f"AI unavailable ({str(e)[:100]})"
                     return "stop", None
                 transient = e.status is None or e.status >= 500

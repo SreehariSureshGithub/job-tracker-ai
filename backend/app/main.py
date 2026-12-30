@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
@@ -115,6 +116,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             eid = logs.failure(f"{request.method} {logs.safe_path(request.url.path)}", e)
             return JSONResponse({"detail": f"Something went wrong on the server (error {eid}).", "error_id": eid}, status_code=500)
+
+    @app.exception_handler(RequestValidationError)
+    async def without_what_was_sent(_request: Request, e: RequestValidationError):
+        """FastAPI's own answer repeats the input, and the input can be a key."""
+        said = [{"type": err["type"], "msg": err["msg"],  # an unknown field is named by whoever sent it
+                 "loc": list(err["loc"][:-1] if err["type"] == "extra_forbidden" else err["loc"])} for err in e.errors()]
+        return JSONResponse({"detail": said}, status_code=422)
 
     if settings.demo_mode:
         _add_demo(app)

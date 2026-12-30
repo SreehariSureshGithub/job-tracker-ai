@@ -1,8 +1,10 @@
-"""Encryption at rest for the Gmail refresh token.
+"""Encryption at rest for the Gmail refresh token and for people's own Gemini keys.
 
 Stored as {"v": 2, "ciphertext": ...} with a key derived from TOKEN_ENCRYPTION_KEY. Version 1 records (key derived
 from SESSION_SECRET, the original scheme) can still be read, so an existing token keeps working; the next login
 stores a version 2 record. On localhost without TOKEN_ENCRYPTION_KEY, new tokens are still written as version 1.
+
+A Gemini key is encrypted with a key of its own for each person: copied into another person's row it cannot be opened.
 """
 import base64
 
@@ -13,15 +15,22 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 _INFO = {1: b"job-tracker/gmail-refresh-token/v1", 2: b"job-tracker/gmail-refresh-token/v2"}
 
 
+_OWN_KEY_INFO = b"appltrack/gemini-key/v1\0"  # and the id of the person
+
+
 class DecryptError(Exception):
     pass
 
 
-def _fernet(secret: str, version: int = 1) -> Fernet:
+def _derived(secret: str, info: bytes) -> Fernet:
     if not secret:
         raise ValueError("No encryption key is set")
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_INFO[version]).derive(secret.encode())
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(secret.encode())
     return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _fernet(secret: str, version: int = 1) -> Fernet:
+    return _derived(secret, _INFO[version])
 
 
 def encrypt(plaintext: str, secret: str, version: int = 1) -> str:
@@ -48,3 +57,19 @@ def open_token(record: dict, settings) -> str:
         raise DecryptError(f"Unknown token record version {version}")
     secret = settings.token_encryption_key if version == 2 else settings.session_secret
     return decrypt(record["ciphertext"], secret, version)
+
+
+def _own_key_cipher(user_id: str, settings) -> Fernet:
+    return _derived(settings.token_encryption_key or settings.session_secret, _OWN_KEY_INFO + str(user_id).encode())
+
+
+def seal_key(key: str, user_id: str, settings) -> str:
+    """This person's Gemini key, readable again only for this person."""
+    return _own_key_cipher(user_id, settings).encrypt(key.encode()).decode()
+
+
+def open_key(ciphertext: str, user_id: str, settings) -> str:
+    try:
+        return _own_key_cipher(user_id, settings).decrypt(ciphertext.encode()).decode()
+    except (InvalidToken, ValueError) as e:
+        raise DecryptError("Could not decrypt the stored key") from e

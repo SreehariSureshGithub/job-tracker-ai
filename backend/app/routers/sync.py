@@ -124,7 +124,7 @@ def sync_status(person: Person = Depends(require_user)) -> dict[str, Any]:
         "away": digest.get("items", []),
         "job": gmail_link.shown_job(job, info),
         "gmail": info,
-        "ai": {"available": available_to(get_settings(), person), "waiting": store.count_pending()},
+        "ai": {"available": available_to(get_settings(), person, client), "waiting": store.count_pending()},
     }
 
 

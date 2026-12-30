@@ -26,9 +26,10 @@ CLASSES = [
 
 
 class GeminiError(Exception):
-    def __init__(self, message: str, status: int | None = None):
+    def __init__(self, message: str, status: int | None = None, *, key_refused: bool = False):
         super().__init__(message)
         self.status = status
+        self.key_refused = key_refused  # Google says the key itself is no good (it answers 400 to a wrong one)
 
 
 class GeminiRateLimited(GeminiError):
@@ -104,6 +105,21 @@ _SCHEMA = {
 }
 
 
+def _without_keys(text: str, api_key: str) -> str:
+    """Google's own error texts can quote the key: "Consumer 'api_key:...' has been suspended"."""
+    if api_key:
+        text = text.replace(api_key, "[key]")
+    return re.sub(r"AIza[\w-]{8,}|(?<=api_key:)[\w.-]+", "[key]", text)
+
+
+def _key_refused(resp: requests.Response) -> bool:
+    try:
+        return any(d.get("reason") in ("API_KEY_INVALID", "API_KEY_EXPIRED")
+                   for d in resp.json().get("error", {}).get("details", []))
+    except (ValueError, AttributeError):
+        return False
+
+
 def _retry_delay(resp: requests.Response) -> float | None:
     """Seconds Gemini asks us to wait: the RetryInfo detail ("32s") or a Retry-After header."""
     try:
@@ -160,7 +176,8 @@ class GeminiClient:
                 detail = resp.json().get("error", {}).get("message", "")
             except ValueError:
                 detail = ""
-            raise GeminiError(f"HTTP {resp.status_code}: {detail[:160]}", resp.status_code)
+            raise GeminiError(f"HTTP {resp.status_code}: {_without_keys(detail, self.api_key)[:160]}", resp.status_code,
+                              key_refused=_key_refused(resp))
         try:
             data = resp.json()
             # Newer models may split the answer over several parts and mark reasoning parts with "thought".

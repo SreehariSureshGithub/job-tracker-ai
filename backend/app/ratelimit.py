@@ -27,6 +27,11 @@ class Limiter:
                     del self.hits[k]
             return None
 
+    def forget(self, key: str) -> None:
+        with self.lock:
+            for k in [k for k in self.hits if k[0] == key]:
+                del self.hits[k]
+
 
 def client_ip(headers, peer: str | None) -> str:
     """The address the host's proxy saw. Render appends the client address as the LAST X-Forwarded-For entry."""
