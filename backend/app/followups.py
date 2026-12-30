@@ -19,7 +19,8 @@ the same follow-up in Supabase) cannot double count: the write is `follow_up_cou
 """
 import re
 from datetime import date, datetime
-from typing import Any
+from functools import cache
+from typing import Any, Callable
 
 from . import zone
 from .noise import is_bounce, is_delivery_notice
@@ -35,22 +36,26 @@ def sent_date(row: dict[str, Any]) -> date:
     return _dt(row["received_at"]).astimezone(zone.current()).date()
 
 
-def _is_incoming(row: dict[str, Any]) -> bool:
+_Notice = Callable[[str | None], bool]  # is_delivery_notice, or the same answers remembered during one call
+
+
+def _is_incoming(row: dict[str, Any], notice: _Notice = is_delivery_notice) -> bool:
     """Mail somebody sent you: not your own, and not a delivery notice."""
-    return (row.get("direction") or "in") == "in" and not is_delivery_notice(row.get("from_address"))
+    return (row.get("direction") or "in") == "in" and not notice(row.get("from_address"))
 
 
-def _undelivered(rows: list[dict[str, Any]]) -> bool:
+def _undelivered(rows: list[dict[str, Any]], notice: _Notice) -> bool:
     """The last permanent delivery failure has had no successful contact after it: no mail came back, and nothing you
     sent afterwards, on whichever of the application's threads (being after the last failure, it did not bounce)."""
-    bounced = [r for r in rows if (r.get("direction") or "in") == "in" and is_bounce(r.get("from_address"), r.get("subject"))]
+    bounced = [r for r in rows if (r.get("direction") or "in") == "in" and notice(r.get("from_address"))
+               and is_bounce(r.get("from_address"), r.get("subject"))]
     if not bounced:
         return False
     last = max(bounced, key=lambda r: _dt(r["received_at"]))
     when = _dt(last["received_at"])
 
     def got_through(r: dict[str, Any]) -> bool:
-        if _is_incoming(r):
+        if _is_incoming(r, notice):
             return True
         return r.get("direction") == "out" and not _FORWARD.match(r.get("subject") or "")
 
@@ -61,6 +66,7 @@ def mail_facts(apps: list[dict[str, Any]], rows: list[dict[str, Any]]) -> dict[s
     """{app_code: {"has_incoming", "undelivered"}} from all stored mail, in one pass. An application's mail is what is
     linked to it and what sits on its threads, including the thread of a linked mail (a sent application found by its
     address has its bounce there)."""
+    notice = cache(is_delivery_notice)  # taking a sender apart is most of the work; nothing is kept after this call
     by_thread: dict[str, list[dict[str, Any]]] = {}
     linked: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
@@ -74,7 +80,7 @@ def mail_facts(apps: list[dict[str, Any]], rows: list[dict[str, Any]]) -> dict[s
         own = linked.get(app["app_code"], [])
         threads = {*(app.get("gmail_thread_ids") or []), *(r["gmail_thread_id"] for r in own)}
         mine = list({r["gmail_message_id"]: r for r in [*own, *(r for t in threads for r in by_thread.get(t, []))]}.values())
-        out[app["app_code"]] = {"has_incoming": any(_is_incoming(r) for r in mine), "undelivered": _undelivered(mine)}
+        out[app["app_code"]] = {"has_incoming": any(_is_incoming(r, notice) for r in mine), "undelivered": _undelivered(mine, notice)}
     return out
 
 
