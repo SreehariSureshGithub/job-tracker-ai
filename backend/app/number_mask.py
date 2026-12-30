@@ -2,18 +2,23 @@
 
 mail_text finds codes by the words around them, and no list of words is complete. Here no word is needed: a number or a
 mix of letters and digits that stands on its own is masked, unless it is plainly a year, a date, a time, an amount of
-money, or the number of a job. Losing another number costs nothing: what kind of mail it is does not depend on it.
+money, or the number of a job. So are capitals that cannot be read as a word. Losing another number costs nothing: what kind of mail it is does not depend on it.
 """
 import re
+import unicodedata
 
+from . import code_words
 from .mail_text import CODE_MASK
 
 _FREE = r"(?<![A-Za-z\d])"  # letters of other alphabets may touch a number: Chinese puts no space around it
-_SPACED = re.compile(  # "482 913", "66 20 18", "4 8 2 9 1 3" also over several lines
-    rf"(?<![A-Za-z\d.,:/+-])(?<![\d.,] )(?:\d{{1,3}}(?:[ \u00a0]\d{{1,3}}){{1,7}}|\d(?:\s+\d){{3,9}})(?![A-Za-z\d]|[.,:/-]\d| ?\d)")
+_BETWEEN = r"(?:[^\w.,:/]{1,3}|_)"  # between the parts of a code: spaces and dashes of every kind, dots in the middle, bars
+_SPACED = re.compile(  # "482 913", "482 - 913", "66 20 18", "4 8 2 9 1 3" also over several lines
+    rf"(?<![A-Za-z\d])(?<!\d[.,:/+-])(?<![\d.,] )"
+    rf"(?:\d{{1,3}}(?:{_BETWEEN}\d{{1,3}}){{1,9}}|\d(?:\s{{1,9}}\d){{3,9}}|\d(?:, ?\d){{3,9}})(?![A-Za-z\d]|[.,:/-]\d| ?\d)")
 _NUMBER = re.compile(rf"{_FREE}(?<!\d[.,:/-])(?<![A-Za-z]-)\d+(?:[-\u2013./:,]\d+)*(?![A-Za-z\d])")
 _MIXED = re.compile(rf"{_FREE}(?<![A-Za-z\d]-)(?=[A-Za-z-]*\d)(?=[\d-]*[A-Za-z])[A-Za-z\d]+(?:-[A-Za-z\d]+)*(?![A-Za-z\d])")
 
+_CAPITALS = re.compile(rf"{_FREE}(?=[A-Z-]{{5}})[A-Z]{{2,10}}(?:-[A-Z]{{2,10}}){{0,3}}(?![A-Za-z\d])")
 _YEAR = r"(?:19|20)\d\d"
 _YEARS = re.compile(rf"{_YEAR}(?:[-\u2013/](?:{_YEAR}|\d\d))?")
 _DATE = re.compile(r"(\d{4})[-./](\d{1,2})(?:[-./](\d{1,2}))?|(\d{1,2})[-./](\d{1,2})(?:[-./](?:\d{4}|\d{2}))?|(\d{1,2})[-./](\d{4})")
@@ -22,15 +27,15 @@ _TIMES = re.compile(rf"{_TIME}(?:[-\u2013]{_TIME})?")
 _CURRENCY = (r"(?:[$€£¥₹₺₽₩₪]|\b(?:AED|USD|INR|SAR|EUR|GBP|CHF|PLN|TRY|BRL|QAR|KWD|OMR|BHD|EGP|JPY|CNY|KRW|SEK|NOK|DKK|Rs|"
              r"euros?|dollars?|lpa|zł|TL|درهم|ريال|руб|元|円)(?![A-Za-z]))")
 _PAID_BEFORE = re.compile(rf"(?:{_CURRENCY}|\b(?:salary|ctc|gehalt|salaire|salario|sal[áa]rio|stipendio|maaş))\W{{0,3}}(?:(?:is|of|von|de)\s)?"
-                          rf"(?:[\d.,]+\s*(?:-|\u2013|to|bis|à|a)\s*)?$", re.I)
-_PAID_AFTER = re.compile(rf"\s?(?:k\b)?\s?(?:(?:-|\u2013|to|bis|à|a)\s*[\d.,]+\s*)?{_CURRENCY}", re.I)
+                          rf"(?:[\d.,]{{1,12}}\s?(?:-|\u2013|to|bis|à|a)\s?)?$", re.I)
+_PAID_AFTER = re.compile(rf"\s?(?:k\b)?\s?(?:(?:-|\u2013|to|bis|à|a)\s?[\d., \u00a0]{{1,12}}\s?)?{_CURRENCY}", re.I)
 _JOB_BEFORE = re.compile(  # "Job ID", "Requisition number:", "Stellen-ID", "Réf."; never a bare "#", and not "reference code"
     r"\b(?:job|req|requisition|vacancy|posting|ref|reference|stellen?|referenz|kennziffer|réf|référence|offre|referencia|referência|"
     r"vaga|vacante|riferimento|vacature|oferta|ilan|вакансия|職位|职位|求人)[- ]?(?:id|no|nr|number|nummer|numero|número|ref|番号|编号)?"
     r"\.?\s*[:#-]?\s*$", re.I)
 _JOB_NUMBER = re.compile(r"(?:JR|REQ|REF|JOB)-?\d{4,}(?:-\d+)?", re.I)
-_MEASURE = re.compile(r"\d+(?:st|nd|rd|th|am|pm|h|hrs?|hours?|mins?|minutes?|days?|years?|yrs?|k|km|kg|gb|mb|tb|x|lpa)|\d{1,2}h\d{2}", re.I)
-_NAMED = re.compile(r"[A-Za-z]?[a-z]{3,}\d{1,4}")  # "Office365", "Windows11"
+_MEASURE = re.compile(r"\d{1,3}(?:st|nd|rd|th|am|pm|h|hrs?|hours?|mins?|minutes?|days?|years?|yrs?|k|km|kg|gb|mb|tb|x|lpa|[+])|\d{1,2}h\d{2}", re.I)
+_NAMED = re.compile(r"[A-Za-z]?[a-z]{3,}(?:\d{1,2}|365|20\d\d)")  # "Office365", "Windows11"
 
 
 def _is_date(m: "re.Match[str] | None") -> bool:
@@ -50,27 +55,48 @@ def _known(m: "re.Match[str]") -> bool:
     return bool(_PAID_BEFORE.search(before) or _PAID_AFTER.match(m.string, m.end()) or _JOB_BEFORE.search(before))
 
 
+def _announced(m: "re.Match[str]") -> bool:
+    """Right behind a word for such a code nothing is taken for a year, a day or an hour."""
+    behind = [w.end() for w in code_words.SURE.finditer(m.string, max(0, m.start() - 80), m.start())]
+    return bool(behind) and not re.search(r"[!?;\n]|\.\s", m.string[behind[-1] : m.start()])
+
+
 def _number(m: "re.Match[str]") -> str:
     text = m.group()
-    if sum(c.isdigit() for c in text) < 4 or _YEARS.fullmatch(text) or _TIMES.fullmatch(text) or _is_date(_DATE.fullmatch(text)):
+    if sum(c.isdigit() for c in text) < 4:
+        return text
+    if _announced(m):
+        return CODE_MASK
+    if _YEARS.fullmatch(text) or _TIMES.fullmatch(text) or _is_date(_DATE.fullmatch(text)):
         return text
     return text if _known(m) else CODE_MASK
 
 
 def _spaced(m: "re.Match[str]") -> str:
-    return m.group() if not 4 <= sum(c.isdigit() for c in m.group()) <= 10 or _known(m) else CODE_MASK
+    text = m.group()
+    if not 4 <= sum(c.isdigit() for c in text) <= 12 or _known(m):
+        return text
+    if not _announced(m) and re.search(r"[-\u2010-\u2015]", text) and _is_date(_DATE.fullmatch(re.sub(r"\D+", "-", text))):
+        return text  # "12 - 14 March", "11-12-2026"
+    return CODE_MASK
 
 
 def _mixed(m: "re.Match[str]") -> str:
     text = m.group()
-    if sum(c.isalnum() for c in text) < 5 or not re.search(r"\d.*\d", text):
+    if sum(c.isalnum() for c in text) < (4 if re.search(r"\d.*\d", text) else 5):
         return text
     if _MEASURE.fullmatch(text) or _NAMED.fullmatch(text) or _JOB_NUMBER.fullmatch(text) or _known(m):
         return text
     return CODE_MASK
 
 
+def _capitals(m: "re.Match[str]") -> str:
+    """"KTQRWM": capitals nobody can read out are no word. "KTAREM" passes, unless a word for a code stands before it."""
+    return CODE_MASK if not re.search(r"[AEIOUY]", m.group()) or (_announced(m) and not m.string.isupper()) else m.group()
+
+
 def mask_numbers(text: str) -> str:
-    for pattern, said in ((_SPACED, _spaced), (_MIXED, _mixed), (_NUMBER, _number)):
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")  # what nobody sees may stand inside a code
+    for pattern, said in ((_SPACED, _spaced), (_MIXED, _mixed), (_NUMBER, _number), (_CAPITALS, _capitals)):
         text = pattern.sub(said, text)
     return text

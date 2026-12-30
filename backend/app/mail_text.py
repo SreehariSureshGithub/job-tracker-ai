@@ -356,9 +356,21 @@ def _lone_codes(text: str) -> set[str]:
     }
 
 
+def _right_after(text: str, word: "re.Match[str]") -> str:
+    """The rest of the sentence behind a word for a code, as far as one stands there."""
+    return re.split(r"[!?;\n\u3002\u0964]|\.(?=\s)", text[word.end() : word.end() + 60])[0]
+
+
 def _codes_elsewhere(text: str, cue: "re.Pattern[str]" = code_words.LIKELY) -> set[str]:
     """Codes announced in another language."""
     found = set()
+    if not text.isupper():
+        for word in code_words.SURE.finditer(text):  # "Ihr Best\u00e4tigungscode ist KTQRWM", "... to 2031"
+            behind = _right_after(text, word)
+            if m := code_words.CAPITALS.search(behind):
+                found.add(m.group())
+            if (m := re.search(r"(?<!\d)(?:19|20)\d\d(?!\d)", behind)) and not code_words.NOT_A_CODE.search(behind[: m.start()]):
+                found.add(m.group())
     for word in cue.finditer(text):
         lo, hi = max(0, word.start() - _CODE_BEFORE), min(len(text), word.end() + _CODE_AFTER)
         for pattern in (code_words.NUMBER, code_words.MIXED):

@@ -60,6 +60,7 @@ NUMBER = re.compile(
     r"(?<![A-Za-z\d.,+#/$€£-])(?<!\d )(?:\d{3}[ -]\d{3}|\d{2}(?:[ -]\d{2}){1,3}|\d{4,8}|(?:\d[ \t\n]+){3,7}\d)"
     r"(?![A-Za-z\d/]|[.,-]\d| \d)"
 )
+CAPITALS = re.compile(r"(?<![A-Za-z\d@./#-])[A-Z]{4,10}(?:-[A-Z]{2,10}){0,3}(?![A-Za-z\d@/-])")  # "KTQRWM": only right after a sure word
 MIXED = re.compile(r"(?<![A-Za-z\d@./#-])(?=[A-Za-z-]*\d)(?=[\d-]*[A-Z])[A-Z\d]{1,8}(?:-[A-Z\d]{1,8})*(?![A-Za-z\d@/-]|\.\w)")
 # The code of a place, a job or a price, whatever the language around it
 NOT_A_CODE = re.compile(
