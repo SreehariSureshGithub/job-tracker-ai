@@ -37,8 +37,12 @@ def _public(rec: dict[str, Any] | None) -> dict[str, Any] | None:
     return {k: rec.get(k) for k in ("since", "chosen_at", "finished_at")} if rec else None
 
 
+def stored_import(client) -> dict[str, Any] | None:
+    return state_repo.get_state(client, IMPORT_KEY)
+
+
 def import_of(client) -> dict[str, Any] | None:
-    return _public(state_repo.get_state(client, IMPORT_KEY))
+    return _public(stored_import(client))
 
 
 def chosen_day(days: int | None, since: date | None) -> date:
@@ -61,6 +65,14 @@ def open_import(client, since: date) -> dict[str, Any]:
            "finished_at": None}
     state_repo.set_state(client, IMPORT_KEY, rec)
     return _public(rec)
+
+
+def put_back(client, rec: dict[str, Any] | None) -> None:
+    """The import as it was before one that could not start."""
+    if rec:
+        state_repo.set_state(client, IMPORT_KEY, rec)
+    else:
+        state_repo.delete_state(client, IMPORT_KEY)
 
 
 def waiting_import(rec: dict[str, Any] | None) -> datetime | None:
