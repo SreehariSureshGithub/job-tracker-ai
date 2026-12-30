@@ -237,23 +237,34 @@ def _member(user_id: str) -> dict[str, Any]:
     return row
 
 
+_changing = sync_gate.KeyedLocks()
+
+
+def changing(user_id: str):
+    """Held while this person is blocked, unblocked, deleted, or gets a Gmail connection: one after the other, so that a
+    deletion that fails does not undo a block made meanwhile, and no permission arrives for somebody who is gone."""
+    return _changing.get(str(user_id).lower())
+
+
 def block(user_id: str) -> dict[str, Any]:
     """In this order: the status (from now on nothing lets them in), their sessions, then their running or waiting
     sync. Their data stays."""
-    user_id = str(_member(user_id)["id"])
-    _users().update({"status": BLOCKED}).eq("id", user_id).neq("role", OWNER).execute()
-    try:
-        auth_sessions.end_all(user_id)
-    finally:
-        sync_gate.stop(user_id)
-    return public(_row("id", user_id))
+    with changing(user_id):
+        user_id = str(_member(user_id)["id"])
+        _users().update({"status": BLOCKED}).eq("id", user_id).neq("role", OWNER).execute()
+        try:
+            auth_sessions.end_all(user_id)
+        finally:
+            sync_gate.stop(user_id)
+        return public(_row("id", user_id))
 
 
 def unblock(user_id: str) -> dict[str, Any]:
-    row = _member(user_id)
-    status = ACTIVE if row.get("joined_at") else INVITED
-    _users().update({"status": status}).eq("id", row["id"]).eq("status", BLOCKED).execute()
-    return public(_row("id", row["id"]))
+    with changing(user_id):
+        row = _member(user_id)
+        status = ACTIVE if row.get("joined_at") else INVITED
+        _users().update({"status": status}).eq("id", row["id"]).eq("status", BLOCKED).execute()
+        return public(_row("id", row["id"]))
 
 
 def set_time_zone(user_id: str, name: str) -> None:

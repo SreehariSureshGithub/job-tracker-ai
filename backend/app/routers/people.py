@@ -50,11 +50,12 @@ class RemoveIn(BaseModel):
 
 @router.post("/{person_id}/remove")
 def remove(person_id: str, body: RemoveIn) -> dict[str, Any]:
-    """The person and everything about them. The answer says nothing of what there was."""
+    """The person and everything about them. The answer says nothing of what there was, except that a Gmail permission
+    may be left at Google: only that person can take it away there, and somebody has to tell them."""
     person = _made(people.to_remove, person_id, body.confirm)
     try:
-        leaving.delete(person)
+        withdrawn = leaving.delete(person)
     except leaving.NotDeleted:
-        raise HTTPException(503, "This person could not be removed just now. Nothing was deleted; they are signed out. "
-                                 "Try again.") from None
-    return {"removed": True}
+        raise HTTPException(503, "This person could not be removed just now. Their data is still there; they are signed "
+                                 "out, and Gmail may be disconnected. Try again.") from None
+    return {"removed": True, **({"permission_may_remain": True} if withdrawn is False else {})}

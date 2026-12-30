@@ -87,10 +87,15 @@ export function PeopleSection() {
   }
 
   async function remove(p: Person, confirm: string) {
-    await api(`/people/${p.id}/remove`, { method: "POST", body: { confirm } });
+    const r = await api<{ permission_may_remain?: boolean }>(`/people/${p.id}/remove`, { method: "POST", body: { confirm } });
     setPeople((list) => (list ?? []).filter((x) => x.id !== p.id));
     setRemoving(null);
     toast.success("Removed, together with their data.");
+    if (r.permission_may_remain)
+      toast.warning(`Google did not confirm that the Gmail permission is gone. Ask ${p.email} to remove it at myaccount.google.com/permissions.`, {
+        duration: Infinity,
+        closeButton: true,
+      });
   }
 
   async function change(p: Person, action: "block" | "unblock") {

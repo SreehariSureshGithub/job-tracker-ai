@@ -190,13 +190,15 @@ def _attachments(part: dict[str, Any], out: list[str]) -> None:
         _attachments(p, out)
 
 
-def _walk(part: dict[str, Any], out: dict[str, str]) -> None:
+def _walk(part: dict[str, Any], out: dict[str, str], *, inner: bool = False) -> None:
     mime = part.get("mimeType", "")
+    if inner and (part.get("filename") or mime == "message/rfc822"):  # an attached file or mail is never opened
+        return
     data = part.get("body", {}).get("data")
     if data and mime in ("text/plain", "text/html") and mime not in out:
         out[mime] = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
     for p in part.get("parts", []) or []:
-        _walk(p, out)
+        _walk(p, out, inner=True)
 
 
 def message_body(msg: dict[str, Any]) -> MailBody:

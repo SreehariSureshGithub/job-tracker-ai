@@ -37,6 +37,6 @@ def delete(body: Confirmed, request: Request, person: Person = Depends(require_u
     except leaving.NotDeleted:
         request.session.clear()
         raise HTTPException(503, "Your account could not be deleted just now, and your data is still there. You are signed "
-                                 "out. Sign in again and try once more.") from None
+                                 "out, and Gmail may be disconnected. Sign in again and try once more.") from None
     request.session.clear()
     return {"deleted": True, "permission_withdrawn": withdrawn}

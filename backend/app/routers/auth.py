@@ -156,9 +156,12 @@ def _finish_connect(
         return answer("not_ticked")
     if not result.refresh_token:
         return answer("no_refresh_token")
-    if not current_person(request):  # blocked or signed out while Google was answering
-        return _to_frontend("/login")
-    gmail_link.connect(client, result.email, crypto.seal_token(result.refresh_token, s))
+    with people.changing(person.id):
+        if not current_person(request):  # blocked, signed out or deleted while Google was answering
+            if people.get(person.id) is None:  # nobody is left who could withdraw it
+                oauth.revoke(result.refresh_token)
+            return _to_frontend("/login")
+        gmail_link.connect(client, result.email, crypto.seal_token(result.refresh_token, s))
     return answer("connected")
 
 
