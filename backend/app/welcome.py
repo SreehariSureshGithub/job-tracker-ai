@@ -80,6 +80,11 @@ def _count(client, table: str, **only: str) -> int:
     return int(query.limit(1).execute().count or 0)
 
 
+def _job_mails(client) -> int:
+    """Received mail about jobs: not what turned out to be something else, and not sent mail, most of which is private."""
+    return _count(client, "emails", direction="in") - _count(client, "emails", direction="in", classification="Irrelevant")
+
+
 def view(client, person: people.Person) -> dict[str, Any]:
     shown, today = shown_to(person), today_local()
     kept = (state_repo.get_state(client, KEY) or {}).get("step") if shown else None
@@ -91,7 +96,7 @@ def view(client, person: people.Person) -> dict[str, Any]:
         "import": import_of(client) if not person.is_owner else None,
         "import_limits": {"earliest": (today - timedelta(days=MAX_DAYS)).isoformat(), "today": today.isoformat(),
                           "default_days": DEFAULT_DAYS},
-        "found": {"applications": _count(client, "applications"), "mails": _count(client, "emails"),
+        "found": {"applications": _count(client, "applications"), "mails": _job_mails(client),
                   "questions": _count(client, "review_items", status="open")},
     }
 
