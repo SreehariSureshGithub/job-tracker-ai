@@ -1,4 +1,4 @@
-"""The two database steps and their ways back, on a real Postgres. Written from the contract (section 1), not from the SQL.
+"""The two database steps of the accounts and their ways back, on a real Postgres (step 3: test_joining_migrations.py). Written from the contract (section 1), not from the SQL.
 
 Each test copies the database as it is live today (or with one or both steps run) and drops the copy again. Skipped without
 APPLTRACK_TEST_PG and APPLTRACK_TEST_POSTGREST, see accounts_support.py.
@@ -25,6 +25,7 @@ NOW = datetime(2026, 12, 29, 8, 0, tzinfo=timezone.utc)
 OLD = ("applications", "activity_log", "emails", "sync_state", "ai_usage", "review_items")
 KEYS = {"applications": "app_code", "emails": "gmail_message_id", "sync_state": "key", "activity_log": "id", "ai_usage": "id", "review_items": "id"}
 STEP_1, STEP_2, BACK_2, BACK_1 = "accounts_step_1.sql", "accounts_step_2.sql", "accounts_step_2_back.sql", "accounts_step_1_back.sql"
+STEP_3, BACK_3 = "_joining.sql", "joining_back.sql"
 OWNER_ONLY_KEYS = {"auth_sessions", "oauth_pending"}  # sync_state rows that belong to no user: step 2 takes them away
 
 
@@ -155,8 +156,8 @@ def make():
 
 @pytest.fixture
 def after(make):
-    """Both steps run on the owner's data, with Ana and Ben in it too."""
-    return make(STEP_1, STEP_2).join(ANA, BEN)
+    """Every step run on the owner's data, with Ana and Ben in it too."""
+    return make(STEP_1, STEP_2, STEP_3).join(ANA, BEN)
 
 
 # ---- step 1 ----------------------------------------------------------------------------------------------------------
@@ -290,7 +291,7 @@ def test_step_2_does_not_run_before_step_1(make):
     make().refuses(STEP_2)
 
 
-@pytest.mark.parametrize("steps", [(STEP_1,), (STEP_1, STEP_2)], ids=["step 1", "step 2"])
+@pytest.mark.parametrize("steps", [(STEP_1,), (STEP_1, STEP_2), (STEP_1, STEP_2, STEP_3)], ids=["step 1", "step 2", "step 3"])
 def test_a_step_run_twice_changes_nothing_more(make, steps):
     db = make(*steps)
     before = db.everything(), db.schema()
@@ -367,7 +368,7 @@ def test_the_first_step_is_not_taken_back_before_the_second(make):
 
 
 def test_every_step_is_careful_with_a_database_in_use():
-    for name in (STEP_1, STEP_2, BACK_2, BACK_1):
+    for name in (STEP_1, STEP_2, STEP_3, BACK_3, BACK_2, BACK_1):
         text = script(name).lower()
         assert "lock_timeout" in text, name
         assert re.search(r"notify\s+pgrst\s*,\s*'reload schema'", text), name
@@ -401,7 +402,7 @@ def test_the_steps_need_no_more_rights_than_the_project_has(make):
         db.c.execute(f"alter function {name} owner to {role}")
     db.c.execute(f"grant all on schema public to {role}")
     before = db.contents()
-    for step in (STEP_1, STEP_2, BACK_2, BACK_1):
+    for step in (STEP_1, STEP_2, STEP_3, BACK_3, BACK_2, BACK_1):
         with support._connect(db.name) as c:
             c.execute(f"set role {role}")
             c.execute("select set_config('appltrack.owner_email', %s, false)", (ALEX.email,))
@@ -627,7 +628,7 @@ def test_the_api_roles_get_nothing_out_of_any_table_and_nothing_into_it(after, r
 def test_the_new_tables_and_functions_give_the_api_roles_no_right_at_all(make):
     db = make()
     known = {r[0] for r in db.all("select prosrc from pg_proc where pronamespace = 'public'::regnamespace")}  # step 1 keeps the old ones for the way back
-    db.run(STEP_1).run(STEP_2)
+    db.run(STEP_1).run(STEP_2).run(STEP_3)
     for role in (*API_ROLES, "public"):
         for table in recorded.SYSTEM:
             for right in ("select", "insert", "update", "delete", "truncate", "references", "trigger"):
@@ -650,7 +651,7 @@ def test_no_function_can_be_led_to_another_schema(after):
 
 def test_the_repository_names_nobody():
     """The owner's address is given at run time. The files are public."""
-    for name in (STEP_1, STEP_2, BACK_2, BACK_1):
+    for name in (STEP_1, STEP_2, STEP_3, BACK_3, BACK_2, BACK_1):
         text = script(name)
         assert not re.findall(r"[\w.+-]+@[\w-]+\.\w+", text), name
         assert "appltrack.owner_email" in text or name != STEP_1
