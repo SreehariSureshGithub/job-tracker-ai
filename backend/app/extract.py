@@ -26,7 +26,8 @@ import urllib3
 
 from .constants import PLATFORMS
 from .mail_text import html_to_text, mask_codes
-from .prompting import fill, load_prompt, neutralise, redact
+from .number_mask import mask_numbers
+from .prompting import cut, fill, known_names, load_prompt, neutralise, redact
 from .demo.guard import forbid_in_demo
 
 PURPOSE = "extract:v1"
@@ -246,6 +247,16 @@ def _parse_ai(text: str) -> dict[str, Any]:
     return out
 
 
+def _site(url: str | None) -> str | None:
+    """Of a link only the site is sent: the rest can carry a name, an address or a pass."""
+    return (urlparse(url).hostname or None) if url else None
+
+
+def _for_ai(text: str, names: list[str]) -> str:
+    text = cut(re.sub(r"\s+", " ", text), 3 * MAX_TEXT_FOR_AI)  # first: what follows takes time on a long text
+    return mask_numbers(redact(mask_codes(text), names))[:MAX_TEXT_FOR_AI]
+
+
 def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=fetch_page) -> dict[str, Any]:
     """{'fields': {company, role, location, platform}, 'source': 'page'|'ai'|'page+ai'|'none', 'note': str|None}"""
     from .ai import ask_json
@@ -264,8 +275,8 @@ def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=f
     missing = [k for k in ("company", "role", "location") if not fields[k]]
     if missing and ai is not None and ai.available and text and text.strip():
         prompt = fill(load_prompt("extract", "v1"), {
-            "url": neutralise(url or "(pasted text)"),
-            "text": neutralise(redact(mask_codes(re.sub(r"\s+", " ", text)), [])[:MAX_TEXT_FOR_AI]),
+            "url": neutralise(_site(url) or "(pasted text)"),
+            "text": neutralise(_for_ai(text, known_names(getattr(ai, "own_names", []), None))),
         })
         got = ask_json(ai, prompt, parse=_parse_ai, schema=SCHEMA, purpose=PURPOSE)
         if got:

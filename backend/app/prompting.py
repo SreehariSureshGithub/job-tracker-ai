@@ -26,7 +26,8 @@ MAX_BODY_CHARS = 2000
 MAX_SUBJECT_CHARS = 200
 
 # An address as written, spelled out ("dana (at) globex (dot) example", "dana at globex dot com"), encoded or spaced.
-_LOCAL = r"(?:[\w.+'\u2019-]*[\w+-])"
+# From the start of a word only: tried again from every letter of a very long one, it would hold up everybody.
+_LOCAL = r"(?:(?<![\w.+'\u2019-])[\w.+'\u2019-]*[\w+-])"
 _AT = r"(?:[@\uff20]|%40)"
 _EMAIL = re.compile(
     rf"{_LOCAL}{_AT}[\w-]+(?:\.[\w-]+)+"
@@ -42,7 +43,7 @@ _WHATSAPP = re.compile(r"(?:https?://)?(?<![\w.])wa\.me/\+?\d{6,15}(?:\?\S*[^\s.
 # +971 50 123 4567, (04) 123-4567, 00971501234567, 050 123 4567 ... at least 8 digits overall
 _PHONE = re.compile(r"(?<![\w/])(?:\+|00)?\(?\d[\d\s().-]{6,}\d(?![\w])")
 # "04/4567890", and two numbers written as one: "0501234567/0559876543"
-_SLASHED = re.compile(r"(?<![\w/.])(?:0\d{1,2}/\d{6,8}|(?:(?:\+|0)\d[\d -]{6,}\d\s*/\s*)+(?:\+|0)\d[\d -]{6,}\d)(?![\w/])")
+_SLASHED = re.compile(r"(?<![\w/.])(?:0\d{1,2}/\d{6,8}|(?:(?:\+|0)\d[\d -]{6,24}\d\s{0,3}/\s{0,3})+(?:\+|0)\d[\d -]{6,24}\d)(?![\w/])")
 _GLUED = re.compile(r"(?<=\b[MTPF])(?:\+|00[1-9]|0[1-9])\d{7,12}(?!\w)")  # "M0501234567"
 # Short ones count only with a word beside them that says what they are.
 _CUED = re.compile(
@@ -195,6 +196,12 @@ def redact(text: str, names: list[str]) -> str:
     return re.sub(r"(?:\[name\][ ,]*){2,}", "[name] ", text)
 
 
+def cut(text: str | None, limit: int) -> str:
+    """The first `limit` characters, whole words only. Before anything is looked for in a text of any length."""
+    text = text or ""
+    return text if len(text) <= limit else (text[:limit].rsplit(None, 1) or [""])[0]
+
+
 def trim(text: str, limit: int) -> str:
     text = text.strip()
     if len(text) <= limit:
@@ -221,8 +228,8 @@ def build_prompt(*, from_header: str | None, subject: str | None, body: str, nam
     return fill(load_prompt(), {
         "nonce": nonce or secrets.token_hex(6),
         "sender_domain": neutralise(domain),
-        "subject": neutralise(trim(mask_numbers(redact(subject or "", names)), MAX_SUBJECT_CHARS)),
-        "body": neutralise(trim(mask_numbers(redact(body, names)), MAX_BODY_CHARS)),
+        "subject": neutralise(trim(mask_numbers(redact(cut(subject, 5 * MAX_SUBJECT_CHARS), names)), MAX_SUBJECT_CHARS)),
+        "body": neutralise(trim(mask_numbers(redact(cut(body, 5 * MAX_BODY_CHARS), names)), MAX_BODY_CHARS)),
     })
 
 
