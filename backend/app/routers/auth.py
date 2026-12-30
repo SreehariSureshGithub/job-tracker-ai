@@ -1,6 +1,6 @@
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,9 +34,9 @@ def _to_google(request: Request, start, s: Settings, **pending) -> RedirectRespo
 
 
 @router.get("/login")
-def login(request: Request, tz: str | None = Query(None, max_length=64)):
+def login(request: Request, tz: str | None = None):
     """Sign in: asks Google who you are and nothing else. The Gmail connection is not touched. `tz` is the browser's
-    time zone, kept for a first sign-in."""
+    time zone, kept for a first sign-in; anything that is not one is ignored."""
     s = get_settings()
     if s.auth_disabled:
         return _to_frontend("/")
