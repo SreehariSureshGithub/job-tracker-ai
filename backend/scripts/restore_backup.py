@@ -13,6 +13,7 @@ scripts/repair_apply.py --restore. The connection string is read from the enviro
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
@@ -56,6 +57,15 @@ def _insert(conn, table: str, rows: list[dict]) -> None:
         raise Stop(f"the rows of {table} are not the backup's after writing them, nothing was written")
 
 
+def _welcome(rows: dict[str, list[dict]]) -> None:
+    """A backup from before step 3: whoever was set up then does not see the welcome steps, as in the migration."""
+    set_up = ({a["user_id"] for a in rows["applications"]}
+              | {s["user_id"] for s in rows["sync_state"] if s["key"] == "gmail_connection"})
+    now = datetime.now(timezone.utc).isoformat()
+    for user in rows["users"]:
+        user["welcomed_at"] = now if user["role"] == "owner" or user["id"] in set_up else None
+
+
 def _move_counters(conn, rows: dict[str, list[dict]]) -> None:
     """Sequences do not roll back, so only once everything else is checked."""
     for table in ("review_items", "activity_log", "ai_usage"):
@@ -80,8 +90,10 @@ def restore(folder: Path, variable: str, *, apply: bool, host_confirm: str | Non
         for table in present:
             if conn.execute(sql.SQL("select exists (select 1 from {})").format(sql.Identifier(table))).fetchone()[0]:
                 raise Stop(f"the database is not empty ({table} holds rows): nothing was written")
-        if state == 2:  # step 2 removed these, so they do not come back
+        if state >= 2:  # step 2 removed these, so they do not come back
             rows["sync_state"] = [r for r in rows["sync_state"] if r["key"] not in (OLD_SESSIONS, OLD_SIGN_INS)]
+        if state == 3 and rows["users"] and "welcomed_at" not in rows["users"][0]:
+            _welcome(rows)
         for table, held in rows.items():
             if held:
                 conn.execute(sql.SQL("alter table {} disable trigger user").format(sql.Identifier(table)))

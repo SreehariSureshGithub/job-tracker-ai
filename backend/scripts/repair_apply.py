@@ -724,7 +724,8 @@ def backup(conn, folder: Path, owner: str | None = None) -> Path:
             saved = json.loads((made / f"{table}.json").read_text(encoding="utf-8"))
             held = export_backup.rows_of(client, table, order)
             total = len(held) if owner else conn.execute(
-                sql.SQL("select count(*) from {}").format(sql.Identifier(table))).fetchone()[0]
+                sql.SQL("select count(*) from {} t where to_jsonb(t) ->> 'key' is distinct from %s").format(
+                    sql.Identifier(table)), [export_backup.GEMINI_KEY]).fetchone()[0]
             if not (len(saved) == counts[table] == total) or saved != held:
                 raise Stop(f"the backup of {table} is not what the database holds")
     except (Exception, SystemExit) as e:

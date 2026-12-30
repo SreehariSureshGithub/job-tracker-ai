@@ -9,6 +9,7 @@ Works on the schema before the accounts migration too, since a release starts wi
 `sessions` and `sign_ins` are left out on purpose: they are sign-ins that are live or under way (PKCE verifiers
 included), they are worth nothing after a restore, and putting old ones back would revive devices that were signed out.
 After a restore everybody signs in again.
+People's own Gemini keys are left out as well: a key is its owner's to give, and a copy of it would outlive "Remove key".
 
 To restore: python -m scripts.restore_backup (into an empty database made from supabase/migrations/).
 """
@@ -41,6 +42,7 @@ TABLES_BEFORE_ACCOUNTS = {
     "sync_state": ("key",),
     "ai_usage": ("id",),
 }
+GEMINI_KEY = "gemini_key"  # the sync_state rows that are never in a backup
 PAGE = 1000
 DEFAULT_DIR = Path(r"E:\Job Tracker Backups")
 
@@ -59,14 +61,20 @@ def tables_for(client) -> dict[str, tuple[str, ...]]:
     return TABLES
 
 
+def kept(table: str, row: dict) -> bool:
+    return not (table == "sync_state" and row["key"] == GEMINI_KEY)
+
+
 def rows_of(client, table: str, order: tuple[str, ...]) -> list[dict]:
     rows: list[dict] = []
+    read = 0
     while True:
         query = client.table(table).select("*")
         for column in order:
             query = query.order(column)
-        page = query.range(len(rows), len(rows) + PAGE - 1).execute().data
-        rows.extend(page)
+        page = query.range(read, read + PAGE - 1).execute().data
+        read += len(page)
+        rows.extend(r for r in page if kept(table, r))
         if len(page) < PAGE:
             return rows
 

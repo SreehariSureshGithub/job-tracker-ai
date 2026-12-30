@@ -4,10 +4,10 @@
     python -m scripts.migrate_accounts status --db-env NAME
     python -m scripts.migrate_accounts step1 --db-env NAME [--host-confirm HOST]                  # dry run
     python -m scripts.migrate_accounts step1 --db-env NAME --apply --backup-dir DIR [--host-confirm HOST]
-    (step2, back2 and back1 the same way)
+    (step2, step3, back3, back2 and back1 the same way)
 
-step1 and step2 are supabase/migrations/20261230*, back2 and back1 are supabase/rollbacks/. A dry run does everything,
-the checks included, and rolls back; it holds the same locks for that moment, so it asks for the host as an apply does.
+step1 and step2 are supabase/migrations/20261230*, step3 (joining and leaving) is 20261231*, back3, back2 and back1 are
+supabase/rollbacks/. A dry run does everything, the checks included, and rolls back; it holds the same locks for that moment, so it asks for the host as an apply does.
 Each run is one transaction: every table is read before and after, and a difference other than the one the step is for
 means nothing is committed. --apply first writes a full backup and reads it back.
 
@@ -29,21 +29,37 @@ REPO = Path(__file__).resolve().parents[2]
 PERSONAL = ("applications", "activity_log", "emails", "review_items", "sync_state", "ai_usage")  # in locking order
 ADDED = ("users", "app_code_counters", "sessions", "sign_ins")
 OLD_SESSIONS, OLD_SIGN_INS = "auth_sessions", "oauth_pending"  # keys in sync_state until step 2
+STEP_3_KEYS = ("gemini_key", "first_import", "welcome")  # keys in sync_state that only step 3's backend knows
 
-# The state of a database: 0 before the accounts, 1 after step 1, 2 after step 2.
-NEEDS = {"step1": 0, "step2": 1, "back2": 2, "back1": 1}
-ALREADY = {"step1": (1, 2), "step2": (2,), "back2": (0, 1), "back1": (0,)}
-DESCRIBED = {0: "before the accounts (no users table)", 1: "after step 1", 2: "after step 2"}
+# The state of a database: 0 before the accounts, 1 after step 1, 2 after step 2, 3 after step 3.
+NEEDS = {"step1": 0, "step2": 1, "step3": 2, "back3": 3, "back2": 2, "back1": 1}
+ALREADY = {"step1": (1, 2, 3), "step2": (2, 3), "step3": (3,), "back3": (0, 1, 2), "back2": (0, 1), "back1": (0,)}
+DESCRIBED = {0: "before the accounts (no users table)", 1: "after step 1", 2: "after step 2", 3: "after step 3"}
 FILES = {
     "step1": REPO / "supabase" / "migrations" / "20261230010000_accounts_step_1.sql",
     "step2": REPO / "supabase" / "migrations" / "20261230020000_accounts_step_2.sql",
+    "step3": REPO / "supabase" / "migrations" / "20261231010000_joining.sql",
+    "back3": REPO / "supabase" / "rollbacks" / "joining_back.sql",
     "back2": REPO / "supabase" / "rollbacks" / "accounts_step_2_back.sql",
     "back1": REPO / "supabase" / "rollbacks" / "accounts_step_1_back.sql",
 }
-VERSIONS = {1: ("20261230010000", "accounts_step_1"), 2: ("20261230020000", "accounts_step_2")}
+VERSIONS = {1: ("20261230010000", "accounts_step_1"), 2: ("20261230020000", "accounts_step_2"),
+            3: ("20261231010000", "joining")}
 # Rows of sync_state a step removes or rebuilds on purpose; everything else must come out as it went in.
-REWRITTEN = {"step1": (), "step2": (OLD_SESSIONS, OLD_SIGN_INS), "back2": (OLD_SESSIONS,), "back1": (OLD_SESSIONS,)}
+REWRITTEN = {"step1": (), "step2": (OLD_SESSIONS, OLD_SIGN_INS), "step3": (), "back3": STEP_3_KEYS,
+             "back2": (OLD_SESSIONS,), "back1": (OLD_SESSIONS,)}
 OWNERS_COLUMN_CHANGES = ("step1", "back1")  # these add or drop user_id, so rows are compared without it
+
+
+def _changed_columns(step: str, table: str) -> list[str]:
+    """The columns a step adds, drops or rewrites on purpose: rows are compared without them."""
+    if step in OWNERS_COLUMN_CHANGES:
+        return ["user_id"]
+    if table == "users" and step in ("step3", "back3"):
+        return ["welcomed_at"]
+    if table == "review_items" and step == "back3":  # mail that could not be read becomes an ordinary question
+        return ["type", "status", "resolved_at"]
+    return []
 
 
 def state_of(conn) -> int:
@@ -51,7 +67,11 @@ def state_of(conn) -> int:
         return 0
     held = conn.execute("select 1 from pg_constraint where conname = 'users_only_owner_until_step_2' "
                         "and conrelid = 'public.users'::regclass").fetchone()
-    return 1 if held else 2
+    if held:
+        return 1
+    joining = conn.execute("select 1 from pg_attribute where attrelid = 'public.users'::regclass "
+                           "and attname = 'welcomed_at' and not attisdropped").fetchone()
+    return 3 if joining else 2
 
 
 def tables(conn) -> list[str]:
@@ -61,12 +81,12 @@ def tables(conn) -> list[str]:
 def contents(conn, step: str) -> dict[str, list[str]]:
     """Every row of every table as text, without what `step` changes on purpose."""
     out = {}
-    drop = "user_id" if step in OWNERS_COLUMN_CHANGES else ""
     for table in tables(conn):
+        drop = _changed_columns(step, table)
         where, values = sql.SQL(""), [drop]
         if table == "sync_state" and REWRITTEN[step]:
             where, values = sql.SQL("where x.key <> all(%s)"), [drop, list(REWRITTEN[step])]
-        query = sql.SQL("select (to_jsonb(x) - %s::text)::text from public.{} x {} order by 1").format(
+        query = sql.SQL("select (to_jsonb(x) - %s::text[])::text from public.{} x {} order by 1").format(
             sql.Identifier(table), where)
         out[table] = [r[0] for r in conn.execute(query, values)]
     return out
@@ -107,6 +127,13 @@ def check(conn, step: str, before: dict, after: dict, numbers: int | None) -> No
     if step == "step2":
         left = conn.execute("select count(*) from sync_state where key = any(%s)", [list(REWRITTEN[step])]).fetchone()[0]
         _require(left == 0, "the old sign-in rows are still there")
+    if step == "step3":
+        left = conn.execute("select count(*) from users u where welcomed_at is null and (role = 'owner' or exists "
+                            "(select 1 from applications a where a.user_id = u.id))").fetchone()[0]
+        _require(left == 0, "somebody who is set up already would see the welcome steps")
+    if step == "back3":
+        left = conn.execute("select count(*) from sync_state where key = any(%s)", [list(STEP_3_KEYS)]).fetchone()[0]
+        _require(left == 0, "a Gemini key or a row of the welcome steps is still there")
     if step == "back1":
         _require(sequence_position(conn) == numbers, "the code sequence does not stand where the owner's counter stood")
 
@@ -201,7 +228,7 @@ def run(step: str, variable: str, *, apply: bool, backup_dir: Path | None, host_
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Separate accounts: database steps. A dry run unless --apply.")
-    parser.add_argument("command", choices=["status", "step1", "step2", "back2", "back1"])
+    parser.add_argument("command", choices=["status", "step1", "step2", "step3", "back3", "back2", "back1"])
     parser.add_argument("--db-env", metavar="NAME", required=True, help="environment variable with the connection string")
     parser.add_argument("--apply", action="store_true", help="commit (without it everything is rolled back)")
     parser.add_argument("--host-confirm", metavar="HOST", help="needed for a database that is not local")
