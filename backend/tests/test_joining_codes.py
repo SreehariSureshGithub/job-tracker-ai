@@ -147,6 +147,69 @@ def test_a_code_far_down_in_a_long_mail():
     assert hidden(out)
 
 
+SIGNS = {"thin": "\u2009", "hair": "\u200a", "figure": "\u2007", "wide": "\u3000", "en": "\u2002", "em": "\u2003", "tab": "\t", "spaced dash": " - ", "spaced long dash": " \u2013 ", "longest dash": "\u2014",
+         "minus": "\u2212", "underscore": "_", "bar": "|", "spaced bar": " | ", "middle dot": "\u00b7", "spaced middle dot": " \u00b7 ", "bullet": "\u2022", "star": "*", "two spaces": "  ", "three spaces": "   ",
+         "zero width": "\u200b", "joiner": "\u200d", "word joiner": "\u2060", "soft hyphen": "\u00ad", "byte order mark": "\ufeff", "direction mark": "\u200e", "tilde": "~", "equals": "="}
+LINES = ["Your one-time code is {}.", "Twój kod weryfikacyjny to {}. Nie udostępniaj go.", "Vlorp blenno {} wonk.", "確認コードは{}です。", "رمز التحقق {} لا تشاركه"]
+
+
+@pytest.mark.parametrize("sign", SIGNS)
+def test_split_by_any_sign(sign):
+    s = SIGNS[sign]
+    for line in LINES:
+        for code in (f"481{s}926", f"48{s}19{s}26", s.join(CODE)):
+            out = sent("Hello", line.format(code))
+            assert hidden(out), (code, out)
+            assert hidden(sent(line.format(code), "Hello.")), code
+
+
+def test_keycaps():
+    """As some shops write it: every digit in its own picture."""
+    keycaps = "".join(f"{d}\ufe0f\u20e3" for d in CODE)
+    bold = "".join(chr(0x1D7CE + int(d)) for d in CODE)
+    for code in (keycaps, " ".join(f"{d}\ufe0f\u20e3" for d in CODE), bold):
+        for line in LINES:
+            assert hidden(sent("Hello", line.format(code))), (ascii(code), line)
+
+
+BEHIND_A_WORD = ["Ihr Bestätigungscode lautet {}.", "Your verification code is {}.", "Your one-time code: {}", "Votre code de vérification est {}.", "Tu código de verificación es {}.",
+                 "Il tuo codice di verifica è {}.", "Uw verificatiecode is {}.", "Doğrulama kodunuz {}.", "Twój kod weryfikacyjny to {}.", "Ваш код подтверждения: {}.", "您的验证码是{}。"]
+
+
+@pytest.mark.parametrize("line", BEHIND_A_WORD)
+@pytest.mark.parametrize("code", ["KTQRWM", "XKTQ-MBRW", "KTAREM", "2031", "1999", "KTQ4WM", "K7QRWM"])
+def test_letters_only_and_years_behind_a_word_for_a_code(line, code):
+    out = sent("Hello", f"Good day. {line.format(code)} Best wishes")
+    assert not [p for p in code.split("-") if p in out], out
+
+
+@pytest.mark.parametrize("code", ["KTQRWM", "XKTQ-MBRW", "KTQ4WM", "K7QRWM"])
+def test_letters_nobody_can_read_out_are_masked_without_a_word(code):
+    out = sent("Hello", f"Vlorp blenno {code} wonk.")
+    assert not [p for p in code.split("-") if p in out], out
+
+
+ALSO_STAYS = {
+    "days with a dash": ("Between 12 - 14 March we meet.", ["12 - 14 March"]),
+    "years with a dash": ("The programme 2024-2026 and 2024 \u2013 2026.", ["2024-2026", "2024 \u2013 2026"]),
+    "money in groups": ("Wynagrodzenie 10 000 - 15 000 PLN brutto.", ["10 000 - 15 000 PLN"]),
+    "money with thin spaces": ("Le salaire: 45\u202f000 €.", ["45", "000 €"]),
+    "a time": ("At 14:30, or 14:30 - 15:15.", ["14:30 - 15:15"]),
+    "a job number": ("Job ID: 482913.", ["482913"]),
+    "a job number of years": ("Job ID: 2031.", ["2031"]),
+    "words in capitals": ("IMPORTANT: please bring your PASSPORT to the OFFICE in DUBAI.", ["IMPORTANT", "PASSPORT", "OFFICE", "DUBAI"]),
+    "products": ("Experience with Office365 and Windows11 and Python3.", ["Office365", "Windows11", "Python3"]),
+    "a year after a code was only mentioned": ("Bring your code. The role starts in 2027.", ["2027"]),
+}
+
+
+@pytest.mark.parametrize("what", ALSO_STAYS)
+def test_what_looks_split_and_is_no_code_stays(what):
+    text, kept = ALSO_STAYS[what]
+    for out in (sent("Hello", text), sent(text, "Hello.")):
+        assert not [k for k in kept if k not in out], out
+
+
 # ---- what must stay --------------------------------------------------------------------------------------------------
 
 STAYS = {
