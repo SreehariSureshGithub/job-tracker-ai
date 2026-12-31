@@ -366,6 +366,39 @@ def test_two_at_the_same_moment_are_one(w):
     nothing_waits_invisibly(w, ANA)
 
 
+def test_the_second_press_does_not_undo_the_first(w):
+    """One tab looks whether an import is there. Before it goes on, the other starts one. Whoever is told "started" gets their day read, and it is remembered."""
+    from app import welcome
+
+    tab, other = newcomer(w, ANA), w.enter(ANA)
+    ids = mailbox(w, n=20)
+    hold, real = w.google.hold("refresh", who=ANA.email), welcome.stored_import  # the sync reads the day after both were answered
+    looked, answered, got = threading.Event(), threading.Event(), {}
+
+    def slow(client):
+        found = real(client)
+        if not looked.is_set():
+            looked.set()
+            answered.wait(3)  # shorter than for ever: the second may be made to wait for the first
+        return found
+    w.mp.setattr(welcome, "stored_import", slow)
+
+    def press(t, days):
+        got[days] = t.call("POST", "/import", json={"days": days}).status_code
+    first, second = threading.Thread(target=press, args=(tab, 60)), threading.Thread(target=lambda: (press(other, 90), answered.set()))
+    first.start()
+    assert looked.wait(10)
+    second.start()
+    first.join(30), second.join(30)
+    hold.release()
+    w.finish_all()
+    assert sorted(got.values()) == [202, 409], got
+    days = next(d for d, code in got.items() if code == 202)
+    rec = tab.get("/sync/status")["import"]
+    assert rec and rec["since"] == (today(w) - timedelta(days=days)).isoformat() and rec["finished_at"], rec
+    assert stored(w) == ids if days == 90 else stored(w) < ids
+
+
 def test_a_sync_that_begins_in_the_same_moment(w):
     """The other tab starts a sync after the import looked whether one runs and before it starts its own: that sync does not know the chosen day. The
     contract knows two answers, "started" and 409; "202, not started" would leave the person looking at an import that nobody runs."""
