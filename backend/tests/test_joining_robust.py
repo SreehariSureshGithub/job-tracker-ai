@@ -100,6 +100,21 @@ def test_a_link_that_is_none_is_no_fault_of_the_server(w, link):
     assert tab.call("POST", "/extract-job", json={"url": link, "text": "Data Analyst at Umber Works in Dubai."}).status_code in (200, 422)
 
 
+@pytest.mark.parametrize("to", ["http://[bad", "https://[::1", "//[bad/x", "http://"])
+def test_a_page_that_leads_to_no_address(to):
+    """The site answers with a new address that is none."""
+    from types import SimpleNamespace
+
+    asked = []
+
+    def opener(url, ip, timeout):
+        asked.append(url)
+        return SimpleNamespace(status=302, headers={"Location": to})
+    with pytest.raises(extract.ExtractError):
+        extract.fetch_page("https://jobs.umberworks.example/1", opener=opener, resolve=lambda *a: ["93.184.216.34"])
+    assert asked
+
+
 def test_a_job_post_keeps_its_names_and_a_masked_field_stays_empty(w):
     """What is asked for are names and places, so only an announced code is taken out; and stars are no name of a company."""
     key = gemini_key("ana")
@@ -108,10 +123,10 @@ def test_a_job_post_keeps_its_names_and_a_masked_field_stays_empty(w):
     save_key(w, tab, key)
     before = len(asked_with(w, key))
     w.google.gemini = json.dumps({"company": "Umber ******", "role": "Data Analyst", "location": "Dubai", "platform": None})
-    r = tab.call("POST", "/extract-job", json={"text": "BMW-Group looks for somebody who knows 1Password and S4HANA, in Dubai."})
+    r = tab.call("POST", "/extract-job", json={"text": "BMW-Group looks for somebody who knows 1Password and S4HANA, on a campus of 45000 sqm in Dubai."})
     tab.call("POST", "/extract-job", json={"text": "Umber Works looks for somebody who likes data. Your verification code is KTAREM."})
     post, coded = asked_with(w, key)[before:]
-    assert not [k for k in ("BMW-Group", "1Password", "S4HANA") if k not in post]
+    assert not [k for k in ("BMW-Group", "1Password", "S4HANA", "45000") if k not in post]
     assert "likes data" in coded and "KTAREM" not in coded
     fields = r.json()["fields"]
     assert fields["role"] == "Data Analyst" and not fields["company"], fields
