@@ -200,7 +200,7 @@ def test_a_dry_run_plans_every_new_write_and_makes_none():
     orphan = stored("m2", "t2") | {"needs_review": True}
     draft = {"id": 2, "type": "new_application", "app_code": None, "gmail_message_id": None, "status": "open",
              "payload": {"source_message_id": "m1"}, "resolved_at": None}
-    store = DryRunStore(database(ReadOnlyDB, [mail, orphan], [item, draft]), replay=False, assume_cleaned=False)
+    store = DryRunStore(database(ReadOnlyDB, [mail, orphan], [item, draft]), replay=False)
     store.fetch_apps()
     new = store.insert_app({"company": "Brine", "role": "AI Engineer"})
     assert new["app_code"] == "NEW-1" and store.update_app("NEW-1", {"location": "Dubai"}, new["updated_at"])["location"] == "Dubai"
@@ -385,7 +385,7 @@ def test_a_persons_reply_on_the_first_thread_is_asked_while_the_question_is_open
 
 def test_the_preview_proposes_no_status_while_the_question_is_open():
     db = MemDB(applied_again())
-    store = DryRunStore(db.mine, replay=True, assume_cleaned=False)
+    store = DryRunStore(db.mine, replay=True)
     source = Recording(Mailbox([the_second(), oracle("Quill Harbor", ROLE, None, "m", "rejection", at="2026-12-08T12:00:00Z")]))
     list(sync.run_sync(store, source, own_address="me@example.com", now=NOW))
     said: list[str] = []

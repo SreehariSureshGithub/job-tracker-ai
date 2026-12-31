@@ -4,27 +4,24 @@ Reads the owner's applications and sync state from Supabase and his mail from Gm
 pipeline, and records the writes it would make instead of making them. The Supabase client it holds can only select, and the AI is
 never called.
 
-    cd backend && python -m scripts.sync_dry_run [--replay] [--assume-cleaned] [--mail-dir FOLDER [--include-holdout]]
+    cd backend && python -m scripts.sync_dry_run [--replay] [--mail-dir FOLDER [--include-holdout]]
 
 --replay          ignore the emails already stored and the last-sync cursor: replay the whole mailbox from the
                   first-run start date, as a fresh database would see it (shows what the CURRENT rules would do), and
                   print the repair preview: what the mail says is wrong in the tracker (scripts/repair_preview.py).
 --mail-dir        read the mail from an export (scripts/export_mail.py) instead of Gmail: no Gmail call at all.
 --include-holdout also read the export's holdout folder. It is kept for the final test.
---assume-cleaned  pretend the 19 wrongly appended thread IDs (scripts/cleanup_bad_thread_links.py) are already
-                  removed, so a replay is not distorted by them. (No effect once the cleanup has been applied.)
 """
 import sys
 from collections import Counter
 
-from app import emails_repo, gmail, people, sync, zone
+from app import emails_repo, gmail, people, sync, unsure, zone
 from app.config import get_settings
 from app.db import owner_db
 from app.folder_source import FolderSource
 from app.followups import follow_ups
 from app.matcher import split_from
 from scripts import repair_preview
-from scripts.cleanup_bad_thread_links import BAD_LINKS
 
 
 class ReadOnly:
@@ -89,9 +86,9 @@ def _own_address(opened: dict) -> str | None:
 
 
 class DryRunStore(sync.SupabaseStore):
-    def __init__(self, client, *, replay: bool, assume_cleaned: bool):
+    def __init__(self, client, *, replay: bool, asks: bool = False):
         super().__init__(ReadOnly(client))  # a write that is not overridden below cannot reach the database
-        self.replay, self.assume_cleaned = replay, assume_cleaned
+        self.replay, self.asks = replay, asks  # asks: is there a question about mail nobody could read? (unsure.asks)
         self.corrected: dict[str, dict] = {}  # {app_code: {column: value}} the repair preview applies to its copy
         self._forget()
 
@@ -113,7 +110,7 @@ class DryRunStore(sync.SupabaseStore):
         Returns the run's warnings."""
         self.corrected = corrected
         self._forget()
-        return [e for e in sync.run_sync(self, Replayed(opened), own_address=_own_address(opened))
+        return [e for e in sync.run_sync(self, Replayed(opened), own_address=_own_address(opened), asks=self.asks)
                 if e["type"] in ("warning", "error")]
 
     def schema_ready(self):  # a preview does not need the column
@@ -249,10 +246,6 @@ class DryRunStore(sync.SupabaseStore):
 
     def fetch_apps(self):
         apps = super().fetch_apps()
-        if self.assume_cleaned:
-            for a in apps:
-                bad = set(BAD_LINKS.get(a["app_code"], []))
-                a["gmail_thread_ids"] = [t for t in a["gmail_thread_ids"] if t not in bad]
         apps = [{**a, **self.corrected.get(a["app_code"], {})} for a in apps]
         self.apps = apps
         self.orig_apps = {a["app_code"]: dict(a) for a in apps}
@@ -294,12 +287,13 @@ def main() -> int:
     replay = "--replay" in sys.argv
     s = get_settings()
     client = ReadOnly(owner_db())
-    zone.use(people.owner().time_zone)  # the replay's dates are the owner's
+    owner = people.owner()
+    zone.use(owner.time_zone)  # the replay's dates are the owner's
     source, own = _source(client, s)
     source = Recording(source)
-    store = DryRunStore(client, replay=replay, assume_cleaned="--assume-cleaned" in sys.argv)
+    store = DryRunStore(client, replay=replay, asks=unsure.asks(s, owner))
     summary = None
-    for ev in sync.run_sync(store, source, own_address=own):
+    for ev in sync.run_sync(store, source, own_address=own, asks=store.asks):
         if ev["type"] in ("start", "listed", "warning", "error"):
             print(ev)
         if ev["type"] == "done":
