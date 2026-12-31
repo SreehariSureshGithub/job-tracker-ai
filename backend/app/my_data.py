@@ -28,13 +28,14 @@ applications.csv    your applications, for a spreadsheet
 applications.json   the same with every field
 history.json        what changed on them, when, and whether you or the app did it
 mails.json          every mail the app keeps something of: sender, subject, date, a short summary. Never the full text.
-                    Of sent mail that has nothing to do with an application: only that you sent it, and when.
+                    Of sent mail that has nothing to do with an application: only your address, when, and whether it
+                    was forwarded.
 questions.json      what the app asked you in Needs review, open and answered
 settings.json       your account, your Gmail connection, and how often Gemini was used for you
 
 Not in here: the stored Gmail permission and a Gemini key, if you gave one. Both are secrets, and both stay encrypted.
-Also not in here, because they hold nothing new: the number Google gives your account, the list of what happened while
-you were away, the weekly sentence, and which notifications you have read.
+Also not in here: the number Google gives your account, the records of your sign-ins, the list of what happened while you
+were away, the weekly sentence, and which notifications you have read.
 In the CSV file, a cell that starts with = + - or @ has an apostrophe in front, so that no spreadsheet runs it.
 """
 

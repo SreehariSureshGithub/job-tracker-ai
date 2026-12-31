@@ -31,7 +31,11 @@ def _withdraw(person: people.Person) -> bool | None:
 def delete(person: people.Person) -> bool | None:
     """Delete this person. Returns what became of the Gmail permission, as in _withdraw."""
     with people.changing(person.id):
-        now = people.get(person.id)  # as they are now: the owner may have blocked them a moment ago
+        try:
+            now = people.get(person.id)  # as they are now: the owner may have blocked them a moment ago
+        except Exception as e:  # noqa: BLE001 - only the type and location are logged
+            logs.failure("deleting a person", e)
+            raise NotDeleted from e
         return _delete(now) if now else None
 
 

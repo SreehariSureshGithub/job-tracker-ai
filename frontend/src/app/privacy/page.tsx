@@ -14,7 +14,7 @@ const SECTIONS: { title: string; points: string[] }[] = [
       "Only if you connect Gmail: your mail, with permission to read only. The app cannot send, change or delete anything in your mailbox.",
       "It looks at received and sent mail from the day you choose for the import, and at new mail after that. If you choose no day, it starts two weeks back, or at your oldest application. Drafts, spam and trash are left out.",
       "Of every mail in that time it looks at the sender, the recipients, the subject, the date, Gmail’s labels, its check of the sender and its short preview line.",
-      "It opens the text of received mail that may be about a job: it reads like it, or it comes from a job site, from a contact or a company in your list, or in a conversation that is linked to an application. Private mail from such a person or company is opened too. It also opens all mail you sent, because an application can be among it.",
+      "It opens the text of received mail that may be about a job: it reads like it, or it comes from a job site, from a contact or a company in your list, or in a conversation that is linked to an application. Private mail from such a person or company is opened too. It also opens all mail you sent, because an application can be among it, and all notices that a mail could not be delivered.",
       "Of attachments it sees the file names, for example to recognise a CV. It does not open them and does not store the names.",
       "If you give it the link of a job post, it opens that page.",
     ],
@@ -24,7 +24,7 @@ const SECTIONS: { title: string; points: string[] }[] = [
     points: [
       "Your applications, their history, your notes and your settings.",
       "Of received mail whose text it opened, or whose subject shows that it is only a job alert or an advert, also when it turns out not to be about a job: sender, subject, date, Gmail’s numbers for the mail and its conversation, what kind of mail it is, and a short summary. The summary can quote a sentence or two, so a very short mail can be in it whole.",
-      "Of mail you sent that belongs to an application, or looks like one (for example because a CV is attached): the same. Of your other sent mail: only your own name and address, the date, Gmail’s numbers, and whether it was forwarded.",
+      "Of mail you sent that belongs to an application, or looks like one (for example because a CV is attached): the same. Of a notice that a mail could not be delivered, also a private one: the same as of received mail, which can name the address it was for. Of your other sent mail: only your own name and address, the date, Gmail’s numbers, and whether it was forwarded.",
       "Questions it needs you to answer, with what it read in the mail (for example company, role, place, dates, addresses you wrote to).",
       "When you were invited, joined and last signed in, and a record of each sign-in without the name of the device. It stops working after 30 days at the latest and is deleted at a later sign-in, or with your account.",
       "When Gemini was used for you and for which mail (by Gmail’s number), without any text of the mail.",
@@ -47,7 +47,7 @@ const SECTIONS: { title: string; points: string[] }[] = [
     points: [
       "Other people who use the app cannot see your data. In the app, the person who runs it sees only your address, whether you are invited, active or blocked, and when you were invited, joined and last signed in.",
       "But be aware: the person who runs the app has access to the database. They could technically see everything listed under “What it stores”. They also connect other tools to it, which can include AI assistants of other companies.",
-      "They also hold the secret that opens the encrypted parts. With it they could technically use your Gmail permission to read your whole mailbox, and use your Gemini key. The app has no function for that, but you have to trust them. Disconnect Gmail or remove the key, and there is nothing left to use.",
+      "They also hold the secret that opens the encrypted parts. With it they could technically use your Gmail permission to read your whole mailbox, and use your Gemini key. The app has no function for that, but you have to trust them. Disconnecting Gmail takes the permission away once Google confirms it. A key that you remove here still exists at Google, and a backup can still hold it: to be sure, delete it on Google’s page too.",
       "Backups of the database hold your data too. They are on the computer of the person who runs the app and at Supabase, and can keep your data after you delete your account, until the backup itself is deleted.",
       "The app runs on services that hold or pass on data for it: Supabase (database), Render (server), Vercel (website) and Google. They keep technical records of requests, which can include your network address and your e-mail address. Your browser loads your picture from Google. The app’s own error records hold no mail and no names.",
     ],
