@@ -55,6 +55,21 @@ _START = r"(?<![A-Za-z\u00c0-\u024f\u0370-\u052f])"
 SURE = re.compile(rf"{_START}(?:{_SURE})", re.I)
 LIKELY = re.compile(rf"{_START}(?:{_SURE}|{_LIKELY})", re.I)
 
+# What stands between such a word and its code: "lautet", "est", "to", ":", or nothing at all
+_SAYS = re.compile(
+    r"(?:[:\uff1a=\u2192]|(?<![^\W\d_])(?:is|ist|lautet|est|es|é|è|este|to|jest|är|er|je|на|это|är|is nu|adalah|ialah|là|είναι|هو|هي|است|ہے|है|היא|הוא|ni)"
+    r"|は|が|为|為|是|는|은|คือ)[\s\"'\u201c\u201e\u00ab(*]*$", re.I)
+
+
+def introduces(between: str) -> bool:
+    """Is what stands right behind this the code? `between`: from the word for a code up to the token."""
+    return not re.search(r"[!?;\n\u3002\u0964]|\.\s|\d", between) and bool(not re.search(r"\w", between) or _SAYS.search(between))
+
+
+def ends_there(text: str, end: int) -> bool:
+    return not re.match(r"[\s\"')*]*\w", text[end : end + 20])
+
+
 # A number beside letters of any alphabet: Chinese and Japanese put no space around it.
 NUMBER = re.compile(
     r"(?<![A-Za-z\d.,+#/$€£-])(?<!\d )(?:\d{3}[ -]\d{3}|\d{2}(?:[ -]\d{2}){1,3}|\d{4,8}|(?:\d[ \t\n]+){3,7}\d)"

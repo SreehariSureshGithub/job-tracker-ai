@@ -18,7 +18,8 @@ _SPACED = re.compile(  # "482 913", "482 - 913", "66 20 18", "4 8 2 9 1 3" also 
 _NUMBER = re.compile(rf"{_FREE}(?<!\d[.,:/-])(?<![A-Za-z]-)\d+(?:[-\u2013./:,]\d+)*(?![A-Za-z\d])")
 _MIXED = re.compile(rf"{_FREE}(?<![A-Za-z\d]-)(?=[A-Za-z-]*\d)(?=[\d-]*[A-Za-z])[A-Za-z\d]+(?:-[A-Za-z\d]+)*(?![A-Za-z\d])")
 
-_CAPITALS = re.compile(rf"{_FREE}(?=[A-Z-]{{5}})[A-Z]{{2,10}}(?:-[A-Z]{{2,10}}){{0,3}}(?![A-Za-z\d])")
+_CAPITALS = re.compile(rf"{_FREE}(?<!-)[A-Z]{{4,10}}(?:-[A-Z]{{2,10}}){{0,3}}(?![A-Za-z\d-])")
+_AN_HOUR = re.compile(r"[\s,]{0,3}(?:(?:at|um|à|a las|alle|om|o|kl\.?)\s)?\d{1,2}[:.h]\d\d")
 _YEAR = r"(?:19|20)\d\d"
 _YEARS = re.compile(rf"{_YEAR}(?:[-\u2013/](?:{_YEAR}|\d\d))?")
 _DATE = re.compile(r"(\d{4})[-./](\d{1,2})(?:[-./](\d{1,2}))?|(\d{1,2})[-./](\d{1,2})(?:[-./](?:\d{4}|\d{2}))?|(\d{1,2})[-./](\d{4})")
@@ -27,7 +28,7 @@ _TIMES = re.compile(rf"{_TIME}(?:[-\u2013]{_TIME})?")
 _CURRENCY = (r"(?:[$€£¥₹₺₽₩₪]|\b(?:AED|USD|INR|SAR|EUR|GBP|CHF|PLN|TRY|BRL|QAR|KWD|OMR|BHD|EGP|JPY|CNY|KRW|SEK|NOK|DKK|Rs|"
              r"euros?|dollars?|lpa|zł|TL|درهم|ريال|руб|元|円)(?![A-Za-z]))")
 _PAID_BEFORE = re.compile(rf"(?:{_CURRENCY}|\b(?:salary|ctc|gehalt|salaire|salario|sal[áa]rio|stipendio|maaş))\W{{0,3}}(?:(?:is|of|von|de)\s)?"
-                          rf"(?:[\d.,]{{1,12}}\s?(?:-|\u2013|to|bis|à|a)\s?)?$", re.I)
+                          rf"(?:[\d., \u00a0]{{1,12}}(?:-|\u2013|to|bis|à|a)\s?)?$", re.I)
 _PAID_AFTER = re.compile(rf"\s?(?:k\b)?\s?(?:(?:-|\u2013|to|bis|à|a)\s?[\d., \u00a0]{{1,12}}\s?)?{_CURRENCY}", re.I)
 _JOB_BEFORE = re.compile(  # "Job ID", "Requisition number:", "Stellen-ID", "Réf."; never a bare "#", and not "reference code"
     r"\b(?:job|req|requisition|vacancy|posting|ref|reference|stellen?|referenz|kennziffer|réf|référence|offre|referencia|referência|"
@@ -35,6 +36,8 @@ _JOB_BEFORE = re.compile(  # "Job ID", "Requisition number:", "Stellen-ID", "Ré
     r"\.?\s*[:#-]?\s*$", re.I)
 _JOB_NUMBER = re.compile(r"(?:JR|REQ|REF|JOB)-?\d{4,}(?:-\d+)?", re.I)
 _MEASURE = re.compile(r"\d{1,3}(?:st|nd|rd|th|am|pm|h|hrs?|hours?|mins?|minutes?|days?|years?|yrs?|k|km|kg|gb|mb|tb|x|lpa|[+])|\d{1,2}h\d{2}", re.I)
+_STANDARD = re.compile(r"(?:ISO|IEC|SOC|PCI|RFC|CSC|SAP)-?\d{1,5}[A-Z]?|S?4HANA|[A-Z]{2}-\d{3}")  # "ISO27001", "AZ-900"
+_ALTERNATING = re.compile(r"(?:[A-Za-z]\d){2,}|(?:\d[A-Za-z]){2,}")  # "A7K9"
 _NAMED = re.compile(r"[A-Za-z]?[a-z]{3,}(?:\d{1,2}|365|20\d\d)")  # "Office365", "Windows11"
 
 
@@ -60,16 +63,18 @@ _ENGLISH = re.compile(r"\b(?:(?:verification|security|one[- ]time|log[- ]?in|sig
 
 
 def _announced(m: "re.Match[str]") -> bool:
-    """Right behind a word for such a code nothing is taken for a year, a day or an hour."""
+    """Right behind a word for such a code ("... lautet 2031") nothing is taken for a year, a day or a name."""
     behind = [w.end() for words in (code_words.SURE, _ENGLISH) for w in words.finditer(m.string, max(0, m.start() - 80), m.start())]
-    return bool(behind) and not re.search(r"[!?;\n]|\.\s", m.string[max(behind) : m.start()])
+    if not behind or not code_words.introduces(between := m.string[max(behind) : m.start()]):
+        return False
+    return bool(re.search(r"\w|:", between)) or code_words.ends_there(m.string, m.end())
 
 
 def _number(m: "re.Match[str]") -> str:
     text = m.group()
     if sum(c.isdigit() for c in text) < 4:
         return text
-    if _announced(m):
+    if _announced(m) and not (_is_date(_DATE.fullmatch(text)) and _AN_HOUR.match(m.string, m.end())):
         return CODE_MASK
     if _YEARS.fullmatch(text) or _TIMES.fullmatch(text) or _is_date(_DATE.fullmatch(text)):
         return text
@@ -80,23 +85,30 @@ def _spaced(m: "re.Match[str]") -> str:
     text = m.group()
     if not 4 <= sum(c.isdigit() for c in text) <= 12 or _known(m):
         return text
-    if not _announced(m) and re.search(r"[-\u2010-\u2015]", text) and _is_date(_DATE.fullmatch(re.sub(r"\D+", "-", text))):
-        return text  # "12 - 14 March", "11-12-2026"
+    if not _announced(m) and re.search(r"[-\u2010-\u2015]", text):
+        parts = [int(p) for p in re.findall(r"\d+", text)]
+        days = len(parts) == 2 and parts[0] < parts[1] and (parts[1] <= 31 or not parts[0] % 10 and not parts[1] % 10)
+        if days or _is_date(_DATE.fullmatch(re.sub(r"\D+", "-", text))):
+            return text  # "15 - 16 January", "100 - 200 people", "11-12-2026"
     return CODE_MASK
 
 
 def _mixed(m: "re.Match[str]") -> str:
     text = m.group()
-    if sum(c.isalnum() for c in text) < (4 if re.search(r"\d.*\d", text) else 5):
+    if sum(c.isalnum() for c in text) < 4 or _known(m) or _is_date(_DATE.fullmatch(text.split("T")[0])) or any(
+            kept.fullmatch(text) for kept in (_MEASURE, _NAMED, _JOB_NUMBER, _STANDARD)):
         return text
-    if _MEASURE.fullmatch(text) or _NAMED.fullmatch(text) or _JOB_NUMBER.fullmatch(text) or _known(m):
+    if _announced(m) or _ALTERNATING.fullmatch(text):
+        return CODE_MASK
+    if len(re.findall(r"\d", text)) == 1 and re.search(r"[a-z]{2}", text):  # "1Password", "B2B-Sales", "3D-Designer"
         return text
-    return CODE_MASK
+    return CODE_MASK if sum(c.isalnum() for c in text) >= 5 else text
 
 
 def _capitals(m: "re.Match[str]") -> str:
-    """"KTQRWM": capitals nobody can read out are no word. "KTAREM" passes, unless a word for a code stands before it."""
-    return CODE_MASK if not re.search(r"[AEIOUY]", m.group()) or (_announced(m) and not m.string.isupper()) else m.group()
+    """"KTQRWM" and "XKTQ-MBRW": capitals nobody can read out are no word. "KTAREM" only behind a word for a code."""
+    unreadable = re.fullmatch(r"[^\W\d_AEIOUY]{6,}|(?=.{9})[^\W\d_AEIOUY]+(?:-[^\W\d_AEIOUY]+)+", m.group())
+    return CODE_MASK if unreadable or (_announced(m) and not m.string.isupper()) else m.group()
 
 
 def _plain(c: str) -> str:
