@@ -1,9 +1,12 @@
 """The dry run writes nothing, and its repair preview proposes what the mail and the tracker disagree on."""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
 import pytest
 
-from app import sync
-from phase1_support import FIX, NOW, MemDB, Mailbox, fixture_msg, msg, stated, substitute, tracked
-from scripts import repair_preview
+from app import sync, zone
+from phase1_support import FIX, NOW, MemDB, Mailbox, fixture_msg, msg, sent_msg, stated, substitute, tracked
+from scripts import repair_preview, sync_dry_run
 from scripts.sync_dry_run import DryRunStore, ReadOnly, Recording
 
 # What a store may ask. Everything else SupabaseStore can do writes, and the dry run has to replace it.
@@ -143,3 +146,20 @@ def test_a_second_opening_stored_on_the_first_is_proposed_to_move():
     text = "\n".join(said)
     assert "NEW-1" in section(text, "APPLICATIONS TO CREATE") and "-> NEW-1" in section(text, "LINKS TO MOVE OR REMOVE")
     assert db.writes == 0
+
+
+def test_the_whole_script_with_an_application_found_in_sent_mail(monkeypatch, capsys):
+    """It prints what it would ask about a mail in which somebody applied, and ends well."""
+    db = MemDB([])
+    before = db.dump()
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()  # the script has no clock of its own
+    box = Mailbox([sent_msg("s1", "hr@umberworks.example", "My application", at=yesterday)])
+    monkeypatch.setattr(sync_dry_run, "_source", lambda client, settings: (box, "me@example.com"))
+    monkeypatch.setattr(sync_dry_run, "owner_db", lambda: db.mine)
+    monkeypatch.setattr(sync_dry_run.people, "owner", lambda: SimpleNamespace(time_zone="Asia/Dubai"))
+    monkeypatch.setattr(sync_dry_run.sys, "argv", ["sync_dry_run"])
+    with zone.using("Asia/Dubai"):  # what it sets ends with this test
+        assert sync_dry_run.main() == 0
+    said = capsys.readouterr().out
+    assert "NEW-APPLICATION DRAFTS FROM SENT MAIL: 1" in said and "subject: My application" in said
+    assert "Alex_Morgan_CV.pdf" not in said and db.dump() == before and db.writes == 0

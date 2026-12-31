@@ -139,6 +139,7 @@ def test_a_long_text_without_spaces_is_cut_and_not_lost(length):
     text = ("応募ありがとうございます。" * length)[:length]
     assert cut(text, 1000) == text[:1000] and cut(text[:900], 1000) == text[:900]
     assert build_prompt(from_header=None, subject=text, body=text, names=[]).count("応募ありがとうございます") > 50
+    assert cut("Hi " + text, 1000) == "Hi " + text[:997], "one early space does not cost the rest"
     words = "word " * length
     assert cut(words, 1001).split() == ["word"] * 200, "only whole words"
 
@@ -466,6 +467,27 @@ def test_attached_without_a_name_and_a_text_with_one():
     assert gmail.message_body({"payload": _multi(_multi(named, kind="alternative"))}).text.strip() == "The named text."
     for order in ((named, text), (text, named)):
         assert gmail.message_body({"payload": _multi(_multi(*order, kind="alternative"))}).text.strip() == "The real text."
+
+
+@pytest.mark.parametrize("mime", ["text/plain", "text/html"])
+def test_a_text_with_a_file_name_counts_when_the_mail_shows_it(mime):
+    """Beside its pictures (multipart/related) or marked "inline". Never what is marked as attached, and never when the mail has another text."""
+    def named(*headers, text="The named text."):
+        return _part(mime, text, "body.txt", headers)
+
+    def read(payload):
+        got = gmail.message_body({"payload": payload})
+        return f"{got.text or ''}{got.html or ''}"
+
+    inline, picture = ("Content-Disposition", ' Inline; filename="body.txt"'), _part("image/png", "x", "logo.png", [inline_sign := ("Content-Disposition", "inline")])
+    for shown in (_multi(named(), picture, kind="related"), _multi(named(), kind="alternative"), _multi(named(inline)), _multi(named(inline_sign), picture), named(inline),
+                  _multi(_multi(named(), picture, kind="related"), _part("application/pdf", "x", "cv.pdf"))):
+        assert read(shown) == "The named text.", shown
+        assert read(_multi(shown, _part(mime, "The real text."))) == read(_multi(_part(mime, "The real text."), shown)) == "The real text."
+    attached = ("Content-Disposition", 'attachment; filename="body.txt"')
+    for kind in ("mixed", "related", "alternative"):
+        assert not read(_multi(named(attached, text="Quillfeather."), kind=kind)), kind
+    assert not read(_multi(named(text="Quillfeather."), picture)), "a file beside other files"
 
 
 def test_a_subject_is_cut():

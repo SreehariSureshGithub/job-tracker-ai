@@ -10,6 +10,7 @@ import pytest
 
 from accounts_support import ANA, letter, w  # noqa: F401
 from app.mail_text import mask_codes
+from app.number_mask import mask_numbers
 from app.prompting import build_prompt, email_part
 from joining_support import asked_with, gemini_key, newcomer, sync, use_ai
 
@@ -249,6 +250,50 @@ def test_what_looks_split_and_is_no_code_stays(what):
     text, kept = ALSO_STAYS[what]
     for out in (sent("Hello", text), sent(text, "Hello.")):
         assert not [k for k in kept if k not in out], out
+
+
+# A code of letters looks like a name. The words around it say what it is, wherever they stand.
+GERMAN = {
+    "a line of its own": "Ihr Bestätigungscode\n\nKTAREM\n",
+    "a line of its own, more below": "Guten Tag,\n\nIhr Bestätigungscode:\n\nKTAREM\n\nMit freundlichen Grüßen\nUmber Works\n",
+    "a duration in brackets": "Ihr Bestätigungscode (10 Minuten gültig): KTAREM",
+    "a duration between commas": "Ihr Bestätigungscode, gültig 10 Minuten, lautet KTAREM",
+    "now": "Ihr Bestätigungscode ist nun KTAREM.",
+    "what it is for": "Ihr Bestätigungscode zum Login \u2013 KTAREM",
+    "before the word": "KTAREM ist Ihr Bestätigungscode.",
+}
+ENGLISH = {
+    "a line of its own": "Your verification code is below.\n\nKTAREM\n",
+    "a line of its own, right below": "Your verification code\n\nKTAREM\n",
+    "a duration in brackets": "Your verification code (valid for 10 minutes): KTAREM",
+    "before the word": "KTAREM is your verification code.",
+    "used as": "Use KTAREM as your one-time password.",
+}
+
+
+@pytest.mark.parametrize("how", GERMAN)
+def test_letters_the_german_words_around_them_call_a_code(how):
+    assert "KTAREM" not in mask_codes(GERMAN[how]), "what we keep"
+    assert "KTAREM" not in sent("Hello", GERMAN[how]), "what Gemini is told"
+
+
+@pytest.mark.parametrize("how", ENGLISH)
+def test_letters_the_english_words_around_them_call_a_code(how):
+    assert "KTAREM" not in sent("Hello", ENGLISH[how])
+
+
+@pytest.mark.parametrize("line", [GERMAN["before the word"], ENGLISH["before the word"], GERMAN["a duration in brackets"], ENGLISH["used as"]])
+def test_such_a_code_in_a_subject(line):
+    assert "KTAREM" not in sent(line, "Hello.")
+
+
+def test_the_name_of_who_writes_is_no_code():
+    for company in ("SIEMENS - Ihr Bestätigungscode", "SIEMENS - Ihr Bestätigungscode lautet 481926"):
+        assert "SIEMENS" in mask_codes(company) and "SIEMENS" in sent("Hello", company) and "SIEMENS" in sent(company, "Hello."), company
+    signed = "Enter your verification code in the app.\n\nKind regards\nGLOBEX\n"
+    assert "GLOBEX" in mask_numbers(signed) and "GLOBEX" in mask_codes(signed)
+    signed = "Geben Sie Ihren Bestätigungscode in der App ein.\n\nMit freundlichen Grüßen\nGLOBEX\n"
+    assert "GLOBEX" in mask_numbers(signed) and "GLOBEX" in mask_codes(signed)
 
 
 # ---- what must stay --------------------------------------------------------------------------------------------------
