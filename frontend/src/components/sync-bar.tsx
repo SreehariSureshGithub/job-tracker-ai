@@ -126,8 +126,8 @@ export function SyncNotice() {
       message = "Gemini could not read everything this time. What is left is in Needs review.";
     }
   } else if (!s.syncing && member && s.aiWaiting > 0) {
-    tone = "info"; // nothing is wrong
-    message = memberAiText(s.aiWaiting);
+    tone = "info"; // nothing is wrong; and with a key of their own the count is 0
+    message = memberAiText(s.aiWaiting, false);
   } else if (!s.syncing && s.lastSummary) message = aiNote(s.lastSummary);
   // on phones the header has no room for progress text, so show it here while syncing
   let progress: string | null = null;

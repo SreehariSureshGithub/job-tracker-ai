@@ -175,7 +175,7 @@ export type SyncStatus = {
 /** An import stays open (`finished_at` null) until a sync has gone through to its end. */
 export type ImportRun = { since: string; chosen_at: string; finished_at: string | null };
 
-export type WelcomeStep = "about" | "gmail" | "import" | "key" | "done";
+export type WelcomeStep = "about" | "gmail" | "import" | "done";
 
 /** GET and POST /welcome. */
 export type Welcome = {
@@ -197,6 +197,8 @@ export type AiKey = {
   message: string | null;
   key_page: string;
   consent: { version: string; points: string[]; billing: string };
+  /** the pop-up that offers to add a key is still to be shown; absent on an older backend */
+  offer?: boolean;
 };
 
 export type SyncGmail = {

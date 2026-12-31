@@ -141,15 +141,18 @@ Nobody can see, change or guess at another person's data; in doubt the backend r
   row-level-security policies.
 
 ### Joining and privacy
-- **Welcome steps** for an invited person: what the app does, Gmail, a first import (30, 60 or 90 days, or a date), a
-  Gemini key (optional), what was found. Each can be skipped and done later in Settings. An import that was cut short
-  goes on with the next sync, and mail that is stored already is skipped, so nothing is added twice.
+- **Welcome steps** for an invited person: what the app does, Gmail, a first import (30, 60 or 90 days, or a date), what
+  was found. Each can be skipped and done later in Settings. An import that was cut short goes on with the next sync, and
+  mail that is stored already is skipped, so nothing is added twice.
+- **A Gemini key is offered once,** in a pop-up when the person first reaches the app after those steps. Closing it, or
+  saving a key, is remembered on the server, so it does not come back on another device. Settings, AI usage has the same
+  form at any time, and shows the calls made with that key.
 - **Complete without AI:** mail the rules cannot read for sure becomes a question in Needs review, "We could not read
   this for sure", with six answers. A key added later reads only mail whose question is still open. The owner is asked in
   the same way while the server has no `GEMINI_API_KEY`.
 - **Which Gemini key:** one from a Google project with billing switched on, because Google's terms do not allow personal
-  information on the free service, and only for people who are 18 or older. Without such a key, skip this step: the app
-  works without it. The form has a tick for it, which the server checks and stores. The same goes for `GEMINI_API_KEY`.
+  information on the free service, and only for people who are 18 or older. Without such a key the app works
+  too. The form has a tick for it, which the server checks and stores. The same goes for `GEMINI_API_KEY`.
 - **Own Gemini key:** agreed to, tried with one small call without personal data, stored encrypted and bound to its
   owner: a row copied to another person cannot be opened. It is read again before every call, so removing it counts at
   once, and it is in no log, error, answer, download or backup.

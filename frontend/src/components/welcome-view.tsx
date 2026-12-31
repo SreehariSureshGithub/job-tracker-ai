@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 
 import { useUser } from "@/components/auth-gate";
-import { GeminiKeyCard } from "@/components/gemini-key-card";
 import { ImportCard } from "@/components/import-card";
 import { PrivacyLink } from "@/components/privacy-link";
 import { noticeText } from "@/components/settings-view";
@@ -20,7 +19,6 @@ const STEPS: { id: WelcomeStep; title: string }[] = [
   { id: "about", title: "Welcome to ApplTrack" },
   { id: "gmail", title: "Connect Gmail" },
   { id: "import", title: "Bring in your recent mail" },
-  { id: "key", title: "Add a Gemini key (optional)" },
   { id: "done", title: "You are ready" },
 ];
 
@@ -114,7 +112,7 @@ function Import({ info, go, busy }: { info: Welcome; go: Move; busy: boolean }) 
           <Button disabled={busy} focusableWhenDisabled onClick={() => go("gmail")}>
             Back to Connect Gmail
           </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => go("key")}>
+          <Button variant="ghost" disabled={busy} onClick={() => go("done")}>
             Skip
           </Button>
         </Actions>
@@ -128,38 +126,14 @@ function Import({ info, go, busy }: { info: Welcome; go: Move; busy: boolean }) 
       {importRun === undefined ? <Skeleton className="h-40 w-full" /> : <ImportCard limits={info.import_limits} />}
       <Actions>
         {finished ? (
-          <Button disabled={busy} focusableWhenDisabled onClick={() => go("key")}>
+          <Button disabled={busy} focusableWhenDisabled onClick={() => go("done")}>
             Continue
           </Button>
         ) : (
-          <Button variant="ghost" disabled={busy} onClick={() => go("key")}>
+          <Button variant="ghost" disabled={busy} onClick={() => go("done")}>
             {syncing ? "Skip: the import goes on" : "Skip"}
           </Button>
         )}
-      </Actions>
-    </>
-  );
-}
-
-function Key({ go, busy }: { go: Move; busy: boolean }) {
-  return (
-    <>
-      <p>
-        With a Gemini key of your own, Google&apos;s Gemini can read mail that ApplTrack cannot read for sure. Without one, that mail is
-        shown to you and you say what it is.
-      </p>
-      <p>
-        Use a key from a Google project with billing switched on: Google&apos;s terms do not allow personal information on the free
-        service. You must be 18 or older. Without such a key, skip this step. The app works without it.
-      </p>
-      <GeminiKeyCard />
-      <Actions>
-        <Button variant="outline" disabled={busy} focusableWhenDisabled onClick={() => go("done")}>
-          Continue
-        </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => go("done")}>
-          Skip
-        </Button>
       </Actions>
     </>
   );
@@ -196,7 +170,7 @@ function Done({ info, leave, busy }: { info: Welcome; leave: (to: "/" | "/review
 }
 
 /**
- * The five steps for a newly invited person. Where they are is kept on the server, so a closed tab, and the way to Google
+ * The four steps for a newly invited person. Where they are is kept on the server, so a closed tab, and the way to Google
  * and back, come to the same step.
  */
 export function WelcomeView() {
@@ -219,7 +193,8 @@ export function WelcomeView() {
 
   const take = useCallback((w: Welcome) => {
     if (!w.show) return leavePage("/");
-    setInfo(w);
+    // an older backend can still have kept the step for a Gemini key, which is over
+    setInfo((w.step as string) === "key" ? { ...w, step: "done" } : w);
     setError(null);
   }, []);
 
@@ -288,7 +263,7 @@ export function WelcomeView() {
           Finish later
         </Button>
       </div>
-      <ol aria-label="Steps" className="grid grid-cols-5 gap-1.5">
+      <ol aria-label="Steps" className="grid grid-cols-4 gap-1.5">
         {STEPS.map((s, i) => (
           <li key={s.id} aria-current={i === at ? "step" : undefined} className={cn("h-1.5 rounded-full", i <= at ? "bg-primary" : "bg-muted")}>
             <span className="sr-only">{s.title}</span>
@@ -317,7 +292,6 @@ export function WelcomeView() {
             {step === "about" && <About {...props} />}
             {step === "gmail" && <Gmail info={info} notice={notice} {...props} />}
             {step === "import" && <Import info={info} {...props} />}
-            {step === "key" && <Key {...props} />}
             {step === "done" && <Done info={info} leave={(to) => void leave(to)} busy={busy} />}
           </>
         )}

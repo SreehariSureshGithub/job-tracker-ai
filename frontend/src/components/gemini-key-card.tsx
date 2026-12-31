@@ -12,11 +12,12 @@ import { dayKey, formatDate } from "@/lib/format";
 import type { AiKey } from "@/lib/types";
 
 /**
- * The person's own Gemini key, in the welcome steps and in Settings. The key lives in one field until it is sent, and
- * that field is emptied after every try: it is never stored, logged, shown again or put in a message.
+ * The person's own Gemini key, in the pop-up that offers it and in Settings. The key lives in one field until it is sent,
+ * and that field is emptied after every try: it is never stored, logged, shown again or put in a message.
+ * `start`: what the server said already, so it is not asked again. `onInfo` (a stable function) hears every later answer.
  */
-export function GeminiKeyCard() {
-  const [info, setInfo] = useState<AiKey | null>(null);
+export function GeminiKeyCard({ start, onInfo }: { start?: AiKey; onInfo?: (info: AiKey) => void }) {
+  const [info, setInfo] = useState<AiKey | null>(start ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
   const [key, setKey] = useState("");
@@ -28,15 +29,25 @@ export function GeminiKeyCard() {
   const field = useRef<HTMLInputElement>(null);
   const card = useRef<HTMLDivElement>(null);
 
+  const take = useCallback(
+    (k: AiKey) => {
+      setInfo(k);
+      onInfo?.(k);
+    },
+    [onInfo],
+  );
   const load = useCallback(() => {
     api<AiKey>("/ai/key")
       .then((k) => {
-        setInfo(k);
+        take(k);
         setLoadError(null);
       })
       .catch((e: Error) => setLoadError(e.message));
-  }, []);
-  useEffect(() => load(), [load]);
+  }, [take]);
+  const known = !!start;
+  useEffect(() => {
+    if (!known) load();
+  }, [known, load]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -50,7 +61,7 @@ export function GeminiKeyCard() {
     setBusy(true);
     try {
       const next = await api<AiKey>("/ai/key", { method: "POST", body: { key: value, agreed, billing, version: info.consent.version } });
-      setInfo(next);
+      take(next);
       setReplacing(false);
       setAgreed(false);
       setBilling(false);
@@ -75,7 +86,7 @@ export function GeminiKeyCard() {
     setFailure(null);
     setDone(null);
     try {
-      setInfo(await api<AiKey>("/ai/key/remove", { method: "POST" }));
+      take(await api<AiKey>("/ai/key/remove", { method: "POST" }));
       setReplacing(false);
       setDone("Your key is removed. Nothing is sent to Gemini any more.");
       requestAnimationFrame(() => field.current?.focus()); // the button that was used is gone
@@ -164,7 +175,24 @@ export function GeminiKeyCard() {
           <label className="grid gap-1.5 font-medium">
             Your Gemini key
             {/* no name: a form that is sent before the page is ready would put a named field in the address */}
-            <Input ref={field} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />
+            <Input
+              ref={field}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              // it goes in by pasting and does not come out again; browsers differ in what they block by themselves
+              onCopy={(e) => e.preventDefault()}
+              onCut={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
+              // not a password of this site: password managers are asked not to offer to keep it
+              data-1p-ignore
+              data-bwignore
+              data-lpignore="true"
+              data-form-type="other"
+              className="[&::-ms-reveal]:hidden" // Edge has a button of its own that shows the text
+            />
           </label>
           {failure && (
             <p role="alert" className="text-red-700 dark:text-red-300">

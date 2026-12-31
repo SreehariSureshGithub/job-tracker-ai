@@ -7,12 +7,14 @@ import { Mail, Palette, Sparkles, UserRound, UsersRound, X } from "lucide-react"
 import { AiUsageCard } from "@/components/ai-usage-card";
 import { useJoining, useUser } from "@/components/auth-gate";
 import { GeminiKeyCard } from "@/components/gemini-key-card";
+import { KeyOffer } from "@/components/key-offer";
 import { PeopleSection } from "@/components/people-card";
 import { SettingsContext, type SettingsSection } from "@/components/settings-context";
 import { AccountSection, AppearanceSection, GmailCard } from "@/components/settings-view";
 import { TimeZoneSection } from "@/components/time-zone-card";
 import { YourDataCard } from "@/components/your-data-card";
 import { DEMO } from "@/lib/demo";
+import type { AiKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 // `short` is the phone tab label (equal columns, icon above the label).
@@ -23,6 +25,24 @@ const SECTIONS: { id: SettingsSection; label: string; short: string; icon: React
   { id: "ai", label: "AI usage", short: "AI", icon: Sparkles },
   { id: "people", label: "People", short: "People", icon: UsersRound }, // the owner only
 ];
+
+/** A member's AI is their own key: the key first, then what was called with it. */
+function OwnAi() {
+  const [info, setInfo] = useState<AiKey | null>(null);
+  return (
+    <>
+      <section className="surface grid min-w-0 gap-3 p-4">
+        <h3 className="section-title">Your Gemini key (optional)</h3>
+        <p className="meta">
+          Only a key from a Google project with billing switched on, and only if you are 18 or older. Without one the app still works: mail
+          it cannot read for sure waits in Needs review.
+        </p>
+        <GeminiKeyCard onInfo={setInfo} />
+      </section>
+      {info && <AiUsageCard key={info.added_at ?? "none"} ownKey={info} />}
+    </>
+  );
+}
 
 function Body({ section, notice, clearNotice }: { section: SettingsSection; notice: string | null; clearNotice: () => void }) {
   const joining = useJoining();
@@ -38,18 +58,7 @@ function Body({ section, notice, clearNotice }: { section: SettingsSection; noti
   if (section === "appearance") return <AppearanceSection />;
   if (section === "gmail") return <GmailCard notice={notice} clearNotice={clearNotice} />;
   if (section === "people") return <PeopleSection />;
-  // a member's AI is their own key; the usage numbers are the server key's, which only the owner uses
-  if (joining && member)
-    return (
-      <section className="surface grid min-w-0 gap-3 p-4">
-        <h3 className="section-title">Your Gemini key (optional)</h3>
-        <p className="meta">
-          Only a key from a Google project with billing switched on, and only if you are 18 or older. Without one the app still works: mail
-          it cannot read for sure waits in Needs review.
-        </p>
-        <GeminiKeyCard />
-      </section>
-    );
+  if (joining && member) return <OwnAi />;
   return <AiUsageCard />;
 }
 
@@ -77,6 +86,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   return (
     <SettingsContext.Provider value={value}>
       {children}
+      <KeyOffer wait={open} />
       <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/45 transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 supports-backdrop-filter:backdrop-blur-[2px]" />

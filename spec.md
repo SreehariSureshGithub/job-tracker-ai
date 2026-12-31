@@ -212,15 +212,18 @@ Rule-based summary: a rejection, interview, assessment, reminder or message that
 Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules. Version prompts in `prompts/` with a version tag logged in `ai_usage.purpose`.
 
 ## 8. Gemini rate limiter
-- **The server's Gemini key is used for the owner only.** Anybody else can add a key of their own in the welcome steps or in
-  Settings (`app/own_key.py`): used for them only, 8 calls a minute, 200 a day and 40 per sync, encrypted in their
+- **The server's Gemini key is used for the owner only.** Anybody else can add a key of their own in a pop-up after the welcome
+  steps or in Settings (`app/own_key.py`): used for them only, 8 calls a minute, 200 a day and 40 per sync, encrypted in their
   `sync_state` row `gemini_key` and bound to them. Without it nothing of theirs is sent: an unclear mail stays `pending`
   with an open `unsure_email` question (`app/unsure.py`), and their weekly insight and job-link extraction work without
   AI. A key added later reads only mail whose question is still open. The key has to be from a Google project with billing
   switched on (Google's terms do not allow personal information on the free service) and its person 18 or older; without
-  such a key the step is skipped and the app works without it. Two ticks are required and checked on the server: the text
+  such a key the app works without it. Two ticks are required and checked on the server: the text
   was read and agreed to, and "This key belongs to a Google project with billing switched on." The version of the text and
   the second tick are stored with the key (`agreed`, `billing`).
+- **The pop-up is shown once per person:** `GET /ai/key` answers `offer`, true for an invited person whose welcome steps are over
+  while they have neither a key nor a `sync_state` row `key_offer`. That row is written when the pop-up is closed
+  (`POST /ai/key/later`), with a saved key, and when a key is removed.
 - **The owner without a server key** (`GEMINI_API_KEY` empty) is asked in the same way: unclear mail becomes an
   `unsure_email` question, also mail that was waiting already. With a server key it waits for the AI as before, and questions
   from the time without one close once their mail is read.
@@ -247,8 +250,8 @@ Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules
 - Check every page at 375px and 1440px widths before marking a step done.
 
 **Sync status bar:** "Syncing… 12 of 18 emails"; "AI rate limit reached, resuming in 0:42"; "Daily AI limit reached; 5 emails got quick summaries, AI will finish after 11:00 AM (Dubai time)." Times, "today" and weeks follow the person's time zone. A sync waiting for
-its turn says "Your sync starts in a moment." For a person without AI: "N e-mails are waiting. Reading them with AI is not
-available for your account yet."
+its turn says "Your sync starts in a moment." A member's Settings, AI usage has their key on top and the
+calls made with it below (meter, 7-day chart); without a key: "Add a key to see your usage here."
 
 **While you were away panel:** new replies since last visit grouped by type (interview first, celebration toast/confetti for Interview/Offer), each linking to the application.
 
@@ -270,10 +273,10 @@ available for your account yet."
 see invited / active / blocked, joined and last sign-in, block, unblock and remove (with everything about the person). It shows nothing of anybody's applications or
 mail. No e-mail is sent to the person added. The mailbox of the owner's own Gmail connection, connected or disconnected,
 cannot be added as another person, also when it is not the address the owner signs in with (409). For everybody: download
-my data, privacy. For invited people: import older mail (up to 365 days back), your Gemini key, delete my account.
+my data, privacy. For invited people: import older mail (up to 365 days back), your Gemini key and the calls made with it, delete my account.
 
-**Welcome** (`/welcome`, invited people only, until finished): about, Gmail, first import, Gemini key, done. Each step can be
-skipped; the step is kept on the server, so a closed tab comes back to it.
+**Welcome** (`/welcome`, invited people only, until finished): about, Gmail, first import, done. Each step can be
+skipped; the step is kept on the server, so a closed tab comes back to it. After it the app offers once, in a pop-up, to add a Gemini key.
 
 **Privacy** (`/privacy`, no sign-in): every statement has to match the code. Of an invited person's sent mail that has nothing to
 do with an application only the fact and the time are stored.
