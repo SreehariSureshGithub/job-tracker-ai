@@ -130,6 +130,23 @@ def test_a_block_during_a_deletion_stays(three, fails):
         assert blocked[0].status_code in (200, 404) and w.user(ANA) is None and not rows_naming(w, ANA.email, ANA.id)
 
 
+def test_a_block_made_just_before_a_deletion_stays(three):
+    """The block is there when the deletion begins, but the request to delete was let in before it: what counts is how she is now, not how she was."""
+    from app import people
+
+    w = three
+    ana = w.enter(ANA)
+    db = w.place.db if isinstance(w.place, Memory) else w.place.client
+    w.mp.setattr(db, "rpc", lambda *a, **kw: Down(), raising=False)
+    with people.changing(ANA.id):  # as the owner's block does
+        t, out = in_a_thread(lambda: ana.call("POST", "/account/delete", json=WANTED))
+        t.join(1.5)
+        assert not out, "it did not wait"
+        w.place.change("users", {"id": ANA.id}, status="blocked")
+    t.join(20)
+    assert out[0].status_code == 503 and w.user(ANA)["status"] == "blocked", "the block was undone"
+
+
 @pytest.mark.parametrize("second", ["herself, on another device", "the owner"])
 def test_two_deletions_at_the_same_time(three, second):
     w = three

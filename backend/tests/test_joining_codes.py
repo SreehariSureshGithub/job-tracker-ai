@@ -163,6 +163,15 @@ def test_split_by_any_sign(sign):
             assert hidden(sent(line.format(code), "Hello.")), code
 
 
+@pytest.mark.parametrize("hidden_sign", ["\u200b", "\u200d", "\u2060", "\u00ad", "\ufeff"], ids=ascii)
+@pytest.mark.parametrize("code", ["KTQRWM", "Q7K2M9", "48K1Z6"])
+def test_signs_that_nobody_sees_inside_a_code_with_letters(code, hidden_sign):
+    """On the page it is one word. Masking a half of it is not enough."""
+    out = sent("Hello", f"Vlorp blenno {hidden_sign.join(code)} wonk, or {code[:3]}{hidden_sign}{code[3:]}.")
+    letters = "".join(c for c in out if c.isalnum() or c in " .,")
+    assert code not in letters and code[:3] not in letters and code[3:] not in letters, ascii(out)
+
+
 def test_keycaps_and_circles():
     """As some shops write it: every digit in its own picture."""
     keycaps = "".join(f"{d}\ufe0f\u20e3" for d in CODE)
