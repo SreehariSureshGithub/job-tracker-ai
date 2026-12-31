@@ -160,6 +160,7 @@ CASES = {
     "POST /welcome": lambda _w: Case([("/welcome", {"step": "import"}, None), ("/welcome", {"step": "finished"}, None)]),
     "POST /import": lambda _w: Case([("/import", {"days": 30}, None)]),
     "GET /ai/key": lambda _w: Case([("/ai/key", None, None)]),
+    "POST /ai/key/later": lambda _w: Case([("/ai/key/later", None, None)]),
     "POST /ai/key": lambda w: Case([("/ai/key", key_of(w, BEN), None)]),
     "POST /ai/key/remove": lambda _w: Case([("/ai/key/remove", None, None)]),
     "POST /review/{}/answer": answer_cases,

@@ -16,7 +16,7 @@ from joining_support import (
 
 ANAS, BENS, NEW = gemini_key("ana"), gemini_key("ben"), gemini_key("ana, a second one")
 REPO = Path(__file__).resolve().parents[2]
-SHAPE = {"allowed", "saved", "last4", "added_at", "state", "message", "key_page", "consent"}
+SHAPE = {"allowed", "saved", "last4", "added_at", "state", "message", "key_page", "consent", "offer"}
 
 
 def row(world, p=ANA):
@@ -59,8 +59,8 @@ def test_the_text_to_agree_to_says_what_is_sent_and_which_key_it_takes(ai_world)
 
 
 FREE = re.compile(r"\bfree\b[^.\n]{0,20}\bkey|\bkey\b[^.\n]{0,20}\bfree\b", re.I)
-TOLD = ["README.md", "spec.md", "backend/app/own_key.py", "backend/.env.example", "frontend/src/app/privacy/page.tsx", *(
-    f"frontend/src/components/{n}.tsx" for n in ("gemini-key-card", "welcome-view", "settings-dialog", "ai-usage-card", "your-data-card"))]
+TOLD = ["README.md", "spec.md", "backend/app/own_key.py", "backend/.env.example", "backend/app/routers/ai.py",
+        *sorted(f.relative_to(REPO).as_posix() for f in (REPO / "frontend" / "src").rglob("*.tsx"))]
 
 
 @pytest.mark.parametrize("path", TOLD)
@@ -69,10 +69,16 @@ def test_no_text_suggests_a_free_key(path):
     assert not FREE.findall(said) and not re.search(r"gemini[\w' ]{0,12} free tier", said, re.I)
 
 
-@pytest.mark.parametrize("path", ["README.md", "spec.md", "frontend/src/app/privacy/page.tsx", "frontend/src/components/welcome-view.tsx", "frontend/src/components/settings-dialog.tsx"])
+@pytest.mark.parametrize("path", ["README.md", "spec.md", "frontend/src/app/privacy/page.tsx", "frontend/src/components/settings-dialog.tsx"])
 def test_every_text_about_the_key_names_billing_and_the_age(path):
     said = " ".join((REPO / path).read_text(encoding="utf-8").split())
     assert "billing switched on" in said and "18 or older" in said
+
+
+@pytest.mark.parametrize("path", ["README.md", "spec.md", "backend/app/routers/ai.py", "frontend/src/app/privacy/page.tsx", "frontend/src/components/welcome-view.tsx"])
+def test_no_text_speaks_of_a_step_that_is_gone(path):
+    """The key is no step any more. (The text a person agrees to keeps its words, and so its version: test_the_text_to_agree_to_... above.)"""
+    assert "skip this step" not in " ".join((REPO / path).read_text(encoding="utf-8").split()).lower()
 
 
 def test_the_owner_keeps_the_servers_key_and_has_none_here(three):

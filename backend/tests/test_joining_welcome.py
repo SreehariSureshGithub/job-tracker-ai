@@ -6,7 +6,7 @@ import pytest
 
 from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, assert_nothing_of, letter, three, w  # noqa: F401
 from disconnect_support import GMAIL
-from joining_support import STEPS, newcomer, sync, unclear, use_ai
+from joining_support import OLD_STEP, STEPS, newcomer, sync, unclear, use_ai
 
 
 def shown(tab):
@@ -38,7 +38,7 @@ def test_the_owner_and_people_already_set_up_never_see_them(three, person):
     tab = three.enter(person)
     before = three.everything()
     assert not shown(tab)
-    for step in (*STEPS, "finished"):
+    for step in (*STEPS, OLD_STEP, "finished"):
         r = tab.call("POST", "/welcome", json={"step": step})
         assert r.status_code == 200 and r.json()["show"] is False, r.text
         assert not shown(tab)
@@ -85,7 +85,7 @@ def test_a_step_is_still_there_on_another_device_and_after_a_restart(w, step):
 
 def test_going_back_a_step_is_allowed(w):
     tab = newcomer(w, ANA)
-    for step in ("key", "gmail", "done", "about"):
+    for step in ("import", "gmail", "done", "about"):
         assert tab.post("/welcome", {"step": step})["step"] == step
 
 
@@ -95,7 +95,7 @@ def test_finished_is_for_good(w):
     assert shown(tab) and shown(other)
     tab.post("/welcome", {"step": "finished"})
     assert not shown(tab) and not shown(other), "another browser still shows them"
-    for step in (*STEPS, "finished"):
+    for step in (*STEPS, OLD_STEP, "finished"):
         assert tab.post("/welcome", {"step": step})["show"] is False
     w.reset_memory()
     w.clock.now += timedelta(days=3)
@@ -119,7 +119,7 @@ def test_what_was_skipped_can_be_done_later(w):
     assert not shown(tab)
 
 
-@pytest.mark.parametrize("body", [{"step": "somewhere"}, {"step": ""}, {"step": None}, {}, {"step": ["about"]}, {"step": "FINISHED"}, None, {"step": "about", "user_id": BEN.id}], ids=str)
+@pytest.mark.parametrize("body", [{"step": "somewhere"}, {"step": ""}, {"step": None}, {}, {"step": ["about"]}, {"step": "FINISHED"}, {"step": "KEY"}, {"step": "key "}, {"step": ["key"]}, None, {"step": "about", "user_id": BEN.id}], ids=str)
 def test_another_word_is_refused(w, body):
     tab = newcomer(w, ANA)
     before = w.everything()
@@ -151,7 +151,7 @@ def test_the_steps_know_whether_gmail_is_there(w):
 def test_two_new_people_do_not_move_each_others_steps(w):
     ana, ben = newcomer(w, ANA), newcomer(w, BEN)
     with w.untouched(BEN):
-        ana.post("/welcome", {"step": "key"})
+        ana.post("/welcome", {"step": "import"})
         ana.post("/welcome", {"step": "finished"})
     assert shown(ben) and ben.get("/welcome")["step"] == "about"
 

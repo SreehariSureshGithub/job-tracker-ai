@@ -22,8 +22,9 @@ from people_db import shown
 
 UNSURE, REASON = "unsure_email", "We could not read this for sure"
 KINDS = ("received", "rejection", "interview", "test", "reply", "not_job")
-STEPS = ("about", "gmail", "import", "key", "done")
-KEY_ROW = "gemini_key"
+STEPS = ("about", "gmail", "import", "done")
+OLD_STEP = "key"  # a step until the pop-up took its place; still understood, and means "done"
+KEY_ROW, OFFER_ROW = "gemini_key", "key_offer"
 # What a person's sync_state could hold before phase 3. Any other key is one this phase added.
 OLD_STATE = {"last_sync_at", "last_history_id", "notifications_read", "away_digest", "sent_backfill_done", "followups_dirty", "weekly_insight", "gmail_connection",
              "gmail_caught_up", "gmail_refresh_token", "last_sync_error"}
