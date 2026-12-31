@@ -28,7 +28,7 @@ applications.csv    your applications, for a spreadsheet
 applications.json   the same with every field
 history.json        what changed on them, when, and whether you or the app did it
 mails.json          every mail the app keeps something of: sender, subject, date, a short summary. Never the full text.
-                    Of sent mail that has nothing to do with an application: only your address, when, and whether it
+                    Of sent mail that has nothing to do with an application: only your name and address, when, and whether it
                     was forwarded.
 questions.json      what the app asked you in Needs review, open and answered
 settings.json       your account, your Gmail connection, and how often Gemini was used for you

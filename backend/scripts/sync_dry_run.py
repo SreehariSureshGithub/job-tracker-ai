@@ -360,7 +360,7 @@ def main() -> int:
     print(f"\nNEW-APPLICATION DRAFTS FROM SENT MAIL: {len(drafts)}")
     for p, _ in drafts:
         d = p["draft"]
-        print(f"  {d['date_applied']}  company={d['company']!r}  role={d['role']!r}  to={d['contact']}  attachments={d['attachments']}")
+        print(f"  {d['date_applied']}  company={d['company']!r}  role={d['role']!r}  to={d['contact']}")
         print(f"      subject: {d['subject'][:80]}")
     amb = [p for t, _, p in store.would_review if t == "unmatched_email" and p.get("direction") == "out"]
     print(f"\nSENT MAIL THAT FITS SEVERAL APPLICATIONS (follow-up not counted): {len(amb)}")
