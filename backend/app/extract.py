@@ -89,7 +89,10 @@ def is_public_ip(ip: str) -> bool:
 def check_url(url: str, resolve=_resolve) -> tuple[str, str]:
     """(normalised URL, the vetted IP to connect to). Raises ExtractError unless `url` is an http(s) URL on a standard
     port whose host resolves only to public addresses."""
-    u = urlparse(url.strip())
+    try:
+        u = urlparse(url.strip())
+    except ValueError as e:  # "http://[bad"
+        raise ExtractError("That is not a web address.") from e
     if u.scheme not in ("http", "https") or not u.hostname:
         raise ExtractError("Only http:// and https:// links can be read.")
     if u.username or u.password:
@@ -144,7 +147,10 @@ def fetch_page(url: str, *, opener: Callable[..., Any] = _open, resolve=_resolve
             raise ExtractError("The page could not be reached.") from e
         try:
             if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
-                url = urljoin(url, r.headers["Location"])
+                try:
+                    url = urljoin(url, r.headers["Location"])
+                except ValueError as e:
+                    raise ExtractError("The page could not be reached.") from e
                 continue
             if r.status != 200:
                 raise ExtractError(f"The site answered {r.status}; paste the job text instead.")
