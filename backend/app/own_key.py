@@ -6,19 +6,22 @@ usage row, download or backup of ours holds the key (a backup made by Supabase h
 
 The stored key is read again before every single call (OwnKeyClient), so that removing or replacing it counts at once,
 also in the middle of a sync. The owner has no row here: their mail goes with the server's key (ai.key_for).
+
+The app offers to add a key once, in a pop-up after the welcome steps. A second row, `key_offer`, says that this is over:
+the pop-up was closed, or a key was saved.
 """
 import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any
 
-from . import ai_usage_repo, crypto, logs, state_repo
+from . import ai_usage_repo, crypto, logs, people, state_repo
 from .config import Settings
 from .gemini import GeminiClient, GeminiError, GeminiRateLimited, GeminiResponse
 from .ratelimit import Limiter
 from .sync_gate import KeyedLocks
 
-KEY = "gemini_key"
+KEY, OFFER_KEY = "gemini_key", "key_offer"
 OK, USED_UP, REFUSED = "ok", "used_up", "refused"
 KEY_PAGE = "https://aistudio.google.com/app/apikey"
 RPM, RPD = 8, 200  # a person's own limits: the owner's settings are about the owner's key
@@ -86,9 +89,27 @@ def _opened(client, rec: dict[str, Any], s: Settings) -> str | None:
         return None
 
 
-def status(client, s: Settings, *, allowed: bool) -> dict[str, Any]:
+def _offered(client, person: people.Person) -> bool:
+    """Is the pop-up still to be shown? Never to the owner, during the welcome steps, or once there has been a key."""
+    if person.is_owner or person.role == people.OWNER or person.welcomed_at is None:
+        return False
+    return state_repo.get_state(client, KEY) is None and state_repo.get_state(client, OFFER_KEY) is None
+
+
+def _offer_over() -> dict[str, Any]:
+    return {"closed_at": datetime.now(timezone.utc).isoformat()}
+
+
+def close_offer(client, person: people.Person) -> None:
+    with _changing.get(person.id):
+        if _offered(client, person):
+            state_repo.set_state(client, OFFER_KEY, _offer_over())
+
+
+def status(client, s: Settings, person: people.Person) -> dict[str, Any]:
     """The answer of every route about the key. Of a row that is not this person's own, or cannot be opened any more,
     not even the last four characters."""
+    allowed = not person.is_owner
     rec = (_record(client) if allowed else None) or {}
     mine = bool(rec) and _opened(client, rec, s) is not None
     state = (rec.get("state") if mine else REFUSED) if rec else None
@@ -96,6 +117,7 @@ def status(client, s: Settings, *, allowed: bool) -> dict[str, Any]:
         "allowed": allowed, "saved": bool(rec), "last4": rec.get("last4") if mine else None, "added_at": rec.get("added_at"),
         "state": state, "message": MESSAGES.get(state), "key_page": KEY_PAGE,
         "consent": {"version": CONSENT_VERSION, "points": CONSENT, "billing": BILLING},
+        "offer": _offered(client, person),
     }
 
 
@@ -184,15 +206,21 @@ def save(client, person_id: str, key: str, s: Settings) -> None:
         raise KeyRefused(429, TOO_MANY)
     state = _try(client, key, s)
     with _changing.get(person_id):
-        state_repo.set_state(client, KEY, {
-            "id": secrets.token_hex(8), "ciphertext": crypto.seal_key(key, person_id, s), "last4": key[-4:],
-            "state": state, "added_at": datetime.now(timezone.utc).isoformat(), "agreed": CONSENT_VERSION,
-            "billing": True,
+        state_repo.set_states(client, {
+            KEY: {
+                "id": secrets.token_hex(8), "ciphertext": crypto.seal_key(key, person_id, s), "last4": key[-4:],
+                "state": state, "added_at": datetime.now(timezone.utc).isoformat(), "agreed": CONSENT_VERSION,
+                "billing": True,
+            },
+            OFFER_KEY: _offer_over(),
         })
 
 
 def remove(client) -> None:
     with _changing.get(client.user_id):
+        if state_repo.get_state(client, KEY) is not None:
+            # before the key goes, and also for one from before there was an offer: it is not offered again
+            state_repo.set_state(client, OFFER_KEY, _offer_over())
         state_repo.delete_state(client, KEY)
 
 

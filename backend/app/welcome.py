@@ -1,4 +1,4 @@
-"""The first steps of a person who was invited: what the app does, Gmail, the first import, a key, what was found.
+"""The first steps of a person who was invited: what the app does, Gmail, the first import, what was found.
 
 `users.welcomed_at` says that they are over. Until then sync_state `welcome` keeps the step, so that a closed tab comes
 back to it. The owner never sees them.
@@ -15,7 +15,8 @@ from . import gmail_link, people, state_repo, zone
 from .logic import today_local
 
 KEY, IMPORT_KEY = "welcome", "first_import"
-STEPS = ("about", "gmail", "import", "key", "done")
+STEPS = ("about", "gmail", "import", "done")
+OLD_STEPS = {"key": "done"}  # there was a step for the key: rows and open tabs from then still name it
 FINISHED = "finished"
 DAYS = (30, 60, 90)
 DEFAULT_DAYS = 90
@@ -100,6 +101,7 @@ def _job_mails(client) -> int:
 def view(client, person: people.Person) -> dict[str, Any]:
     shown, today = shown_to(person), today_local()
     kept = (state_repo.get_state(client, KEY) or {}).get("step") if shown else None
+    kept = OLD_STEPS.get(kept, kept)
     state, rec = gmail_link.state(client)
     return {
         "show": shown,
@@ -118,7 +120,7 @@ def go_to(client, person: people.Person, step: str) -> people.Person:
     if not shown_to(person):
         return person
     if step != FINISHED:
-        state_repo.set_state(client, KEY, {"step": step})
+        state_repo.set_state(client, KEY, {"step": OLD_STEPS.get(step, step)})
         return person
     people.set_welcomed(person.id)
     state_repo.delete_state(client, KEY)

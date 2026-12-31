@@ -25,7 +25,7 @@ def show(person: Person = Depends(require_user)) -> dict[str, Any]:
 
 class StepIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    step: Literal[(*welcome.STEPS, welcome.FINISHED)]  # type: ignore[valid-type]
+    step: Literal[(*welcome.STEPS, *welcome.OLD_STEPS, welcome.FINISHED)]  # type: ignore[valid-type]
 
 
 @router.post("/welcome")
