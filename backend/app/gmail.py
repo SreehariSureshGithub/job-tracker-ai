@@ -190,15 +190,18 @@ def _attachments(part: dict[str, Any], out: list[str]) -> None:
         _attachments(p, out)
 
 
-def _attached(part: dict[str, Any]) -> bool:
+def _shown(part: dict[str, Any], within: str) -> bool:
+    """Whether a part is what the mail says, not a file. Without a file name it is, unless it is marked as attached."""
     how = next((h.get("value", "") for h in part.get("headers") or [] if h.get("name", "").lower() == "content-disposition"), "")
-    return how.strip().lower().startswith("attachment")
+    how = how.strip().lower()
+    named = part.get("filename") and within not in ("multipart/alternative", "multipart/related") and not how.startswith("inline")
+    return not how.startswith("attachment") and not named
 
 
 def _walk(part: dict[str, Any], out: dict[str, str], named: dict[str, str], within: str = "") -> None:
     """The texts of a mail in `out`; one that has a file name in `named`. An attached file or mail is never opened."""
     mime = part.get("mimeType", "")
-    if _attached(part) or (within and mime == "message/rfc822") or (part.get("filename") and within != "multipart/alternative"):
+    if not _shown(part, within) or (within and mime == "message/rfc822"):
         return
     data, found = part.get("body", {}).get("data"), named if part.get("filename") else out
     if data and mime in ("text/plain", "text/html") and mime not in found:
@@ -209,7 +212,7 @@ def _walk(part: dict[str, Any], out: dict[str, str], named: dict[str, str], with
 
 def message_body(msg: dict[str, Any]) -> MailBody:
     """Text, HTML and attachment names of one full-format message. Some programs give the text itself a file name: that
-    one counts only where the forms of one text stand, and when there is no other."""
+    one counts only if it is to be shown with the mail, and when there is no other."""
     found: dict[str, str] = {}
     named: dict[str, str] = {}
     _walk(msg.get("payload", {}), found, named)
