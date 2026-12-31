@@ -57,17 +57,33 @@ LIKELY = re.compile(rf"{_START}(?:{_SURE}|{_LIKELY})", re.I)
 
 # What stands between such a word and its code: "lautet", "est", "to", ":", or nothing at all
 _SAYS = re.compile(
-    r"(?:[:\uff1a=\u2192]|(?<![^\W\d_])(?:is|ist|lautet|est|es|é|è|este|to|jest|är|er|je|на|это|är|is nu|adalah|ialah|là|είναι|هو|هي|است|ہے|है|היא|הוא|ni)"
+    r"(?:[:\uff1a=\u2192]|(?<![^\W\d_])(?:is|ist|lautet|est|es|é|è|este|to|jest|är|er|je|на|это|är|is nu|adalah|ialah|là|είναι|هو|هي|است|ہے|है|היא|הוא|ni)(?:\s(?:nun|jetzt|now|maintenant|ahora|agora|ora|nu|teraz|şimdi|теперь))?"
     r"|は|が|为|為|是|는|은|คือ)[\s\"'\u201c\u201e\u00ab(*]*$", re.I)
 
 
-def introduces(between: str) -> bool:
-    """Is what stands right behind this the code? `between`: from the word for a code up to the token."""
-    return not re.search(r"[!?;\n\u3002\u0964]|\.\s|\d", between) and bool(not re.search(r"\w", between) or _SAYS.search(between))
+_A_WHILE = re.compile(r"(?<!\d)\d{1,3}\s?(?:min\w*|мин\w*|dakika|std\w*|stunden?|hours?|h|heures?|horas?|ore|seconds?|sek\w*|days?|tage?)\b", re.I)
+_TURNED = re.compile(r"\s+(?:is|as|als|comme|como|come|ist|est|es|é|è|to jest|jest|to|är|er)\s+(?:your|the|ihr|dein|votre|ton|tu|su|seu|o seu|il tuo|il suo|uw|je|twój|din)\s(?:\w+\s)?$", re.I)
 
 
-def ends_there(text: str, end: int) -> bool:
-    return not re.match(r"[\s\"')*]*\w", text[end : end + 20])
+def announces(text: str, word_end: int, start: int, end: int) -> bool:
+    """Is text[start:end] the code that the word ending at `word_end` speaks of? Behind the word stands only what
+    introduces a code ("... lautet"), or nothing more, or the code has a line of its own."""
+    between = _A_WHILE.sub("", text[word_end:start])  # "(valid for 10 minutes)"
+    if re.search(r"\d", between):
+        return False
+    alone = re.search(r"\n[ \t]*$", between) and re.match(r"[ \t]*(?:\n|$)", text[end : end + 40])
+    if alone:
+        return not re.search(r"[.!?;。।]\s+\w", between)  # "... is below.", but not the name below the next sentence
+    if re.search(r"[!?;\n。।]|\.\s", between):
+        return False
+    if _SAYS.search(between):
+        return True
+    return not re.search(r"\w", re.sub(r"\w.*\s[-\u2010-\u2015]\s*$", "", between)) and not re.match(r"[\s\"')*]*\w", text[end : end + 20])
+
+
+def turned(text: str, end: int, word_start: int) -> bool:
+    """"KTAREM is your verification code"."""
+    return 0 <= word_start - end <= 40 and bool(_TURNED.fullmatch(text[end:word_start]))
 
 
 # A number beside letters of any alphabet: Chinese and Japanese put no space around it.

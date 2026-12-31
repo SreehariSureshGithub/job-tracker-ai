@@ -64,10 +64,14 @@ _ENGLISH = re.compile(r"\b(?:(?:verification|security|one[- ]time|log[- ]?in|sig
 
 def _announced(m: "re.Match[str]") -> bool:
     """Right behind a word for such a code ("... lautet 2031") nothing is taken for a year, a day or a name."""
-    behind = [w.end() for words in (code_words.SURE, _ENGLISH) for w in words.finditer(m.string, max(0, m.start() - 80), m.start())]
-    if not behind or not code_words.introduces(between := m.string[max(behind) : m.start()]):
-        return False
-    return bool(re.search(r"\w|:", between)) or code_words.ends_there(m.string, m.end())
+    text = m.string
+    for words in (code_words.SURE, _ENGLISH):
+        behind = [w.end() for w in words.finditer(text, max(0, m.start() - 110), m.start())]
+        if behind and code_words.announces(text, behind[-1], *m.span()):
+            return True
+        if any(code_words.turned(text, m.end(), w.start()) for w in words.finditer(text, m.end(), m.end() + 80)):
+            return True
+    return False
 
 
 def _number(m: "re.Match[str]") -> str:

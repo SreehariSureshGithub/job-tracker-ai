@@ -364,9 +364,11 @@ def _codes_elsewhere(text: str, cue: "re.Pattern[str]" = code_words.LIKELY) -> s
     found = set()
     if not text.isupper():
         for word in code_words.SURE.finditer(text):  # "Ihr Best\u00e4tigungscode ist KTQRWM", "... to 2031"
-            for m in _WORD_OR_YEAR.finditer(text, word.end(), word.end() + 60):
-                between = text[word.end() : m.start()]
-                if code_words.introduces(between) and (code_words.ends_there(text, m.end()) or re.search(r"\w|:", between)):
+            for m in _WORD_OR_YEAR.finditer(text, word.end(), word.end() + 80):
+                if code_words.announces(text, word.end(), *m.span()):
+                    found.add(m.group())
+            for m in code_words.CAPITALS.finditer(text, max(0, word.start() - 40), word.start()):
+                if code_words.turned(text, m.end(), word.start()):
                     found.add(m.group())
     for word in cue.finditer(text):
         lo, hi = max(0, word.start() - _CODE_BEFORE), min(len(text), word.end() + _CODE_AFTER)
