@@ -58,7 +58,7 @@ _NUMBERED = re.compile(
     re.I,
 )
 _PAID = re.compile(r"\b(?:AED|USD|INR|SAR|EUR|GBP|salary|ctc)\b\.?[ \t]*(?:is|of|:|-)?[ \t]*$", re.I)  # right before
-_PAID_AFTER = re.compile(r"[ \t]*(?:AED|USD|INR|SAR|EUR|GBP)\b")
+_PAID_AFTER = re.compile(r"[ \t]*(?:(?:AED|USD|INR|SAR|EUR|GBP|CHF|PLN|CZK|HUF|TRY|BRL|QAR|KWD|OMR|BHD|EGP|SEK|NOK|DKK|zł|TL)\b|[€£₹])")
 _RANGE = re.compile(r"[1-9]\d{3,6}\s*-\s*[1-9]\d{3,6}")
 
 

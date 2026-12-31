@@ -120,26 +120,26 @@ def _location(subject: str | None, body: str) -> str | None:
 
 def draft_from_sent(meta: MailMeta, recipients: list[str], body: str = "") -> dict[str, Any]:
     """Draft new-application fields: company from the recipient's domain, role from the subject."""
-    to = recipients[0] if recipients else None
+    to, subject = recipients[0] if recipients else None, mask_codes(meta.subject or "")
     company = None
     if to:
         d = domain_of(to)
         if d and d not in GENERIC_MAIL_DOMAINS and not is_platform_sender(d):
             company = domain_label(d).replace("-", " ").title() or None
-    if m := _AT_COMPANY.search(_REPLY_PREFIX.sub("", meta.subject or "")):
+    if m := _AT_COMPANY.search(_REPLY_PREFIX.sub("", subject)):
         stated = m.group(1).strip()
         if company is None or compare_company(stated, company) == DIFFERENT:  # an agency, or a free mailbox
             company = stated
-    role, job_ref = role_and_ref_from_subject(meta.subject)
+    role, job_ref = role_and_ref_from_subject(subject)
     return {
         "company": company,
         "role": role,
         "job_ref": job_ref,
-        "location": _location(meta.subject, body),
+        "location": _location(subject, body),
         "platform": "Direct Email",
         "contact": None if to and is_unmatchable_address(to) else to,  # a mailer's address is nobody's contact
         "date_applied": sent_date({"received_at": meta.received_at}).isoformat(),
-        "subject": mask_codes(meta.subject or "")[:200],
+        "subject": subject[:200],
     }
 
 

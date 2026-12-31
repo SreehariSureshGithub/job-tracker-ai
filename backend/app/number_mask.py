@@ -55,10 +55,14 @@ def _known(m: "re.Match[str]") -> bool:
     return bool(_PAID_BEFORE.search(before) or _PAID_AFTER.match(m.string, m.end()) or _JOB_BEFORE.search(before))
 
 
+_ENGLISH = re.compile(r"\b(?:(?:verification|security|one[- ]time|log[- ]?in|sign[- ]?in|access|confirmation|authentication|activation)"
+                      r"[ -](?:pass)?(?:code|pin|password)|passcode|OTP)\b", re.I)
+
+
 def _announced(m: "re.Match[str]") -> bool:
     """Right behind a word for such a code nothing is taken for a year, a day or an hour."""
-    behind = [w.end() for w in code_words.SURE.finditer(m.string, max(0, m.start() - 80), m.start())]
-    return bool(behind) and not re.search(r"[!?;\n]|\.\s", m.string[behind[-1] : m.start()])
+    behind = [w.end() for words in (code_words.SURE, _ENGLISH) for w in words.finditer(m.string, max(0, m.start() - 80), m.start())]
+    return bool(behind) and not re.search(r"[!?;\n]|\.\s", m.string[max(behind) : m.start()])
 
 
 def _number(m: "re.Match[str]") -> str:
@@ -95,8 +99,14 @@ def _capitals(m: "re.Match[str]") -> str:
     return CODE_MASK if not re.search(r"[AEIOUY]", m.group()) or (_announced(m) and not m.string.isupper()) else m.group()
 
 
+def _plain(c: str) -> str:
+    """Without what nobody sees (it may stand inside a code), and digits in circles as digits."""
+    kind = unicodedata.category(c)
+    return "" if kind == "Cf" else str(unicodedata.digit(c)) if kind == "No" and unicodedata.digit(c, None) is not None else c
+
+
 def mask_numbers(text: str) -> str:
-    text = "".join(c for c in text if unicodedata.category(c) != "Cf")  # what nobody sees may stand inside a code
+    text = "".join(map(_plain, text))
     for pattern, said in ((_SPACED, _spaced), (_MIXED, _mixed), (_NUMBER, _number), (_CAPITALS, _capitals)):
         text = pattern.sub(said, text)
     return text
