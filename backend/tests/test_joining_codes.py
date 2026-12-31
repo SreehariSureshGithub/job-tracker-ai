@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 
 from accounts_support import ANA, letter, w  # noqa: F401
-from app.mail_text import mask_codes
+from app.mail_text import clean_body, mask_codes
 from app.number_mask import mask_numbers
 from app.prompting import build_prompt, email_part
 from joining_support import asked_with, gemini_key, newcomer, sync, use_ai
@@ -280,6 +280,14 @@ def test_letters_the_german_words_around_them_call_a_code(how):
 @pytest.mark.parametrize("how", ENGLISH)
 def test_letters_the_english_words_around_them_call_a_code(how):
     assert "KTAREM" not in sent("Hello", ENGLISH[how])
+
+
+def test_a_code_on_its_own_line_with_the_line_ends_of_a_mail():
+    for text in (GERMAN["a line of its own, more below"], ENGLISH["a line of its own"]):
+        read = clean_body(text.replace("\n", "\r\n"), None)
+        assert "KTAREM" not in mask_numbers(read), ascii(read)
+        page = clean_body(None, "<p>" + text.replace("\n\n", "</p>\r\n<p>") + "</p>")
+        assert "KTAREM" not in mask_numbers(page), ascii(page)
 
 
 @pytest.mark.parametrize("line", [GERMAN["before the word"], ENGLISH["before the word"], GERMAN["a duration in brackets"], ENGLISH["used as"]])
