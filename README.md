@@ -80,7 +80,8 @@ Most job mail is formulaic: confirmations, "we received your application", rejec
 classifier (word-boundary phrases, with conditional sentences such as "if you are shortlisted…" down-weighted)
 decides those for free and only when it is sure. Everything else is stored as **pending** and sent to Gemini:
 - The AI is never required. With no key, no quota, a retired model or an outage, the sync still finishes, rule-based
-  status updates still apply, and pending mail is picked up first on the next sync with quota.
+  status updates still apply, and pending mail is picked up first on the next sync with quota. Without a key it becomes a
+  question in Needs review (see Joining).
 - What leaves the machine is minimised: e-mail addresses, phone numbers and personal names are redacted before a
   prompt is sent (dates are kept). Sent mail never goes to the AI. One-time codes are masked in any language: by the
   words around them where those are known, and in the prompt every number or letter-digit mix that is not plainly a date,
@@ -91,7 +92,7 @@ decides those for free and only when it is sure. Everything else is stored as **
   number not in the input is rejected.
 
 ### Rate limiter
-Gemini's free tier has per-minute and per-day quotas. The server's key is used for the owner only. An invited person can
+A Gemini key has per-minute and per-day quotas. The server's key is used for the owner only. An invited person can
 add a key of their own, which is used for them only (see Joining); without one nothing of theirs is sent to Gemini. The
 limiter tracks calls per minute in memory and per day from the `ai_usage` table, with the day resetting at midnight Los Angeles time (Google's quota day, including the 25-hour
 day when daylight saving ends). Hitting the minute limit pauses the sync and shows "resuming in 0:42" in the UI.
@@ -144,7 +145,11 @@ Nobody can see, change or guess at another person's data; in doubt the backend r
   Gemini key (optional), what was found. Each can be skipped and done later in Settings. An import that was cut short
   goes on with the next sync, and mail that is stored already is skipped, so nothing is added twice.
 - **Complete without AI:** mail the rules cannot read for sure becomes a question in Needs review, "We could not read
-  this for sure", with six answers. A key added later reads only mail whose question is still open.
+  this for sure", with six answers. A key added later reads only mail whose question is still open. The owner is asked in
+  the same way while the server has no `GEMINI_API_KEY`.
+- **Which Gemini key:** one from a Google project with billing switched on, because Google's terms do not allow personal
+  information on the free service, and only for people who are 18 or older. Without such a key, skip this step: the app
+  works without it. The form has a tick for it, which the server checks and stores. The same goes for `GEMINI_API_KEY`.
 - **Own Gemini key:** agreed to, tried with one small call without personal data, stored encrypted and bound to its
   owner: a row copied to another person cannot be opened. It is read again before every call, so removing it counts at
   once, and it is in no log, error, answer, download or backup.
@@ -240,7 +245,7 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
    .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
    pip install -r requirements-dev.txt
    cp .env.example .env              # fill in Supabase, Google, ALLOWED_EMAIL, SESSION_SECRET, TOKEN_ENCRYPTION_KEY,
-                                     # optional GEMINI_API_KEY
+                                     # optional GEMINI_API_KEY (from a Google project with billing switched on)
    uvicorn app.main:app --reload --port 8000
    pytest
    ```

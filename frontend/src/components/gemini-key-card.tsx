@@ -21,6 +21,7 @@ export function GeminiKeyCard() {
   const [replacing, setReplacing] = useState(false);
   const [key, setKey] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [billing, setBilling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -44,13 +45,15 @@ export function GeminiKeyCard() {
     const value = key.trim();
     if (!value) return setFailure("Paste your key first.");
     if (!agreed) return setFailure("Tick the box to say that you agree.");
+    if (!billing) return setFailure("Tick the box about billing. Without such a key, leave this out: the app works without it.");
     setFailure(null);
     setBusy(true);
     try {
-      const next = await api<AiKey>("/ai/key", { method: "POST", body: { key: value, agreed: true, version: info.consent.version } });
+      const next = await api<AiKey>("/ai/key", { method: "POST", body: { key: value, agreed, billing, version: info.consent.version } });
       setInfo(next);
       setReplacing(false);
       setAgreed(false);
+      setBilling(false);
       setDone("Your key is saved.");
       card.current?.focus(); // the form is gone
     } catch (err) {
@@ -58,6 +61,7 @@ export function GeminiKeyCard() {
       // the text to agree to may be what changed
       if (err instanceof ApiError && err.status === 422) {
         setAgreed(false);
+        setBilling(false);
         load();
       }
     } finally {
@@ -137,7 +141,7 @@ export function GeminiKeyCard() {
               </a>
               Sign in there.
             </li>
-            <li>Press &ldquo;Create API key&rdquo; and copy the key.</li>
+            <li>Press &ldquo;Create API key&rdquo;, choose a project with billing switched on, and copy the key.</li>
             <li>Paste it below and save.</li>
           </ol>
           <div className="grid gap-1.5 rounded-md bg-muted p-3 text-[0.8125rem]">
@@ -152,6 +156,10 @@ export function GeminiKeyCard() {
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
             <input type="checkbox" className="size-5 shrink-0 accent-[var(--primary)] md:size-4" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
             I have read this and I agree.
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
+            <input type="checkbox" className="size-5 shrink-0 accent-[var(--primary)] md:size-4" checked={billing} onChange={(e) => setBilling(e.target.checked)} />
+            {info.consent.billing}
           </label>
           <label className="grid gap-1.5 font-medium">
             Your Gemini key

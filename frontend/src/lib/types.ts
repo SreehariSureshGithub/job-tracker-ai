@@ -196,7 +196,7 @@ export type AiKey = {
   state: "ok" | "used_up" | "refused" | null;
   message: string | null;
   key_page: string;
-  consent: { version: string; points: string[] };
+  consent: { version: string; points: string[]; billing: string };
 };
 
 export type SyncGmail = {

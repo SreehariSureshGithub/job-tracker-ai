@@ -1,7 +1,7 @@
 """A person's own Gemini key: agreed to, tried once, kept encrypted, used for that person only.
 
-One row of sync_state, `gemini_key`: {"id", "ciphertext", "last4", "state", "added_at", "agreed"}. The encryption is
-bound to the person (crypto.seal_key), so a row copied into somebody else's cannot be opened there. No answer, log line,
+One row of sync_state, `gemini_key`: {"id", "ciphertext", "last4", "state", "added_at", "agreed", "billing"}. The encryption
+is bound to the person (crypto.seal_key), so a row copied into somebody else's cannot be opened there. No answer, log line,
 usage row, download or backup of ours holds the key (a backup made by Supabase holds the row, encrypted); `last4` is what the person sees of it.
 
 The stored key is read again before every single call (OwnKeyClient), so that removing or replacing it counts at once,
@@ -25,7 +25,8 @@ RPM, RPD = 8, 200  # a person's own limits: the owner's settings are about the o
 PER_SYNC = 40  # mails read with a key in one sync: the rest stays a question, and nobody holds up the others for long
 TRIES = ("gemini-key", 10, 600)  # keys tried per person in ten minutes
 
-CONSENT_VERSION = "1"
+CONSENT_VERSION = "2"
+BILLING = "This key belongs to a Google project with billing switched on."
 CONSENT = [
     "When the app’s own rules cannot read a mail for sure that may be about a job (also private mail from a contact or a "
     "company in your list), it sends three things to Google’s Gemini: the subject, "
@@ -35,8 +36,9 @@ CONSENT = [
     "automatic and can miss something.",
     "Two more things use your key: the text of a job post that you give the app to read, with the name of its site, and, for the weekly sentence on your "
     "dashboard, counts from your search and the name of the job site that answers you most.",
-    "On a free Gemini key, Google may use what is sent to improve its products, and people may read it. Google’s terms "
-    "for the Gemini API say what applies to your key.",
+    "Use a key from a Google project with billing switched on: Google’s terms do not allow personal information on the "
+    "free service, and mail is personal. Google can charge you for what the key is used for.",
+    "You must be 18 or older. Without such a key, skip this step: the app works without it.",
     "Your key is stored encrypted (its last four characters readable, to show you which one it is) and used only for you. "
     "You can remove it at any time; after that nothing more is sent.",
 ]
@@ -93,7 +95,7 @@ def status(client, s: Settings, *, allowed: bool) -> dict[str, Any]:
     return {
         "allowed": allowed, "saved": bool(rec), "last4": rec.get("last4") if mine else None, "added_at": rec.get("added_at"),
         "state": state, "message": MESSAGES.get(state), "key_page": KEY_PAGE,
-        "consent": {"version": CONSENT_VERSION, "points": CONSENT},
+        "consent": {"version": CONSENT_VERSION, "points": CONSENT, "billing": BILLING},
     }
 
 
@@ -173,7 +175,8 @@ def _try(client, key: str, s: Settings) -> str:
 
 
 def save(client, person_id: str, key: str, s: Settings) -> None:
-    """Try the key with one small call and keep it. Whatever goes wrong, the key stored before stays."""
+    """Try the key with one small call and keep it, with what was agreed to (the route has checked both). Whatever goes
+    wrong, the key stored before stays."""
     key = key.strip()
     if not _SHAPE.fullmatch(key):
         raise KeyRefused(422, MALFORMED)
@@ -184,6 +187,7 @@ def save(client, person_id: str, key: str, s: Settings) -> None:
         state_repo.set_state(client, KEY, {
             "id": secrets.token_hex(8), "ciphertext": crypto.seal_key(key, person_id, s), "last4": key[-4:],
             "state": state, "added_at": datetime.now(timezone.utc).isoformat(), "agreed": CONSENT_VERSION,
+            "billing": True,
         })
 
 

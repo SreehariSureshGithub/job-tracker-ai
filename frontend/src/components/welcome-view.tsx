@@ -145,8 +145,12 @@ function Key({ go, busy }: { go: Move; busy: boolean }) {
   return (
     <>
       <p>
-        With your own free key from Google, Gemini can read mail that ApplTrack cannot read for sure. Without one, that mail is shown to
-        you and you say what it is.
+        With a Gemini key of your own, Google&apos;s Gemini can read mail that ApplTrack cannot read for sure. Without one, that mail is
+        shown to you and you say what it is.
+      </p>
+      <p>
+        Use a key from a Google project with billing switched on: Google&apos;s terms do not allow personal information on the free
+        service. You must be 18 or older. Without such a key, skip this step. The app works without it.
       </p>
       <GeminiKeyCard />
       <Actions>

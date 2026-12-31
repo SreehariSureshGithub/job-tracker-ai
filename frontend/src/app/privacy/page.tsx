@@ -59,14 +59,14 @@ const SECTIONS: { title: string; points: string[] }[] = [
       "With your key, for received mail that the app opened and its own rules cannot read for sure (this can be private mail, see “What it reads”): the subject, the part of the sender’s address after the @, and up to the first 2,000 characters of the text. Mail about which you have already answered the question yourself, and mail you sent, is not sent to Gemini.",
       "Also with your key: the text of a job post that you give the app to read, with the name of its site but not the full link, and, for the weekly sentence on your dashboard, counts from your search and the name of the job site that answers you most.",
       "Links, e-mail addresses, phone numbers, one-time codes and the names it recognises are taken out first. This is automatic and can miss something. Company names stay in.",
-      "On a free Gemini key, Google may use what is sent to improve its products, and people may read it. Google’s own terms for the Gemini API say what applies to your key.",
+      "The app takes only a key from a Google project with billing switched on, because Google’s terms do not allow personal information on the free service. You must be 18 or older. Without such a key, skip this step: the app works without it. The app cannot check your project: you confirm it when you add the key, and that you did is stored with it. Google’s own terms for the Gemini API say what applies to your key.",
       "You can remove your key at any time. After that nothing more is sent.",
     ],
   },
   {
     title: "What it is used for",
     points: [
-      "The app uses your Gmail data only to keep your job tracker up to date. It does not sell it and does not use it for adverts. What Google may do with text sent to Gemini on a free key is said above.",
+      "The app uses your Gmail data only to keep your job tracker up to date. It does not sell it and does not use it for adverts. What is sent to Gemini, and with which key, is said above.",
     ],
   },
   {

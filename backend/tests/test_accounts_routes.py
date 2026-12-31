@@ -65,7 +65,7 @@ def key_of(w, person):
             other.add_account(BEN)
             _consent.append(other.enter(BEN).get("/ai/key")["consent"]["version"])
             other.close()
-    return {"key": gemini_key(person.key), "agreed": True, "version": _consent[0]}
+    return {"key": gemini_key(person.key), "agreed": True, "billing": True, "version": _consent[0]}
 
 
 def unsure_items(w):

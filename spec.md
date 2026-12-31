@@ -8,7 +8,7 @@ and shows a dashboard of insights.
 Goals:
 - Daily-use tool for the owner's job search, which the people the owner invites can use for theirs
 - Portfolio piece showing backend, frontend, data and applied-AI engineering
-- Entirely free to run (free tiers only)
+- Free to run (free tiers only), except Gemini: mail is personal, so it needs a paid key or none
 
 Key principles:
 - **Sync on open** (no background jobs in v1): when the user opens or logs in, the app syncs Gmail (if connected) and shows what changed
@@ -20,7 +20,7 @@ Key principles:
 - **Backend:** Python 3.11+, FastAPI, `supabase` Python client (or `psycopg`), `google-api-python-client`, `google-auth-oauthlib`, `google-genai`
 - **Frontend:** Next.js (App Router) + TypeScript + Tailwind + shadcn/ui; Recharts for charts
 - **Database:** Supabase Postgres (an existing project; its URL and keys live only in `backend/.env` and the host's settings)
-- **AI:** Gemini API free tier (Flash / Flash-Lite model, configurable)
+- **AI:** Gemini API (Flash / Flash-Lite model, configurable), optional, with a key from a Google project with billing switched on: Google's terms do not allow personal information on the free service
 - **Auth:** Google OAuth. Signing in and connecting Gmail are separate steps. Separate accounts, by invitation: the owner (the address in `ALLOWED_EMAIL`) and the people the owner has added, each with their own data
 - **Hosting (after local works):** Vercel (frontend), Render free tier (backend)
 - Frontend never talks to Supabase or Gemini directly; everything goes through the backend
@@ -216,7 +216,15 @@ Validate JSON (Pydantic); on invalid output, retry once, then fall back to rules
   Settings (`app/own_key.py`): used for them only, 8 calls a minute, 200 a day and 40 per sync, encrypted in their
   `sync_state` row `gemini_key` and bound to them. Without it nothing of theirs is sent: an unclear mail stays `pending`
   with an open `unsure_email` question (`app/unsure.py`), and their weekly insight and job-link extraction work without
-  AI. A key added later reads only mail whose question is still open. The limiter and its counts are per person. Names removed before text is sent come from the person's own profile (`OWN_NAME` for the
+  AI. A key added later reads only mail whose question is still open. The key has to be from a Google project with billing
+  switched on (Google's terms do not allow personal information on the free service) and its person 18 or older; without
+  such a key the step is skipped and the app works without it. Two ticks are required and checked on the server: the text
+  was read and agreed to, and "This key belongs to a Google project with billing switched on." The version of the text and
+  the second tick are stored with the key (`agreed`, `billing`).
+- **The owner without a server key** (`GEMINI_API_KEY` empty) is asked in the same way: unclear mail becomes an
+  `unsure_email` question, also mail that was waiting already. With a server key it waits for the AI as before, and questions
+  from the time without one close once their mail is read.
+- The limiter and its counts are per person. Names removed before text is sent come from the person's own profile (`OWN_NAME` for the
   owner only).
 - Track per-minute calls in memory and per-day calls from `ai_usage` (count today's rows; day resets at midnight America/Los_Angeles).
 - Minute limit hit → pause, show "Waiting Ns" in the UI (the page polls the sync job), resume automatically.

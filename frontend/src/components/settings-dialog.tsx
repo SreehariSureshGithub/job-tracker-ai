@@ -43,7 +43,10 @@ function Body({ section, notice, clearNotice }: { section: SettingsSection; noti
     return (
       <section className="surface grid min-w-0 gap-3 p-4">
         <h3 className="section-title">Your Gemini key (optional)</h3>
-        <p className="meta">Without a key the app still works: mail it cannot read for sure waits in Needs review.</p>
+        <p className="meta">
+          Only a key from a Google project with billing switched on, and only if you are 18 or older. Without one the app still works: mail
+          it cannot read for sure waits in Needs review.
+        </p>
         <GeminiKeyCard />
       </section>
     );

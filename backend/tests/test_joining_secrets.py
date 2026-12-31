@@ -114,18 +114,19 @@ def test_the_page_of_the_key_shows_four_characters(ai_world, logged):  # noqa: F
 
 
 BAD_BODIES = {
-    "a list": lambda k: {"key": [k], "agreed": True, "version": "1"},
-    "an object": lambda k: {"key": {"value": k}, "agreed": True, "version": "1"},
-    "far too long": lambda k: {"key": k * 40, "agreed": True, "version": "1"},
-    "in another field": lambda k: {"key": "", "agreed": True, "version": k},
-    "agreed is the key": lambda k: {"key": k, "agreed": k, "version": "1"},
-    "a field nobody knows": lambda k: {"key": k, "agreed": True, "version": "1", "api_key": k, k: k},
-    "no version": lambda k: {"key": k, "agreed": True},
-    "not agreed": lambda k: {"key": k, "agreed": False, "version": "1"},
+    "a list": lambda k: {"key": [k], "agreed": True, "billing": True, "version": "2"},
+    "an object": lambda k: {"key": {"value": k}, "agreed": True, "billing": True, "version": "2"},
+    "far too long": lambda k: {"key": k * 40, "agreed": True, "billing": True, "version": "2"},
+    "in another field": lambda k: {"key": "", "agreed": True, "billing": True, "version": k},
+    "agreed is the key": lambda k: {"key": k, "agreed": k, "billing": True, "version": "2"},
+    "a field nobody knows": lambda k: {"key": k, "agreed": True, "billing": True, "version": "2", "api_key": k, k: k},
+    "no version": lambda k: {"key": k, "agreed": True, "billing": True},
+    "billing is the key": lambda k: {"key": k, "agreed": True, "billing": k, "version": "2"},
+    "not agreed": lambda k: {"key": k, "agreed": False, "billing": True, "version": "2"},
     "only the key": lambda k: {"key": k},
     "a text alone": lambda k: k,
-    "with a line break": lambda k: {"key": k[:20] + "\n" + k[20:], "agreed": True, "version": "1"},
-    "with a letter of another alphabet": lambda k: {"key": k + "é", "agreed": True, "version": "1"},
+    "with a line break": lambda k: {"key": k[:20] + "\n" + k[20:], "agreed": True, "billing": True, "version": "2"},
+    "with a letter of another alphabet": lambda k: {"key": k + "é", "agreed": True, "billing": True, "version": "2"},
 }
 
 

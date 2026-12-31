@@ -91,6 +91,7 @@ class KeyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: SecretStr = Field(max_length=500)
     agreed: bool
+    billing: bool  # the key belongs to a Google project with billing switched on
     version: str = Field(max_length=20)
 
 
@@ -100,6 +101,8 @@ def save_key(body: KeyIn, person: Person = Depends(require_user)) -> dict[str, A
         raise HTTPException(403, "The app already uses the key set up on the server.")
     if not body.agreed or body.version != own_key.CONSENT_VERSION:
         raise HTTPException(422, "Read what is sent to Google and agree to it first.")
+    if not body.billing:
+        raise HTTPException(422, "The app takes only a key from a Google project with billing switched on. Without one, skip this step.")
     client = user_db(person)
     try:
         own_key.save(client, person.id, body.key.get_secret_value(), get_settings())

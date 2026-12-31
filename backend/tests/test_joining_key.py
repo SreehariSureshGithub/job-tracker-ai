@@ -1,7 +1,9 @@
 """A Gemini key of one's own (brief, part 2, and tests "no key; wrong key; key removed during a sync")."""
 import json
+import re
 import threading
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +15,7 @@ from joining_support import (
 )
 
 ANAS, BENS, NEW = gemini_key("ana"), gemini_key("ben"), gemini_key("ana, a second one")
+REPO = Path(__file__).resolve().parents[2]
 SHAPE = {"allowed", "saved", "last4", "added_at", "state", "message", "key_page", "consent"}
 
 
@@ -41,14 +44,35 @@ def test_what_is_told_before_a_key_is_there(ai_world):
     assert out["key_page"].startswith("https://aistudio.google.com/") or out["key_page"].startswith("https://ai.google.dev/")
 
 
-def test_the_text_to_agree_to_says_what_is_sent_and_what_google_may_do(ai_world):
-    """Which parts of a mail go to Google, and that with a free key Google may use them and people may read them."""
+BILLING = "This key belongs to a Google project with billing switched on."
+
+
+def test_the_text_to_agree_to_says_what_is_sent_and_which_key_it_takes(ai_world):
+    """Which parts of a mail go to Google, that the key must be a paid one and why, from which age, and that the step can be skipped."""
     consent = ai_key(newcomer(ai_world, ANA))["consent"]
-    assert set(consent) == {"version", "points"} and consent["version"] and len(consent["points"]) >= 2
+    assert set(consent) == {"version", "points", "billing"} and len(consent["points"]) >= 2
+    assert consent["billing"] == BILLING
+    assert consent["version"] not in ("", "1"), "the text changed, so whoever agreed to the first one has not agreed to this"
     text = " ".join(consent["points"]).lower()
-    for word in ("google", "subject", "free", "read"):
+    for word in ("google", "subject", "billing switched on", "do not allow personal information", "18 or older", "skip this step", "works without it"):
         assert word in text, word
-    assert "people" in text or "person" in text or "human" in text
+
+
+FREE = re.compile(r"\bfree\b[^.\n]{0,20}\bkey|\bkey\b[^.\n]{0,20}\bfree\b", re.I)
+TOLD = ["README.md", "spec.md", "backend/app/own_key.py", "backend/.env.example", "frontend/src/app/privacy/page.tsx", *(
+    f"frontend/src/components/{n}.tsx" for n in ("gemini-key-card", "welcome-view", "settings-dialog", "ai-usage-card", "your-data-card"))]
+
+
+@pytest.mark.parametrize("path", TOLD)
+def test_no_text_suggests_a_free_key(path):
+    said = (REPO / path).read_text(encoding="utf-8")
+    assert not FREE.findall(said) and not re.search(r"gemini[\w' ]{0,12} free tier", said, re.I)
+
+
+@pytest.mark.parametrize("path", ["README.md", "spec.md", "frontend/src/app/privacy/page.tsx", "frontend/src/components/welcome-view.tsx", "frontend/src/components/settings-dialog.tsx"])
+def test_every_text_about_the_key_names_billing_and_the_age(path):
+    said = " ".join((REPO / path).read_text(encoding="utf-8").split())
+    assert "billing switched on" in said and "18 or older" in said
 
 
 def test_the_owner_keeps_the_servers_key_and_has_none_here(three):
@@ -97,6 +121,14 @@ def test_a_good_key_is_tried_once_and_saved(ai_world):
     assert ai_key(w.enter(ANA)) == out
 
 
+def test_what_was_agreed_to_is_kept_with_the_key(ai_world):
+    """The version of the text and the word about billing, each on its own."""
+    tab = newcomer(ai_world, ANA)
+    save_key(ai_world, tab, ANAS)
+    kept = row(ai_world)["value"]
+    assert kept["agreed"] == ai_key(tab)["consent"]["version"] and kept["billing"] is True
+
+
 def test_the_test_call_is_the_same_for_everybody(ai_world):
     w = ai_world
     for p, key in ((ANA, ANAS), (BEN, BENS)):
@@ -104,7 +136,7 @@ def test_the_test_call_is_the_same_for_everybody(ai_world):
     assert asked_with(w, ANAS) == asked_with(w, BENS)
 
 
-@pytest.mark.parametrize("over", [{"agreed": False}, {"agreed": None}, {"agreed": "no"}, {"version": "an-old-one"}, {"version": ""}, {"version": None}], ids=str)
+@pytest.mark.parametrize("over", [{"agreed": False}, {"agreed": None}, {"agreed": "no"}, {"billing": False}, {"billing": None}, {"billing": "no"}, {"version": "1"}, {"version": "an-old-one"}, {"version": ""}, {"version": None}], ids=str)
 def test_without_agreeing_to_the_text_as_it_is_now_nothing_is_tried(ai_world, over):
     w = ai_world
     tab = newcomer(w, ANA)
@@ -118,7 +150,7 @@ def test_leaving_the_agreement_out_is_not_agreeing(ai_world):
     w = ai_world
     tab = newcomer(w, ANA)
     whole = key_body(tab, ANAS)
-    for missing in ("agreed", "version", "key"):
+    for missing in ("agreed", "billing", "version", "key"):
         r = tab.call("POST", "/ai/key", json={k: v for k, v in whole.items() if k != missing})
         assert r.status_code == 422 and ANAS not in r.text, (missing, r.text)
     assert w.google.ai_calls == []

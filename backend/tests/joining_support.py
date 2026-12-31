@@ -100,7 +100,7 @@ def ai_key(tab):
 
 
 def key_body(tab, key, **over):
-    return {"key": key, "agreed": True, "version": ai_key(tab)["consent"]["version"], **over}
+    return {"key": key, "agreed": True, "billing": True, "version": ai_key(tab)["consent"]["version"], **over}
 
 
 def try_key(world, tab, key, **over):
