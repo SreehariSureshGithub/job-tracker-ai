@@ -199,7 +199,10 @@ def redact(text: str, names: list[str]) -> str:
 def cut(text: str | None, limit: int) -> str:
     """The first `limit` characters, whole words only. Before anything is looked for in a text of any length."""
     text = text or ""
-    return text if len(text) <= limit else (text[:limit].rsplit(None, 1) or [""])[0]
+    if len(text) <= limit:
+        return text
+    whole = (text[:limit].rsplit(None, 1) or [""])[0]
+    return whole if len(whole) > limit * 0.8 else text[:limit]  # Japanese has no spaces to cut at
 
 
 def trim(text: str, limit: int) -> str:

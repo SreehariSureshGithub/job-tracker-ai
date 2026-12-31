@@ -174,7 +174,7 @@ def _meta(msg: dict[str, Any]) -> MailMeta:
         id=msg["id"],
         thread_id=msg["threadId"],
         from_header=_header(msg, "From"),
-        subject=_header(msg, "Subject"),
+        subject=_header(msg, "Subject")[:1000],
         received_at=datetime.fromtimestamp(ms / 1000, tz=timezone.utc),
         labels=msg.get("labelIds", []),
         to_header=", ".join(h for h in (_header(msg, "To"), _header(msg, "Cc")) if h),
@@ -190,21 +190,30 @@ def _attachments(part: dict[str, Any], out: list[str]) -> None:
         _attachments(p, out)
 
 
-def _walk(part: dict[str, Any], out: dict[str, str], *, inner: bool = False) -> None:
+def _attached(part: dict[str, Any]) -> bool:
+    how = next((h.get("value", "") for h in part.get("headers") or [] if h.get("name", "").lower() == "content-disposition"), "")
+    return how.strip().lower().startswith("attachment")
+
+
+def _walk(part: dict[str, Any], out: dict[str, str], named: dict[str, str], within: str = "") -> None:
+    """The texts of a mail in `out`; one that has a file name in `named`. An attached file or mail is never opened."""
     mime = part.get("mimeType", "")
-    if inner and (part.get("filename") or mime == "message/rfc822"):  # an attached file or mail is never opened
+    if _attached(part) or (within and mime == "message/rfc822") or (part.get("filename") and within != "multipart/alternative"):
         return
-    data = part.get("body", {}).get("data")
-    if data and mime in ("text/plain", "text/html") and mime not in out:
-        out[mime] = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
+    data, found = part.get("body", {}).get("data"), named if part.get("filename") else out
+    if data and mime in ("text/plain", "text/html") and mime not in found:
+        found[mime] = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
     for p in part.get("parts", []) or []:
-        _walk(p, out, inner=True)
+        _walk(p, out, named, mime or "?")
 
 
 def message_body(msg: dict[str, Any]) -> MailBody:
-    """Text, HTML and attachment names of one full-format message."""
+    """Text, HTML and attachment names of one full-format message. Some programs give the text itself a file name: that
+    one counts only where the forms of one text stand, and when there is no other."""
     found: dict[str, str] = {}
-    _walk(msg.get("payload", {}), found)
+    named: dict[str, str] = {}
+    _walk(msg.get("payload", {}), found, named)
+    found = found or named
     files: list[str] = []
     _attachments(msg.get("payload", {}), files)
     return MailBody(text=found.get("text/plain"), html=found.get("text/html"), attachments=files)
