@@ -130,7 +130,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                   <X className="size-4" />
                 </DialogPrimitive.Close>
               </div>
-              <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
+              <div className="relative grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
                 <Body section={current.id} notice={notice} clearNotice={() => setNotice(null)} />
                 {current.id === "account" && !joining && (
                   <p className="meta">
