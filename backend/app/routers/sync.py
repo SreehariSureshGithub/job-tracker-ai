@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
-from .. import emails_repo, gmail, gmail_link, logs, people, state_repo, sync, sync_gate, sync_turns, welcome, zone
+from .. import emails_repo, gmail, gmail_link, logs, people, state_repo, sync, sync_gate, sync_turns, unsure, welcome, zone
 from ..ai import AiService, available_to
 from ..auth import require_user
 from ..config import get_settings
@@ -67,7 +67,8 @@ def _sync(person: Person, gate: sync_gate.Gate) -> Iterator[dict[str, Any]]:
     ai = AiService.from_settings(client, settings, names, person)  # AI problems never fail the sync (see ai.py)
     try:
         yield from sync.run_sync(sync.SupabaseStore(client), source, own_address=own, ai=ai, gate=gate,
-                                 invited=not person.is_owner, allowed=partial(people.is_active, person.id))
+                                 invited=not person.is_owner, asks=unsure.asks(settings, person),
+                                 allowed=partial(people.is_active, person.id))
     except gmail.ReconnectRequired as e:
         yield {"type": "error", "reconnect_required": True, "message": str(e)}
     except Exception as e:  # noqa: BLE001 - reported on the page and in the log (type and location only)

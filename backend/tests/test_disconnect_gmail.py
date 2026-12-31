@@ -345,8 +345,9 @@ def test_the_pages_writes_work_while_disconnected(world):  # noqa: F811
     added = world.post("/applications", {"company": "Umber Works", "role": "Data Engineer", "platform": "Indeed"}, status=201)
     assert added["app_code"] in world.db.apps
     assert world.patch("APP-002", status="Under Review", notes="They called.")["display_status"] == "Under Review"
-    (item,) = world.db.open_reviews
+    item, unread = world.db.open_reviews
     assert world.post(f"/review/{shown(item['id'])}/resolve", {"action": "reassign", "app_code": "APP-002"})["app_code"] == "APP-002"
+    assert world.post(f"/review/{shown(unread['id'])}/answer", {"kind": "not_job"})["status"] == "dismissed"
     drafts = [{"type": "new_application", "status": "open", "app_code": None, "gmail_message_id": None, "reason": "Not on your list.", "resolved_at": None,
                "payload": {"draft": {"company": c, "role": "Analyst", "platform": "Indeed", "date_applied": "2026-12-20"}}} for c in ("Lark Field", "Moss End")]
     ids = [shown(world.db.mine.table("review_items").insert(d).execute().data[0]["id"]) for d in drafts]
@@ -388,7 +389,7 @@ def test_asking_for_a_sync_is_answered_calmly(world, logged, state):  # noqa: F8
 
 def test_a_mails_full_text_falls_back_to_the_stored_summary(world, logged):  # noqa: F811
     full(world)
-    (item,) = world.db.open_reviews
+    item = next(r for r in world.db.open_reviews if r["gmail_message_id"] == "m3")
     out = world.get(f"/review/{shown(item['id'])}/email")
     assert (out["source"], out["gmail_connected"]) == ("gmail", True) and "last year" in out["text"]
     world.disconnect()

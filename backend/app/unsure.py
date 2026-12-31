@@ -1,7 +1,8 @@
 """Mail that nobody could read for sure, as a question: "We could not read this for sure".
 
-Only for people who were invited; the owner's page works as it always did. Such mail is stored as `pending` and has one
-open review item of type `unsure_email`, so that nothing waits where its owner cannot see it. The item keeps what the
+For people who were invited, and for the owner while the server has no Gemini key (`asks`); with one, the owner's mail
+waits for the AI as it always did. Such mail is stored as `pending` and has one open review item of type `unsure_email`, so
+that nothing waits where its owner cannot see it. The item keeps what the
 rules would have asked (a suggested application, a draft). It ends in one of three ways:
 - the person says what the mail is (`answer`): applied to its application as if the rules had read it, or turned into the
   ordinary question about an application;
@@ -14,8 +15,9 @@ neither sent to Gemini by a later step nor overwritten by an answer that was und
 from datetime import datetime
 from typing import Any
 
-from . import emails_repo
+from . import ai, emails_repo
 from .classifier import STATUS_FOR_CLASS
+from .config import Settings
 from .intake import CLASS_EVENT, platform_of
 from .review import UNSURE, UNSURE_GROUP, ReviewError, Store, app_or_fail, attach_changes, local_date, same_job, write_app
 from .sync_gate import KeyedLocks
@@ -28,6 +30,11 @@ KINDS = {  # what the buttons say -> how such a mail is classified
 }
 _WAITING = ("interview", "test", "reply")  # what a person has to do something about
 _locks = KeyedLocks()
+
+
+def asks(s: Settings, person) -> bool:
+    """Does mail that could not be read become a question to this person?"""
+    return not person.is_owner or not ai.key_for(s, person)
 
 
 def settling(user_id: str | None):
@@ -50,9 +57,9 @@ def _of_row(row: dict[str, Any]) -> dict[str, Any]:
             "classification": row.get("classification"), "summary": row.get("summary")}
 
 
-def make_good(store) -> int:
-    """Mail that waits without an open question gets one, and a question about mail that was read is closed. Both are
-    left behind by a run cut short, or by a time before there were such questions. Returns how many were asked."""
+def make_good(store, *, ask: bool = True) -> int:
+    """Mail that waits without an open question gets one (`ask`), and a question about mail that was read is closed. Both
+    are left behind by a run cut short, or by a time before there were such questions. Returns how many were asked."""
     waiting = {r["gmail_message_id"]: r for r in store.all_pending()}
     named: set[str] = set()
     for item in store.open_review_items():
@@ -62,7 +69,7 @@ def make_good(store) -> int:
         named.update(emails_repo.item_message_ids(item))
     asked = 0
     for mid, row in waiting.items():
-        if mid not in named:
+        if ask and mid not in named:
             asked += store.create_review_item(TYPE, app_code=row.get("app_code"), gmail_message_id=mid,
                                               payload=_of_row(row), reason=REASON)
     return asked

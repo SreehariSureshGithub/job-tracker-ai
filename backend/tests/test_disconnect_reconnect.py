@@ -74,7 +74,7 @@ def test_nothing_is_skipped_and_nothing_is_read_twice(world, days):  # noqa: F81
     assert all(fetched[n] == 1 for n in ("n1", "n2", "n3", "n4")) and not set(fetched) & {"m1", "m2"}
     assert {r["id"]: r for r in world.db.reviews if r["id"] in questions} == questions
     about = Counter(r["gmail_message_id"] for r in world.db.reviews)
-    assert about == {"m3": 1, "n1": 1, "n3": 1}
+    assert about == {"m3": 1, "m4": 1, "n1": 1, "n2": 1, "n3": 1}  # m4 and n2: could not be read, and the server has no key
     assert Counter(a["company"] for a in world.db.apps.values()) == {"Globex": 1, "Initech": 1, "Palm Circuit": 1}
 
 
@@ -93,13 +93,15 @@ def test_a_second_sync_changes_nothing(world, days):  # noqa: F811
 
 def test_what_you_dismissed_is_not_asked_again(world):  # noqa: F811
     before_the_pause(world)
-    (item,) = world.db.open_reviews
+    assert {r["gmail_message_id"] for r in world.db.open_reviews} == {"m3", "m4"}
+    items = list(world.db.open_reviews)
     away(world, 92)
-    world.post(f"/review/{shown(item['id'])}/resolve", {"action": "dismiss"})  # while disconnected
+    for item in items:
+        world.post(f"/review/{shown(item['id'])}/resolve", {"action": "dismiss"})  # while disconnected
     world.connect()
     world.clean_sync()
     world.clean_sync()
-    assert Counter(r["gmail_message_id"] for r in world.db.open_reviews) == {"n1": 1, "n3": 1}
+    assert Counter(r["gmail_message_id"] for r in world.db.open_reviews) == {"n1": 1, "n2": 1, "n3": 1}
 
 
 @pauses
@@ -117,7 +119,8 @@ def test_mail_waiting_for_the_ai_waits_through_the_pause_and_is_then_read(world,
     world.clean_sync()
     assert len(world.google.asked("gemini")) == 2 and len(world.db.tables["ai_usage"]) == 2
     assert {world.db.emails[i]["summary_source"] for i in waiting} == {"ai"}
-    assert len(world.db.open_reviews) == 1  # still the one question about m3
+    assert Counter(r["gmail_message_id"] for r in world.db.open_reviews)["m3"] == 1  # still the one question about it
+    assert not [r for r in world.db.open_reviews if r["type"] == "unsure_email"]  # and none that says nobody could read it
     after = lasting(world)
     world.clean_sync()
     assert len(world.google.asked("gemini")) == 2 and lasting(world) == after
@@ -169,4 +172,4 @@ def test_the_browser_connects_disconnects_and_connects_in_a_row(world):  # noqa:
         ids.add(world.db.state("gmail_connection")["id"])
         world.clean_sync()
         assert world.disconnect()["state"] == "disconnected"
-    assert len(ids) == 3 and len(world.db.emails) == 4 and len(world.db.reviews) == 1
+    assert len(ids) == 3 and len(world.db.emails) == 4 and [r["gmail_message_id"] for r in world.db.reviews] == ["m3", "m4"]

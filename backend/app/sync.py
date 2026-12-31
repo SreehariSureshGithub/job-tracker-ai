@@ -300,11 +300,12 @@ def process_email(
     existing: bool = False,
     can_create: bool = True,
     own: str = "",
-    invited: bool = False,
+    asks: bool = False,
+    asked: bool = False,
 ) -> None:
     """Process one incoming e-mail. `ai` is Gemini's answer for it, if it was asked (only ever for mail the rules were
-    unsure about). `existing=True` updates a row stored earlier instead of inserting a new one. `invited`: its person is
-    not the owner, and is asked about mail that nobody could read (see unsure.py)."""
+    unsure about). `existing=True` updates a row stored earlier instead of inserting a new one. `asks`: its person is
+    asked about mail that nobody could read (see unsure.py). `asked`: there may be such a question about it already."""
     cls: Classification = reading.classification
     jobs = distinct_jobs(reading.jobs)
     if reading.complete and jobs:
@@ -317,10 +318,10 @@ def process_email(
         summary = _storable(mask_codes(ai.summary or "")) or summary
     pending = reading.needs_ai and not use_ai  # unsure and no AI yet: it waits for a later sync
     filed = file_mail(store, idx, meta, reading, cls, summary, ai=ai if use_ai else None, counters=counters, own=own,
-                      can_create=can_create, ask_what=invited and pending)
+                      can_create=can_create, ask_what=asks and pending)
 
     needs_review = bool(filed.review)
-    if invited and not needs_review:  # the rules know enough, and nothing is left to ask: it does not wait
+    if asks and not needs_review:  # the rules know enough, and nothing is left to ask: it does not wait
         pending = False
     row = {
         "gmail_message_id": meta.id,
@@ -340,7 +341,7 @@ def process_email(
         _store_items(store, idx, meta, filed, several=len(jobs) > 1, again=existing, counters=counters)
 
     if existing:
-        if invited:  # the new question before the mail counts as read: cut short in between, it is read once more
+        if asked:  # the new question before the mail counts as read: cut short in between, it is read once more
             ask()
         fields = ["app_code", "classification", "confidence", "summary", "summary_source"]
         if needs_review:  # never cleared here: a question asked earlier may still be open
@@ -351,7 +352,7 @@ def process_email(
         store.insert_email(row)
     counters.bump("by_ai" if use_ai else "pending" if pending else "by_rules")
     counters.layout(meta, reading)
-    if not (existing and invited):
+    if not (existing and asked):
         ask()
     elif not pending:
         unsure.close_read(store, meta.id)
@@ -374,10 +375,12 @@ def run_sync(
     gate: Gate | None = None,
     allowed: Callable[[], bool] | None = None,
     invited: bool = False,
+    asks: bool | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield progress events: start, listed, progress..., done | error | stopped. Only one run of a person at a time.
     `allowed` says whether they may still be synced; it is asked with every look at the connection. `invited`: they are
-    not the owner. They may have chosen a first import, and mail nobody could read becomes a question to them."""
+    not the owner, and may have chosen a first import. `asks`: mail nobody could read becomes a question to them; if it is
+    not said, that is so for everybody who was invited."""
     lock = _locks.get(getattr(store, "user_id", None))
     if not lock.acquire(blocking=False):
         yield {"type": "busy", "message": "A sync is already running."}
@@ -389,7 +392,8 @@ def run_sync(
             store = Gated(store, gate, STORE_WRITES)
             if ai is not None:
                 ai.usage = Gated(usage, gate, ("log",))
-        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate, allowed, invited)
+        yield from _run(store, source, own_address, now or datetime.now(timezone.utc), ai, gate, allowed, invited,
+                        invited if asks is None else asks)
     except SyncStopped:
         stopped = True
     except Exception:
@@ -406,7 +410,7 @@ def run_sync(
 
 def _run(
     store: Store, source, own_address: str | None, now: datetime, ai: AiService | None = None, gate: Gate | None = None,
-    allowed: Callable[[], bool] | None = None, invited: bool = False,
+    allowed: Callable[[], bool] | None = None, invited: bool = False, asks: bool = False,
 ) -> Iterator[dict[str, Any]]:
     unit = gate.unit if gate is not None else nullcontext
     connection = store.get_state(gmail_link.KEY)
@@ -433,9 +437,11 @@ def _run(
     from_day = welcome.waiting_import(chosen)
     if from_day:  # on a first run the chosen day is the answer to "how far back?"
         since = from_day if first_run else min(since, from_day)
-    if invited:
+    # Questions asked while the server had no key are still closed once their mail is read, though no new ones are asked.
+    asked = asks or any(i["type"] == unsure.TYPE for i in store.open_review_items())
+    if asked:
         with unit(), unsure.settling(store.user_id):
-            unsure.make_good(store)
+            unsure.make_good(store, ask=asks)
     yield {"type": "start", "since": since.isoformat(), "first_run": first_run}
 
     history_id = source.profile_history_id()
@@ -510,8 +516,8 @@ def _run(
         ai.begin()  # today's usage, from ai_usage
 
     def settling():
-        """While a mail of an invited person is settled, they cannot be answering it at the same moment."""
-        return unsure.settling(store.user_id) if invited else nullcontext()
+        """While a mail that may have been asked about is settled, its person cannot be answering at the same moment."""
+        return unsure.settling(store.user_id) if asked else nullcontext()
 
     # Backlog: e-mails stored 'pending' by earlier syncs (the rules were unsure and the AI was out of quota or off).
     # First pass is free: a pending e-mail whose sender + subject are now recognisably junk is closed without a call.
@@ -521,11 +527,11 @@ def _run(
         c = classify(row.get("subject"), "", row.get("from_address"))
         if c.classification == "Irrelevant" and c.confident:
             with unit(), settling():
-                if invited and not store.is_pending(row["gmail_message_id"]):
+                if asked and not store.is_pending(row["gmail_message_id"]):
                     continue
                 store.update_email(row["gmail_message_id"], {
                     "classification": "Irrelevant", "confidence": round(c.confidence, 2), "summary_source": "rules"})
-                if invited:
+                if asked:
                     unsure.close_read(store, row["gmail_message_id"])
             counters.bump("backlog_irrelevant")
         else:
@@ -545,7 +551,7 @@ def _run(
         """Process one chunk, oldest first: AI answers for the unsure incoming mail (most important first), then each
         e-mail through its own path. Sent mail never reaches the AI."""
         nonlocal done_n
-        waited = invited and existing and not can_create  # asked about in Needs review
+        waited = asked and existing and not can_create  # asked about in Needs review
         readings: dict[str, Any] = {}  # incoming: a Reading; sent: the cleaned text
         for m, b in items:
             try:
@@ -589,7 +595,7 @@ def _run(
                             remember_dirty()  # before the next yield: an abort must not lose the follow-up count
                     else:
                         process_email(store, idx, meta, reading, counters, away, ai=answer, existing=existing,
-                                      can_create=can_create, own=own, invited=invited)
+                                      can_create=can_create, own=own, asks=asks, asked=asked)
                     save_away()
             except Exception as e:  # one bad email must not stop the sync
                 counters.bump("errors")

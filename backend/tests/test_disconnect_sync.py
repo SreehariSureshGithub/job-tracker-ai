@@ -46,7 +46,8 @@ INSIDE = {  # after this write the mail is not complete yet, or only just: (the 
     "the e-mail row after that": (writes("emails", gmail_message_id="m2"), 2),
     "an e-mail row that needs review": (writes("emails", gmail_message_id="m3"), 3),
     "its review item": (writes("review_items", gmail_message_id="m3"), 3),
-    "an e-mail row and nothing else": (writes("emails", gmail_message_id="m4"), 4),
+    "an e-mail row nobody could read": (writes("emails", gmail_message_id="m4"), 4),
+    "the question about it": (writes("review_items", gmail_message_id="m4"), 4),
 }
 
 

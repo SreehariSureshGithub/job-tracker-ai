@@ -110,8 +110,8 @@ export function AiUsageCard() {
         )}
         {usage && !member && !usage.configured && (
           <p className="text-sm text-muted-foreground">
-            AI is off (no <code>GEMINI_API_KEY</code>, or <code>GEMINI_RPD_LIMIT=0</code>). Sync still works: emails the quick rules
-            are unsure about wait as <em>Pending</em> until AI is on.
+            AI is off (no <code>GEMINI_API_KEY</code>, or <code>GEMINI_RPD_LIMIT=0</code>). Sync still works: without a key, emails the
+            quick rules are unsure about are asked about in Needs review; with the limit at 0 they wait as <em>Pending</em>.
           </p>
         )}
         {usage?.configured && !member && <Meter u={usage} />}

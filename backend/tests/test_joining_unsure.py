@@ -5,6 +5,7 @@ import threading
 import pytest
 
 from accounts_support import ALEX, ANA, BEN, code, letter, mail_id, three, w  # noqa: F401
+from app import config
 from disconnect_support import hours_ago
 from joining_support import (
     KINDS, REASON, UNSURE, ai_world, answer, app_row, asked_with, clear_rejection, gemini_key, mail_row, newcomer, nothing_waits_invisibly, open_about, owner_has_a_key,  # noqa: F401
@@ -63,16 +64,99 @@ def test_the_mail_behind_it_can_be_read_in_the_app(w, ana):
         assert ANA.word in ana.get(f"/review/{i['id']}/email")["text"]
 
 
-def test_the_owners_page_stays_as_it_is(three):
-    """With the AI off, the owner's unread mail waits as before, without questions of the new kind."""
-    three.deliver(ALEX, unclear(ALEX, 40, at=hours_ago(2, three.clock.now), thread="t-1"), unclear(ALEX, 41, at=hours_ago(1, three.clock.now)))
+# ---- the owner -------------------------------------------------------------------------------------------------------
+
+
+def owners_mail(world, *numbers):
+    """Unclear mail for the owner: 40 on the thread of an application, the others on none."""
+    now = world.clock.now
+    world.deliver(ALEX, *(unclear(ALEX, n, at=hours_ago(2 if n == 40 else 1, now), thread="t-1" if n == 40 else None) for n in numbers))
+
+
+def server_key(world, state="good"):
+    key = owner_has_a_key(world)
+    world.google.ai_keys[key] = state
+    return key
+
+
+def no_server_key(world):
+    world.mp.setenv("GEMINI_API_KEY", "")
+    config.get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("state", ["good", "used_up", "wrong", "overloaded"])
+def test_with_a_server_key_the_owners_page_stays_as_it_is(three, state):
+    """Read, or waiting for the AI as before: never a question of the new kind, whatever Google answers."""
+    server_key(three, state)
+    owners_mail(three, 40, 41)
     alex = three.enter(ALEX)
     before = alex.get("/review")
     sync(three, alex)
     now = alex.get("/review")
     assert not three.place.rows("review_items", user_id=ALEX.id, type=UNSURE)
-    assert now["groups"].get("unsure", 0) == 0 and {k for k in now["groups"] if k != "unsure"} == {k for k in before["groups"] if k != "unsure"}
-    assert set(now["counts"]) == set(before["counts"])
+    assert unread(three, ALEX) >= (set() if state == "good" else {mail_id(40), mail_id(41)})
+    assert "unsure" not in now["groups"] and set(now["groups"]) == set(before["groups"])
+
+
+def test_without_a_server_key_the_owner_is_asked_as_everybody_is(three):
+    owners_mail(three, 40, 41)
+    alex = three.enter(ALEX)
+    sync(three, alex)
+    items = unsure(alex)
+    assert {mail_id(40), mail_id(41)} <= set(items)
+    assert {(i["type"], i["reason"], i["group"], i["status"]) for i in items.values()} == {(UNSURE, REASON, "unsure", "open")}
+    assert nothing_waits_invisibly(three, ALEX) >= {mail_id(40), mail_id(41)}
+    before = three.place.rows("review_items", user_id=ALEX.id)
+    sync(three, alex)
+    assert three.place.rows("review_items", user_id=ALEX.id) == before, "asked twice"
+    assert not [r for p in (ANA, BEN) for r in three.place.rows("review_items", user_id=p.id) if r["gmail_message_id"] in (mail_id(40), mail_id(41))]
+
+
+def test_the_owner_can_answer_such_a_question(three):
+    owners_mail(three, 40)
+    alex = three.enter(ALEX)
+    sync(three, alex)
+    answer(alex, unsure(alex)[mail_id(40)], "rejection")
+    assert app_row(three, ALEX, code(1))["status"] == "Rejected" and mail_id(40) not in unread(three, ALEX) and mail_id(40) not in unsure(alex)
+
+
+def test_mail_that_already_waited_is_asked_about_once_the_server_has_no_key(three):
+    """It was stored while a key was there and its limit was used up. The key goes: the mail does not wait where nobody sees it."""
+    server_key(three, "used_up")
+    owners_mail(three, 40, 41)
+    alex = three.enter(ALEX)
+    sync(three, alex)
+    assert not unsure(alex) and {mail_id(40), mail_id(41)} <= unread(three, ALEX)
+    no_server_key(three)
+    sync(three, alex)
+    assert mail_id(40) in unsure(alex)
+    assert {mail_id(40), mail_id(41)} <= nothing_waits_invisibly(three, ALEX), "41 has the ordinary question it got before"
+
+
+def test_a_server_key_that_comes_later_closes_the_owners_questions(three):
+    """The mail is read, its question goes, and what the owner said meanwhile stays."""
+    owners_mail(three, 40, 41, 42)
+    alex = three.enter(ALEX)
+    sync(three, alex)
+    answer(alex, unsure(alex)[mail_id(40)], "rejection")
+    said = mail_row(three, ALEX, mail_id(40)), app_row(three, ALEX, code(1))
+    server_key(three)
+    sync(three, alex)
+    assert (mail_row(three, ALEX, mail_id(40)), app_row(three, ALEX, code(1))) == said
+    assert not {mail_id(n) for n in (40, 41, 42)} & (set(unsure(alex)) | unread(three, ALEX))
+    nothing_waits_invisibly(three, ALEX)  # mail 9 is not in Gmail any more: nobody can read it, and it stays a question
+    assert mail_row(three, ALEX, mail_id(41))["summary_source"] == "ai"
+
+
+def test_questions_from_before_stay_while_a_new_server_key_reads_nothing_and_no_new_one_comes(three):
+    owners_mail(three, 40)
+    alex = three.enter(ALEX)
+    sync(three, alex)
+    before = set(unsure(alex))
+    server_key(three, "used_up")
+    owners_mail(three, 41)
+    sync(three, alex)
+    assert mail_id(40) in before and set(unsure(alex)) == before and mail_id(41) in unread(three, ALEX)
 
 
 # ---- the six answers -------------------------------------------------------------------------------------------------

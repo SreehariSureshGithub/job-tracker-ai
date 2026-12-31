@@ -546,7 +546,7 @@ def results_after(apps, mails, clock):
     db, google = WatchedDB(apps), Google(clock)
     google.add(*mails)
     creds = SimpleNamespace(token=google.issue(OWNER, "access"))
-    events = list(sync.run_sync(sync.SupabaseStore(db.mine), gmail.GmailSource(google.build("gmail", "v1", creds)), own_address=OWNER, now=clock.now))
+    events = list(sync.run_sync(sync.SupabaseStore(db.mine), gmail.GmailSource(google.build("gmail", "v1", creds)), own_address=OWNER, asks=True, now=clock.now))
     assert events[-1]["type"] == "done" and not events[-1]["summary"]["errors"], events[-1]
     return mail_results(db.tables)
 
