@@ -163,11 +163,12 @@ def test_split_by_any_sign(sign):
             assert hidden(sent(line.format(code), "Hello.")), code
 
 
-def test_keycaps():
+def test_keycaps_and_circles():
     """As some shops write it: every digit in its own picture."""
     keycaps = "".join(f"{d}\ufe0f\u20e3" for d in CODE)
     bold = "".join(chr(0x1D7CE + int(d)) for d in CODE)
-    for code in (keycaps, " ".join(f"{d}\ufe0f\u20e3" for d in CODE), bold):
+    circles = "".join("\u24ea" if d == "0" else chr(0x2460 + int(d) - 1) for d in CODE)
+    for code in (keycaps, circles, " ".join(f"{d}\ufe0f\u20e3" for d in CODE), bold):
         for line in LINES:
             assert hidden(sent("Hello", line.format(code))), (ascii(code), line)
 
