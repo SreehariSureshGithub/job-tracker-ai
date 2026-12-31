@@ -5,7 +5,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from .. import gmail_link, sync, welcome
+from .. import gmail_link, sync, sync_gate, welcome
 from ..auth import require_user
 from ..db import user_db
 from ..people import Person
@@ -15,6 +15,7 @@ from .sync import start_job
 router = APIRouter(tags=["welcome"])
 
 BUSY = "Your mail is being read right now. Wait until that is done, then try again."
+_opening = sync_gate.KeyedLocks()  # one press of a person after the other: the second must not undo the first
 
 
 @router.get("/welcome")
@@ -51,13 +52,14 @@ def start_import(body: ImportIn, person: Person = Depends(require_user)) -> dict
     client = user_db(person)
     if gmail_link.state(client)[0] != gmail_link.CONNECTED:
         raise HTTPException(409, "Connect Gmail first.")
-    job = JOBS.get(person.id)
-    if (job and job.running) or sync.is_running(person.id):
-        raise HTTPException(409, BUSY)
-    before = welcome.stored_import(client)
-    chosen = welcome.open_import(client, since)
-    job, started = start_job(person)
-    if not started:  # another tab was faster, and its sync may not know of the day
-        welcome.put_back(client, before)
-        raise HTTPException(409, BUSY)
+    with _opening.get(person.id):
+        job = JOBS.get(person.id)
+        if (job and job.running) or sync.is_running(person.id):
+            raise HTTPException(409, BUSY)
+        before = welcome.stored_import(client)
+        chosen = welcome.open_import(client, since)
+        job, started = start_job(person)
+        if not started:  # a sync of another tab was faster, and may not know of the day
+            welcome.put_back(client, before)
+            raise HTTPException(409, BUSY)
     return {"started": True, "job": job.public(), "import": chosen}
