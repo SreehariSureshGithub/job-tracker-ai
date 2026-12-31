@@ -19,14 +19,14 @@ import json
 import re
 import socket
 import time
+from html.parser import HTMLParser
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
 import urllib3
 
 from .constants import PLATFORMS
-from .mail_text import html_to_text, mask_codes
-from .number_mask import mask_numbers
+from .mail_text import CODE_MASK, html_to_text, mask_codes
 from .prompting import cut, fill, known_names, load_prompt, neutralise, redact
 from .demo.guard import forbid_in_demo
 
@@ -171,21 +171,70 @@ def fetch_page(url: str, *, opener: Callable[..., Any] = _open, resolve=_resolve
 # ---- extraction ------------------------------------------------------------------------------------------------
 
 
+def _host(url: str | None) -> str:
+    try:
+        return (urlparse(url).hostname or "").lower() if url else ""
+    except ValueError:  # "http://[bad"
+        return ""
+
+
 def platform_for(url: str | None) -> str | None:
-    host = (urlparse(url).hostname or "").lower() if url else ""
+    host = _host(url)
     for key, name in (("linkedin.", "LinkedIn"), ("indeed.", "Indeed"), ("bayt.", "Bayt"), ("naukrigulf.", "Naukrigulf")):
         if key in host:
             return name
     return "Company Website" if host else None
 
 
-def _jsonld_jobposting(html: str) -> dict[str, Any] | None:
-    for m in re.finditer(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.S | re.I):
+class _Page(HTMLParser):
+    """The title of a page and its structured data. Read tag by tag: a pattern looked for in a whole page of somebody
+    else's making can take minutes, and holds up everybody meanwhile."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.og_title: str | None = None
+        self.title: list[str] = []
+        self.data: list[list[str]] = []
+        self._in: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        got = dict(attrs)
+        self._in = None
+        if tag == "meta" and self.og_title is None and (got.get("property") or "").lower() == "og:title":
+            self.og_title = got.get("content") or None
+        elif tag == "title" and not self.title:
+            self._in = self.title
+        elif tag == "script" and (got.get("type") or "").lower() == "application/ld+json" and len(self.data) < 50:
+            self._in = []
+            self.data.append(self._in)
+
+    def handle_endtag(self, tag):
+        if tag in ("title", "script"):
+            self._in = None
+
+    def handle_data(self, data):
+        if self._in is not None:
+            self._in.append(data)
+
+
+def _read_page(html: str) -> _Page:
+    page = _Page()
+    try:
+        page.feed(html)
+        page.close()
+    except Exception:  # noqa: BLE001 - a broken page gives what was found so far
+        pass
+    return page
+
+
+def _jsonld_jobposting(page: _Page) -> dict[str, Any] | None:
+    for parts in page.data:
         try:
-            data = json.loads(m.group(1).strip())
-        except json.JSONDecodeError:
+            data = json.loads("".join(parts).strip())
+        except (ValueError, RecursionError):
             continue
-        for obj in data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []:
+        found = data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []
+        for obj in found if isinstance(found, list) else []:
             if isinstance(obj, dict) and obj.get("@type") in ("JobPosting", ["JobPosting"]):
                 return obj
     return None
@@ -205,6 +254,7 @@ def _location(jp: dict[str, Any]) -> str | None:
     return None
 
 
+_MAX_TITLE = 300
 _TITLE_PATTERNS = [
     re.compile(r"^(?P<company>.+?) hiring (?P<role>.+?) in (?P<location>.+?) \| LinkedIn", re.I),
     re.compile(r"^(?P<role>.+?) - (?P<company>.+?) - (?P<location>.+?) \| Indeed", re.I),
@@ -215,15 +265,14 @@ _TITLE_PATTERNS = [
 def from_html(html: str, url: str | None) -> dict[str, Any]:
     """Fields found without AI (JSON-LD, then the page title)."""
     out: dict[str, Any] = {"platform": platform_for(url)}
-    jp = _jsonld_jobposting(html)
+    page = _read_page(html)
+    jp = _jsonld_jobposting(page)
     if jp:
         org = jp.get("hiringOrganization")
         out["company"] = (org.get("name") if isinstance(org, dict) else org) or None
         out["role"] = jp.get("title") or None
         out["location"] = _location(jp)
-    m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html, re.I) or re.search(
-        r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
-    title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    title = " ".join((page.og_title or "".join(page.title))[:_MAX_TITLE].split())
     for rx in _TITLE_PATTERNS:
         tm = rx.match(title)
         if tm:
@@ -242,6 +291,7 @@ def _parse_ai(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("not an object")
     out = {k: (str(data[k]).strip()[:200] or None) if data.get(k) not in (None, "", "null") else None for k in FIELDS}
+    out = {k: None if v and CODE_MASK in v else v for k, v in out.items()}
     if out["platform"] and out["platform"] not in PLATFORMS:
         out["platform"] = None
     return out
@@ -249,12 +299,12 @@ def _parse_ai(text: str) -> dict[str, Any]:
 
 def _site(url: str | None) -> str | None:
     """Of a link only the site is sent: the rest can carry a name, an address or a pass."""
-    return (urlparse(url).hostname or None) if url else None
+    return _host(url) or None
 
 
 def _for_ai(text: str, names: list[str]) -> str:
     text = cut(re.sub(r"\s+", " ", text), 3 * MAX_TEXT_FOR_AI)  # first: what follows takes time on a long text
-    return mask_numbers(redact(mask_codes(text), names))[:MAX_TEXT_FOR_AI]
+    return redact(mask_codes(text), names)[:MAX_TEXT_FOR_AI]
 
 
 def extract(*, url: str | None = None, text: str | None = None, ai=None, fetch=fetch_page) -> dict[str, Any]:
