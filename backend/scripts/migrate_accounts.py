@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 PERSONAL = ("applications", "activity_log", "emails", "review_items", "sync_state", "ai_usage")  # in locking order
 ADDED = ("users", "app_code_counters", "sessions", "sign_ins")
 OLD_SESSIONS, OLD_SIGN_INS = "auth_sessions", "oauth_pending"  # keys in sync_state until step 2
-STEP_3_KEYS = ("gemini_key", "first_import", "welcome")  # keys in sync_state that only step 3's backend knows
+STEP_3_KEYS = ("gemini_key", "key_offer", "first_import", "welcome")  # keys in sync_state that only step 3's backend knows
 
 # The state of a database: 0 before the accounts, 1 after step 1, 2 after step 2, 3 after step 3.
 NEEDS = {"step1": 0, "step2": 1, "step3": 2, "back3": 3, "back2": 2, "back1": 1}

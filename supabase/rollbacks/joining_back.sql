@@ -17,7 +17,7 @@ end $$;
 lock table public.users, public.review_items, public.sync_state in access exclusive mode;
 
 drop function public.delete_person(uuid);
-delete from public.sync_state where key in ('gemini_key', 'first_import', 'welcome');
+delete from public.sync_state where key in ('gemini_key', 'key_offer', 'first_import', 'welcome');
 
 -- only one open question of a kind per e-mail
 update public.review_items u set status = 'dismissed', resolved_at = now()
