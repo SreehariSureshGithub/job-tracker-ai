@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 
 from accounts_support import ANA, letter, w  # noqa: F401
+from app.mail_text import mask_codes
 from app.prompting import build_prompt, email_part
 from joining_support import asked_with, gemini_key, newcomer, sync, use_ai
 
@@ -137,6 +138,30 @@ def test_words_that_no_list_knows(line, code):
     assert code not in out and hidden(out), out
 
 
+@pytest.mark.parametrize("code", ["XK7QPM", "A7K9", "KTQRWM", "XKTQ-MBRW", "XKTA4M"])
+def test_shapes_hidden_without_any_word(code):
+    for line in NOWHERE:
+        out = sent("Blenno wonk", line.format(code))
+        assert not [p for p in code.split("-") if p in out], out
+
+
+STORED = {  # what is written into our own database: (text, what goes, what stays)
+    "a company between": ("Ihr Bestätigungscode von SIEMENS lautet KTAREM.", ["KTAREM"], ["SIEMENS"]),
+    "a year for something else": ("Ihr Bestätigungscode gilt bis 2026. Bewerbung 2026", [], ["Ihr Bestätigungscode gilt bis 2026. Bewerbung 2026"]),
+    "a year that is the code": ("Twój kod weryfikacyjny to 2031", ["2031"], []),
+    "capitals that are the code": ("Votre code de vérification est KTQRWM.", ["KTQRWM"], []),
+    "no word for a code": ("KTQRWM and BMW-Group, 2031.", [], ["KTQRWM", "BMW-Group", "2031"]),
+    "a digit code": ("Ihr Code zur Anmeldung lautet 481926.", ["481926"], []),
+}
+
+
+@pytest.mark.parametrize("what", STORED)
+def test_what_is_masked_in_what_we_keep(what):
+    text, goes, stays = STORED[what]
+    out = mask_codes(text)
+    assert not [g for g in goes if g in out] and not [k for k in stays if k not in out], out
+
+
 def test_every_code_in_one_mail():
     out = sent(f"{CODE}", f"First {CODE}, then 730 184, and 5521. At last B4N8R1.")
     assert hidden(out) and "730184" not in digits(out) and "5521" not in digits(out) and "B4N8R1" not in out, out
@@ -209,6 +234,12 @@ ALSO_STAYS = {
     "a job number of years": ("Job ID: 2031.", ["2031"]),
     "words in capitals": ("IMPORTANT: please bring your PASSPORT to the OFFICE in DUBAI.", ["IMPORTANT", "PASSPORT", "OFFICE", "DUBAI"]),
     "products": ("Experience with Office365 and Windows11 and Python3.", ["Office365", "Windows11", "Python3"]),
+    "companies": ("BMW-Group, KPMG, HSBC and SAP-Partner are hiring; PwC too.", ["BMW-Group", "KPMG", "HSBC", "SAP-Partner", "PwC"]),
+    "standards": ("ISO27001, SOC2 and AZ-900 are a plus; S4HANA and S/4HANA as well.", ["ISO27001", "SOC2", "AZ-900", "S4HANA", "S/4HANA"]),
+    "names with a digit": ("We use 1Password, for B2B-Sales, and hire a 3D-Designer.", ["1Password", "B2B-Sales", "3D-Designer"]),
+    "days and people": ("On 15 - 16 January, with 100 - 200 people.", ["15 - 16 January", "100 - 200"]),
+    "a moment for machines": ("It starts 2026-01-15T10:30:00Z.", ["2026-01-15T10:30:00Z"]),
+    "pay with a word between": ("We pay AED 15 000 to 18 000 a month.", ["AED 15 000 to 18 000"]),
     "a year after a code was only mentioned": ("Bring your code. The role starts in 2027.", ["2027"]),
 }
 

@@ -46,6 +46,88 @@ def test_a_long_job_post_is_read_quickly(w, fill):
     assert r.status_code in (200, 422) and took < SECONDS, (r.status_code, took)
 
 
+PAGES = {"titles opened": "<title>", "half titles": "<title", "a long title": " at", "scripts": "<script", "data": "<script type=\"application/ld+json\">", "half data": "<script type='application/ld+json' ",
+         "half meta": "<meta property=\"og:title\" ", "meta": "<meta property=\"og:title\" content=", "signs": "<", "comments": "<!--", "links": "<a ", "ands": "&", "numbers": "&#", "ends": "</",
+         "cdata": "<![CDATA[", "quotes": "<title a='", "spaces": " ", "lines": "\n", "brackets": "[", "boxes": "<div><span>", "nested": "<script type=\"application/ld+json\">" + "[" * 5000}
+
+
+@pytest.mark.parametrize("size,seconds", [(70_000, 2), (400_000, SECONDS)])
+@pytest.mark.parametrize("piece", PAGES)
+def test_no_page_of_somebody_elses_holds_up_the_app(piece, size, seconds):
+    """Whoever puts a page on the web decides what is in it."""
+    page = ("<html><head><title>" if piece == "a long title" else "<html><head>") + (PAGES[piece] * size)[:size]
+    start = time.perf_counter()
+    try:
+        extract.extract(url="https://jobs.umberworks.example/1", fetch=lambda url: (url, page))
+    except extract.ExtractError:
+        pass
+    took = time.perf_counter() - start
+    assert took < seconds, f"{took:.1f} s"
+
+
+def read_page(page):
+    return extract.extract(url="https://jobs.umberworks.example/1", fetch=lambda url: (url, page))["fields"]
+
+
+JOB = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Data Analyst", "hiringOrganization": {"@type": "Organization", "name": "Müller & Söhne"},
+       "jobLocation": {"@type": "Place", "address": {"addressLocality": "Dubai", "addressCountry": "AE"}}}
+
+
+@pytest.mark.parametrize("data", [JOB, [JOB], {"@graph": [{"@type": "WebPage"}, JOB]}], ids=["alone", "in a list", "in a graph"])
+def test_the_data_of_a_job_page_is_read(data):
+    got = read_page(f"<html><head><title>x</title><script type='application/ld+json'>{json.dumps(data)}</script></head></html>")
+    assert (got["company"], got["role"]) == ("Müller & Söhne", "Data Analyst") and "Dubai" in got["location"]
+
+
+@pytest.mark.parametrize("bad", ["{no json", "[" * 100_000, "{\"a\":" * 50_000, "", "null", "3", "{\"@graph\": 7}", "{\"@graph\": [3, null, []]}"], ids=range(8))
+def test_a_block_that_cannot_be_read_does_not_hide_the_good_one(bad):
+    page = f"<script type=\"application/ld+json\">{bad}</script><SCRIPT TYPE=\"application/ld+json\">{json.dumps(JOB)}</SCRIPT>"
+    assert read_page(page)["role"] == "Data Analyst"
+
+
+def test_the_title_made_for_sharing_wins():
+    for page in ("<title>Wrong Clerk at Nowhere</title><meta property=\"og:title\" content=\"Data Analyst at Umber Works\">",
+                 "<META content='Data Analyst at Umber Works' PROPERTY='og:title'><title>Wrong Clerk at Nowhere</title>"):
+        got = read_page(f"<html><head>{page}</head></html>")
+        assert (got["role"], got["company"]) == ("Data Analyst", "Umber Works")
+    assert read_page("<title>Data\n Analyst at   Umber Works</title>")["role"] == "Data Analyst"
+
+
+@pytest.mark.parametrize("link", ["http://[bad", "https://[::1", "http://", "nonsense", "https://jobs.example:notaport/x"])
+def test_a_link_that_is_none_is_no_fault_of_the_server(w, link):
+    tab = newcomer(w, ANA)
+    assert tab.call("POST", "/extract-job", json={"url": link}).status_code == 422
+    assert tab.call("POST", "/extract-job", json={"url": link, "text": "Data Analyst at Umber Works in Dubai."}).status_code in (200, 422)
+
+
+def test_a_job_post_keeps_its_names_and_a_masked_field_stays_empty(w):
+    """What is asked for are names and places, so only an announced code is taken out; and stars are no name of a company."""
+    key = gemini_key("ana")
+    use_ai(w)
+    tab = newcomer(w, ANA)
+    save_key(w, tab, key)
+    before = len(asked_with(w, key))
+    w.google.gemini = json.dumps({"company": "Umber ******", "role": "Data Analyst", "location": "Dubai", "platform": None})
+    r = tab.call("POST", "/extract-job", json={"text": "BMW-Group looks for somebody who knows 1Password and S4HANA, in Dubai."})
+    tab.call("POST", "/extract-job", json={"text": "Umber Works looks for somebody who likes data. Your verification code is KTAREM."})
+    post, coded = asked_with(w, key)[before:]
+    assert not [k for k in ("BMW-Group", "1Password", "S4HANA") if k not in post]
+    assert "likes data" in coded and "KTAREM" not in coded
+    fields = r.json()["fields"]
+    assert fields["role"] == "Data Analyst" and not fields["company"], fields
+
+
+@pytest.mark.parametrize("length", [5_000, 100_000])
+def test_a_long_text_without_spaces_is_cut_and_not_lost(length):
+    from app.prompting import cut
+
+    text = ("応募ありがとうございます。" * length)[:length]
+    assert cut(text, 1000) == text[:1000] and cut(text[:900], 1000) == text[:900]
+    assert build_prompt(from_header=None, subject=text, body=text, names=[]).count("応募ありがとうございます") > 50
+    words = "word " * length
+    assert cut(words, 1001).split() == ["word"] * 200, "only whole words"
+
+
 def test_what_stands_at_the_front_of_a_long_mail_is_still_sent_and_masked():
     out = build_prompt(from_header=None, subject="s", body="We met on 14 January 2027. Vlorp 481926. " + "word " * 40_000, names=[])
     assert "14 January 2027" in out and "481926" not in out
@@ -145,6 +227,35 @@ def test_a_block_made_just_before_a_deletion_stays(three):
         w.place.change("users", {"id": ANA.id}, status="blocked")
     t.join(20)
     assert out[0].status_code == 503 and w.user(ANA)["status"] == "blocked", "the block was undone"
+
+
+def test_a_database_that_fails_at_the_first_look_is_answered_like_any_other(three):
+    """The same 503 as when it fails later, and everything is still there."""
+    from app import leaving, people
+
+    w = three
+    alex, ana, before = w.enter(ALEX), w.enter(ANA), w.whose(ANA.id)
+    db = w.place.db if isinstance(w.place, Memory) else w.place.client
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(db, "rpc", lambda *a, **kw: Down(), raising=False)
+        later = {path: tab.call("POST", path, json=WANTED).json() for tab, path in ((w.enter(ANA), "/account/delete"), (alex, f"/people/{ANA.id}/remove"))}
+    ana = w.enter(ANA)
+
+    class Failing:
+        """The module as `leaving` sees it, whose first look fails. The look at the session goes well."""
+
+        def __getattr__(self, name):
+            return getattr(people, name)
+
+        def get(self, *_a):
+            raise httpx.ConnectError("the database cannot be reached")
+    for tab, path in ((alex, f"/people/{ANA.id}/remove"), (ana, "/account/delete")):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(leaving, "people", Failing())
+            r = tab.call("POST", path, json=WANTED)
+        assert r.status_code == 503 and r.json() == later[path], r.text
+    now = w.whose(ANA.id)
+    assert w.user(ANA) and all(now[t] == before[t] for t in ("applications", "emails", "review_items", "activity_log", "ai_usage"))
 
 
 @pytest.mark.parametrize("second", ["herself, on another device", "the owner"])
@@ -320,6 +431,32 @@ def test_an_attached_text_is_never_the_text_of_the_mail():
         for order in ([*parts, _part("text/plain", "The real text.")], [_part("text/plain", "The real text."), *parts]):
             got = gmail.message_body({"payload": {"mimeType": "multipart/mixed", "filename": "", "body": {}, "parts": order}})
             assert got.text.strip() == "The real text." and "Quillfeather" not in str(got.html)
+
+
+def _multi(*parts, kind="mixed"):
+    return {"mimeType": f"multipart/{kind}", "filename": "", "body": {}, "parts": list(parts)}
+
+
+def test_attached_without_a_name_and_a_text_with_one():
+    """An attachment says so in its headers, name or not. Some programs give the text itself a name: it counts where the forms of one text stand, if there is no other."""
+    nameless = _part("text/plain", "Quillfeather.", headers=[("Content-Disposition", "attachment")])
+    capitals = _part("text/html", "<p>Quillfeather.</p>", headers=[("content-disposition", " ATTACHMENT; filename=x")])
+    text, named = _part("text/plain", "The real text."), _part("text/plain", "The named text.", "body.txt")
+    for payload in (_multi(nameless, text), _multi(text, nameless), _multi(capitals, text), _multi(_multi(text, kind="alternative"), capitals),
+                    _multi(_multi(text, nameless, capitals, kind="alternative"))):
+        got = gmail.message_body({"payload": payload})
+        assert got.text.strip() == "The real text." and "Quillfeather" not in str(got.html)
+    for payload in (_multi(nameless, capitals), nameless, _multi(named)):
+        assert not gmail.message_body({"payload": payload}).text
+    assert gmail.message_body({"payload": _multi(_multi(named, kind="alternative"))}).text.strip() == "The named text."
+    for order in ((named, text), (text, named)):
+        assert gmail.message_body({"payload": _multi(_multi(*order, kind="alternative"))}).text.strip() == "The real text."
+
+
+def test_a_subject_is_cut():
+    """Whoever writes to somebody decides how long it is."""
+    got = gmail._meta({"id": "m", "threadId": "t", "internalDate": "0", "payload": {"headers": [{"name": "Subject", "value": "Update " + "x" * 30_000}]}})
+    assert got.subject == "Update " + "x" * 993
 
 
 def test_the_ordinary_forms_of_a_mail_are_read_as_before():
