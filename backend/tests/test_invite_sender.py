@@ -4,7 +4,9 @@ import json
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
+import requests
 
 import accounts_support as support
 import recorded
@@ -560,18 +562,11 @@ def test_gmail_permission_not_ticked_with_the_sending_account(v):
     assert not v.google.asked("revoke") and v.invite(v.alex)["invitation"]["state"] == "sent"
 
 
-@pytest.mark.parametrize("how", ["her gmail", "her account", "removed by the owner", "the owner's gmail"])
+@pytest.mark.parametrize("how", ["her gmail", "the owner's gmail"])
 def test_when_the_other_use_ends_sending_stops_cleanly(v, how):
     """Google ends every permission of the account. Nobody is told off for it: the person is invited, and the page says what to do."""
     ready(v, ALEX.email if how == "the owner's gmail" else ANA.email)
-    if how == "her gmail":
-        v.enter(ANA).post("/gmail/disconnect")
-    elif how == "her account":
-        v.enter(ANA).post("/account/delete", {"confirm": ANA.email})
-    elif how == "removed by the owner":
-        v.alex.post(f"/people/{ANA.id}/remove", {"confirm": ANA.email})
-    else:
-        v.alex.post("/gmail/disconnect")
+    (v.enter(ANA) if how == "her gmail" else v.alex).post("/gmail/disconnect")
     assert v.google.asked("revoke")
     made = v.invite(v.alex)
     assert made["status"] == "invited" and (made["invitation"]["state"], made["invitation"]["reason"]) == ("not_sent", "stopped")
@@ -581,6 +576,136 @@ def test_when_the_other_use_ends_sending_stops_cleanly(v, how):
     # "Connect the address again."
     assert v.sending(v.alex) == "connected" and sending_of(v)["state"] == "on"
     assert v.again(v.alex, made["id"])["invitation"]["state"] == "sent"
+
+
+# ---- the person whose account it is goes -----------------------------------------------------------------------------
+# The sending address goes with them, and with nobody else. Whatever fails there, they stay deleted; then the answer says that a permission may be left.
+
+LEAVING = ["her account", "removed by the owner"]
+GONE = {"her account": {"deleted": True, "permission_withdrawn": True}, "removed by the owner": {"removed": True}}
+MAY_REMAIN = {"her account": {"deleted": True, "permission_withdrawn": False}, "removed by the owner": {"removed": True, "permission_may_remain": True}}
+
+
+def leaves(world, how, person=ANA):
+    """The answer to a person deleting their account, or being removed."""
+    if how == "her account":
+        return world.enter(person).call("POST", "/account/delete", json={"confirm": person.email})
+    return world.alex.call("POST", f"/people/{person.id}/remove", json={"confirm": person.email})
+
+
+def nothing_of(world, *words):
+    everything = json.dumps(world.everything())
+    assert not [w for w in words if w in everything]
+
+
+@pytest.mark.parametrize("how", LEAVING)
+def test_when_she_goes_the_sending_address_goes_with_her(v, how):
+    """The row with her address, her number at Google and the token is gone, the permission too, and the owner can connect another address."""
+    ready(v, ANA.email)
+    token = v.token_of_sender()
+    with v.untouched(BEN):
+        r = leaves(v, how)
+    assert r.status_code == 200 and r.json() == GONE[how], r.text
+    assert v.state(ALEX, SENDER_ROW) is None and sending_of(v) == OFF
+    nothing_of(v, ANA.email, ANA.google_id)
+    assert token in v.google.asked("revoke") and not v.google.accounts[ANA.email.lower()]
+    made = v.invite(v.alex)
+    assert made["status"] == "invited" and made["invitation"] is None and not v.google.tries
+    assert v.sending(v.alex) == "connected" and v.again(v.alex, made["id"])["invitation"]["state"] == "sent"
+
+
+@pytest.mark.parametrize("how", LEAVING)
+def test_also_when_sending_had_stopped_before(v, how):
+    ready(v, ANA.email)
+    v.enter(ANA).post("/gmail/disconnect")  # ends both at Google
+    assert v.invite(v.alex)["invitation"]["reason"] == "stopped" and sending_of(v)["state"] == "stopped"
+    v.google.calls.clear()
+    r = leaves(v, how)
+    assert r.status_code == 200 and not r.json().get("permission_may_remain") and r.json().get("permission_withdrawn") is not False, r.text
+    assert sending_of(v) == OFF
+    nothing_of(v, ANA.email, ANA.google_id)
+
+
+@pytest.mark.parametrize("how", LEAVING)
+def test_her_account_is_known_by_its_number_when_its_address_has_changed(v, how):
+    other = "ana.renamed@mail.example"
+    v.google.profiles[other] = {"sub": ANA.google_id}
+    ready(v, other)
+    token = v.token_of_sender()
+    r = leaves(v, how)
+    assert r.status_code == 200 and r.json() == GONE[how], r.text
+    assert sending_of(v) == OFF and token in v.google.asked("revoke") and not v.google.accounts[other]
+    nothing_of(v, other, ANA.google_id)
+
+
+def test_somebody_who_never_signed_in_is_known_by_the_address(v):
+    ready(v, SENDER)
+    made = v.alex.post("/people", {"email": SENDER}, status=201)
+    assert v.alex.post(f"/people/{made['id']}/remove", {"confirm": SENDER}) == {"removed": True}
+    assert sending_of(v) == OFF and not v.google.accounts[SENDER]
+    nothing_of(v, SENDER)
+
+
+@pytest.mark.parametrize("sender", [SENDER, ANA.email, ALEX.email], ids=["an account of its own", "a member's", "the owner's"])
+@pytest.mark.parametrize("how", LEAVING)
+def test_when_somebody_else_goes_the_sending_address_stays(v, how, sender):
+    ready(v, sender)
+    before, token = v.state(ALEX, SENDER_ROW), v.token_of_sender()
+    with v.untouched(ANA):
+        r = leaves(v, how, BEN)
+    assert r.status_code == 200 and r.json() == GONE[how], r.text
+    assert v.state(ALEX, SENDER_ROW) == before and token not in v.google.asked("revoke")
+    assert sending_of(v)["state"] == "on" and v.invite(v.alex)["invitation"]["state"] == "sent"
+
+
+@pytest.mark.parametrize("answer", [(503, {"error": "unavailable"}), requests.ReadTimeout("no answer"), no_route()], ids=["503", "no answer", "no connection"])
+@pytest.mark.parametrize("gmail", [True, False], ids=["with her gmail", "without her gmail"])
+@pytest.mark.parametrize("how", LEAVING)
+def test_google_does_not_confirm_and_she_is_gone_all_the_same(v, how, gmail, answer):
+    if not gmail:
+        v.enter(ANA).post("/gmail/disconnect")
+    ready(v, ANA.email)
+    token = v.token_of_sender()
+    v.google.revoke_answer = answer
+    r = leaves(v, how)
+    assert r.status_code == 200 and r.json() == MAY_REMAIN[how], r.text
+    assert token in v.google.asked("revoke") and sending_of(v) == OFF and v.user(ANA) is None
+    nothing_of(v, ANA.email, ANA.google_id)
+
+
+@pytest.mark.parametrize("step", ["read", "delete"])
+@pytest.mark.parametrize("how", LEAVING)
+def test_the_database_fails_at_that_step_and_she_is_gone_all_the_same(m, how, step):
+    """The address is still there then: the owner can disconnect it, and the answer says that a permission may be left."""
+    ready(m, ANA.email)
+    tab = m.enter(ANA)
+    fails = (lambda op, keys: SENDER_ROW in keys and op == "select") if step == "read" else (lambda op, keys: SENDER_ROW in keys and op == "delete")
+    with m.database_refuses(fails) as hit:
+        r = leaves(m, how)
+    assert hit and r.status_code == 200 and r.json() == MAY_REMAIN[how], r.text
+    assert m.user(ANA) is None and not any(m.whose(ANA.id).values()) and not tab.signed_in
+    assert m.state(ALEX, SENDER_ROW)["email"] == ANA.email
+    assert m.alex.post("/people/sending/disconnect")["sending"] == OFF and m.state(ALEX, SENDER_ROW) is None
+
+
+@pytest.mark.parametrize("how", LEAVING)
+def test_the_deletion_fails_and_the_sending_address_stays_connected(v, how):
+    """Nothing is deleted, so nothing is disconnected that was not hers alone: the row is as it was, and nobody asked Google to end that permission."""
+    v.enter(ANA).post("/gmail/disconnect")  # without it, withdrawing her Gmail would already end both at Google
+    ready(v, ANA.email)
+    before, token = v.state(ALEX, SENDER_ROW), v.token_of_sender()
+
+    class Down:
+        def execute(self):
+            raise httpx.ConnectError("the database cannot be reached: " + ANA.email)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(v.db, "rpc", lambda *a, **kw: Down(), raising=False)
+        r = leaves(v, how)
+    assert r.status_code == 503 and ANA.email not in r.text, r.text
+    assert v.user(ANA)["status"] == "active" and v.state(ALEX, SENDER_ROW) == before and token not in v.google.asked("revoke")
+    assert sending_of(v)["state"] == "on" and v.invite(v.alex)["invitation"]["state"] == "sent"
+    r = leaves(v, how)  # and it can be tried again
+    assert r.status_code == 200 and v.user(ANA) is None and sending_of(v) == OFF
 
 
 def test_disconnecting_the_sending_address_can_end_her_gmail_and_she_is_told_as_usual(v):
