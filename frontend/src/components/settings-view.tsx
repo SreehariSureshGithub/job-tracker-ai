@@ -37,8 +37,8 @@ export function noticeText(code: string, expected: string | undefined, owner = f
     case "wrong_account_not_withdrawn":
       return (
         <>
-          That was a different account. Connect {account}. Nothing was saved, but Google did not confirm that the
-          permission was removed. You can remove it in that account.
+          That was a different account. Connect {account}. Nothing was saved, but the permission for that account may still
+          be there. You can remove it in that account.
           {owner && " But keep it if that account is your sending address: without it no invitation e-mails go out."}
           <PermissionsLink />
         </>
