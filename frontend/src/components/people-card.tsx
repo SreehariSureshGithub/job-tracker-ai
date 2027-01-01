@@ -406,8 +406,8 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
             All of this person&apos;s data is deleted and cannot be brought back. They are no longer invited.
             {removing?.sends_invitations && (
               <strong className="mt-2 block font-medium text-foreground">
-                Their Google account is also the sending address. Removing them can stop the invitation e-mails. You would then have to
-                connect the address again.
+                Their Google account is also the sending address, which is disconnected with it. No invitation e-mails go out until you
+                connect an address again.
               </strong>
             )}
           </>
