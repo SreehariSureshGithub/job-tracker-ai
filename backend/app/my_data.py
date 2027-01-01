@@ -1,6 +1,6 @@
 """Everything the app holds about one person, as a zip to keep: what they see in the app, in files other programs read.
 
-Never in it: the Gmail permission, the Gemini key, and numbers that only mean something inside the database.
+Never in it: the Gmail permission, the Gemini key, the permission to send invitations and the notes about them, and numbers that only mean something inside the database.
 """
 import csv
 import io
@@ -34,6 +34,8 @@ questions.json      what the app asked you in Needs review, open and answered
 settings.json       your account, your Gmail connection, and how often Gemini was used for you
 
 Not in here: the stored Gmail permission and a Gemini key, if you gave one. Both are secrets, and both stay encrypted.
+Also not in here, for the person who runs the app: the permission to send the invitation e-mails, a secret as well, and the
+notes about which of those e-mails were sent.
 Also not in here: the number Google gives your account, the records of your sign-ins, the list of what happened while you
 were away, the weekly sentence, and which notifications you have read.
 In the CSV file, a cell that starts with = + - or @ has an apostrophe in front, so that no spreadsheet runs it.

@@ -4,10 +4,10 @@ In this order, so that nothing can be written or let in behind it:
 1. nobody gets in as them any more: status blocked, every session ended;
 2. Gmail is disconnected: the stored permission is forgotten, a running sync stopped, the permission withdrawn at Google;
 3. every row of theirs goes in one database transaction (delete_person in the step 3 migration), all or none;
-4. what this process still remembers of them goes.
+4. the owner's note about their invitation e-mail goes, and what this process still remembers of them.
 If the database fails, nothing is deleted. They stay signed out, may sign in as before, and can try again.
 """
-from . import ai, gmail_link, logs, people, sync_gate
+from . import ai, gmail_link, invitations, logs, people, sync_gate
 from .config import get_settings
 from .db import user_db
 from .sync_job import JOBS
@@ -52,6 +52,7 @@ def _delete(person: people.Person) -> bool | None:
         except Exception as again:  # noqa: BLE001 - they stay blocked: the owner can unblock them
             logs.failure("letting a person back in", again)
         raise NotDeleted from e
+    invitations.forget(person.id)
     JOBS.forget(person.id)
     ai.forget(person.id)
     return withdrawn
