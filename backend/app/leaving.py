@@ -4,10 +4,11 @@ In this order, so that nothing can be written or let in behind it:
 1. nobody gets in as them any more: status blocked, every session ended;
 2. Gmail is disconnected: the stored permission is forgotten, a running sync stopped, the permission withdrawn at Google;
 3. every row of theirs goes in one database transaction (delete_person in the step 3 migration), all or none;
-4. the owner's note about their invitation e-mail goes, and what this process still remembers of them.
+4. the owner's note about their invitation e-mail goes, and the sending address if it is their Google account (forgotten,
+   then withdrawn at Google), and what this process still remembers of them.
 If the database fails, nothing is deleted. They stay signed out, may sign in as before, and can try again.
 """
-from . import ai, gmail_link, invitations, logs, people, sync_gate
+from . import ai, gmail_link, invitations, invite_sender, logs, people, sync_gate
 from .config import get_settings
 from .db import user_db
 from .sync_job import JOBS
@@ -29,7 +30,8 @@ def _withdraw(person: people.Person) -> bool | None:
 
 
 def delete(person: people.Person) -> bool | None:
-    """Delete this person. Returns what became of the Gmail permission, as in _withdraw."""
+    """Delete this person. Returns what became of the Gmail permission, as in _withdraw; also False when the permission to
+    send the invitations from their account may still be there."""
     with people.changing(person.id):
         try:
             now = people.get(person.id)  # as they are now: the owner may have blocked them a moment ago
@@ -53,6 +55,7 @@ def _delete(person: people.Person) -> bool | None:
             logs.failure("letting a person back in", again)
         raise NotDeleted from e
     invitations.forget(person.id)
+    sending_withdrawn = invite_sender.forget_account(person, get_settings())
     JOBS.forget(person.id)
     ai.forget(person.id)
-    return withdrawn
+    return False if sending_withdrawn is False else withdrawn

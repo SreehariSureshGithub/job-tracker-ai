@@ -75,12 +75,16 @@ def also_used_by(owner: people.Person, rec: dict[str, Any]) -> str | None:
     return "person" if people.with_account(rec["email"], rec.get("google_id")) - {owner.id} else None
 
 
+def _same_account(rec: dict[str, Any], email: str, google_id: str | None) -> bool:
+    return people.email_key(rec["email"]) == people.email_key(email) or (
+        bool(google_id) and rec.get("google_id") == google_id)
+
+
 def is_sending_account(email: str, google_id: str | None) -> bool:
     """Asked for anybody who connects Gmail."""
     owner = people.owner()
     rec = record(owner) if owner else None
-    return bool(rec) and (people.email_key(rec["email"]) == people.email_key(email)
-                          or (bool(google_id) and rec.get("google_id") == google_id))
+    return bool(rec) and _same_account(rec, email, google_id)
 
 
 def status(owner: people.Person, s: Settings) -> dict[str, Any]:
@@ -100,8 +104,7 @@ def connect(owner: people.Person, email: str, google_id: str | None, token: str,
         state_repo.set_state(user_db(owner), KEY, new)
     if not _works(old, s):
         return
-    same = people.email_key(old["email"]) == people.email_key(email) or (bool(google_id) and old.get("google_id") == google_id)
-    if not same and also_used_by(owner, old) is None:
+    if not _same_account(old, email, google_id) and also_used_by(owner, old) is None:
         gmail_link.withdraw_at_google(old["token"], s)
 
 
@@ -111,6 +114,26 @@ def disconnect(owner: people.Person, s: Settings) -> bool:
         rec = record(owner)
         state_repo.delete_state(user_db(owner), KEY)
     return bool(rec) and gmail_link.withdraw_at_google(rec.get("token"), s)
+
+
+def forget_account(person: people.Person, s: Settings) -> bool | None:
+    """Somebody is gone. If the invitations went out from their account, that ends as with a disconnect. True: Google
+    confirmed it. False: the permission may still be there. None: it was not their account. Never raises: they stay
+    deleted whatever happens here."""
+    withdrawn = None
+    try:
+        owner = people.owner()
+        while owner:  # again after Google was asked: the same account may have been connected anew meanwhile
+            with _changing:
+                rec = record(owner)
+                if not rec or not _same_account(rec, person.email, person.google_id):
+                    break
+                state_repo.delete_state(user_db(owner), KEY)
+            withdrawn = gmail_link.withdraw_at_google(rec.get("token"), s) and withdrawn is not False
+    except Exception as e:  # noqa: BLE001 - only the type and location are logged
+        logs.failure("forgetting the sending address of a person who is gone", e)
+        return False
+    return withdrawn
 
 
 def _stop(owner: people.Person, rec: dict[str, Any]) -> tuple[str, str]:
