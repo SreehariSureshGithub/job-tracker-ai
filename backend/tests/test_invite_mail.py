@@ -18,8 +18,9 @@ from people_db import PeopleQuery
 LINES = ["Hi,",
          "I've added you to ApplTrack, the job application tracker I built. It keeps your applications in one place, so you can see where each one stands.",
          "Use this address when you join: {address}",
-         "If anything is unclear, just reply to this e-mail.",
+         "If anything is unclear, just reply to this email.",
          "Sreehari"]
+FOOTER = "ApplTrack, a job application tracker by Sreehari Suresh"  # under the HTML only
 GONE = ["Google", "warning", "Not expecting", "ignore", "Gmail"]
 
 
@@ -78,11 +79,11 @@ def test_the_words_of_the_brief_in_both_parts(on):
         line = line.replace("{address}", NEW)
         assert line in text, f"not in the plain text: {line}"
         assert line in shown, f"not in the HTML: {line}"
-    for words in (text, shown):
+    for words, end in ((text, ""), (shown, f" {FOOTER}")):
         places = [words.index(line.replace("{address}", NEW)) for line in LINES]
         assert places == sorted(places), "in another order"
         assert words.count(NEW) == 1
-        assert words.endswith("just reply to this e-mail. Sreehari") and words.count("Open ApplTrack") == 1
+        assert words.endswith(f"just reply to this email. Sreehari{end}") and words.count("Open ApplTrack") == 1
         assert places[1] < words.index("Open ApplTrack") < places[2]
         assert not [w for w in GONE if w.lower() in words.lower()]
     assert text.count(FRONT) == 1, "the link once"
@@ -116,12 +117,11 @@ def test_it_is_built_for_phone_and_dark_mode(on):
     page = on.google.outbox[0].html
     assert re.match(r"\s*<!doctype html", page, re.I)
     assert re.search(r'<meta[^>]+name="color-scheme"[^>]+content="[^"]*light[^"]*dark', page, re.I) and re.search(r'<meta[^>]+name="viewport"', page, re.I)
-    for word in ("<table", "<div", "<style", "class=", "border:", "width:"):
-        assert word not in page, f"more markup than a letter needs: {word}"
-    assert len(page) < 1500 and page.count("<a ") == 1
-    button = re.search(r"<a [^>]*>", page)[0]
-    assert "background-color:" in button and "color:#ffffff" in button
-    assert "color:" not in page.replace(button, ""), "the rest is in the colours of the mail program, light or dark"
+    assert "max-width:560px" in page and 'width="100%"' in page, "a card that shrinks with the screen"
+    assert page.count("<a ") == 1, "one button"
+    dark = re.search(r"@media \(prefers-color-scheme: dark\) \{(.*?)\n\}", page, re.S)[1]
+    assert set(re.findall(r"\.(\w+) \{", dark)) == set(re.findall(r'class="(\w+)"', page)), "every part has its dark colours"
+    assert "{{" not in page and "}}" not in page
 
 
 def test_the_text_to_copy_is_the_text_of_the_letter(on):

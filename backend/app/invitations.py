@@ -46,7 +46,7 @@ _last: dict[bytes, datetime] = {}
 _INTRO = ("I've added you to ApplTrack, the job application tracker I built. It keeps your applications in one place, so you "
           "can see where each one stands.")
 _ACCOUNT = "Use this address when you join:"
-_HELP = "If anything is unclear, just reply to this e-mail."
+_HELP = "If anything is unclear, just reply to this email."
 _NAME = "Sreehari"
 
 
@@ -55,8 +55,8 @@ def text(link: str, address: str = "{address}") -> str:
     return "\n\n".join(("Hi,", _INTRO, f"Open ApplTrack: {link}", f"{_ACCOUNT} {address}", _HELP, _NAME)) + "\n"
 
 
-# Little markup on purpose: a decorated letter looks like advertising to a spam filter. No colours but the button's, so that
-# a mail program shows the rest in its own, light or dark.
+# A plain card with one button, no images and nothing from outside. Dark colours come from the <style> block; a mail program
+# that drops it shows the light card. The double braces are for .format.
 _HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -64,14 +64,33 @@ _HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{subject}</title>
+<style>
+@media (prefers-color-scheme: dark) {{
+  .page {{ background-color: #111118 !important; }}
+  .card {{ background-color: #1c1c26 !important; border-color: #34343f !important; }}
+  .text {{ color: #e4e4ea !important; }}
+  .small {{ color: #a3a3b0 !important; border-color: #34343f !important; }}
+  .brand {{ color: #a5b4fc !important; }}
+}}
+</style>
 </head>
-<body style="font-family:Arial,sans-serif;font-size:16px;line-height:1.5;overflow-wrap:anywhere;">
-<p>Hi,</p>
-<p>{intro}</p>
-<p><a href="{link}" style="display:inline-block;padding:10px 20px;background-color:#4f46e5;color:#ffffff;border-radius:6px;text-decoration:none;">Open ApplTrack</a></p>
-<p>{account} {address}</p>
-<p>{help}</p>
-<p>{name}</p>
+<body class="page" style="margin:0;padding:0;background-color:#f4f4f7;">
+<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f4f7;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:#ffffff;border:1px solid #e3e3ea;border-radius:12px;">
+<tr><td align="left" style="padding:32px 28px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:25px;overflow-wrap:anywhere;">
+<p class="brand" style="margin:0 0 24px;font-size:22px;line-height:28px;font-weight:700;color:#4f46e5;">ApplTrack</p>
+<p class="text" style="margin:0 0 16px;color:#33333d;">Hi,</p>
+<p class="text" style="margin:0 0 24px;color:#33333d;">{intro}</p>
+<p style="margin:0 0 24px;"><a href="{link}" style="display:inline-block;padding:12px 26px;background-color:#4f46e5;color:#ffffff;border-radius:8px;font-weight:600;text-decoration:none;">Open ApplTrack</a></p>
+<p class="text" style="margin:0 0 16px;color:#33333d;">{account}<br><strong>{address}</strong></p>
+<p class="text" style="margin:0 0 24px;color:#33333d;">{help}</p>
+<p class="text" style="margin:0 0 28px;color:#33333d;">{name}</p>
+<p class="small" style="margin:0;padding-top:16px;border-top:1px solid #e3e3ea;font-size:13px;line-height:20px;color:#5c5c69;">ApplTrack, a job application tracker by Sreehari Suresh</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
 </body>
 </html>
 """

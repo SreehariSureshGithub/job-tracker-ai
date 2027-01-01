@@ -174,7 +174,7 @@ account will do; it need not be the owner's own. While it works, People shows no
   folder of the sending account.
 - **Nobody gets two:** each try is written down before Google hears of it. If no answer comes back, the list says that
   the e-mail may have gone out. One e-mail per person in 10 minutes, 50 in 24 hours, the test e-mail included.
-- **The e-mail** is a short letter in plain HTML with a text version: one button, no images, no tracking. Replies go to the
+- **The e-mail** is a short letter on a simple card, light or dark, with a text version: one button, no images, no tracking. Replies go to the
   sending account. It is read back before it goes out: one
   recipient, exactly the address on the list.
 - **Without a sending address** nothing is sent. The owner can always copy the text of the invitation from the person's menu.
