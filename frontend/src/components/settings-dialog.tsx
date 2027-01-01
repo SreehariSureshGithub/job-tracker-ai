@@ -57,7 +57,7 @@ function Body({ section, notice, clearNotice }: { section: SettingsSection; noti
     );
   if (section === "appearance") return <AppearanceSection />;
   if (section === "gmail") return <GmailCard notice={notice} clearNotice={clearNotice} />;
-  if (section === "people") return <PeopleSection />;
+  if (section === "people") return <PeopleSection notice={notice} clearNotice={clearNotice} />;
   if (joining && member) return <OwnAi />;
   return <AiUsageCard />;
 }
@@ -66,12 +66,12 @@ function Body({ section, notice, clearNotice }: { section: SettingsSection; noti
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>("account");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ section: SettingsSection; code: string } | null>(null);
   const value = useMemo(
     () => ({
-      open: (s?: SettingsSection, gmailNotice?: string) => {
+      open: (s?: SettingsSection, code?: string) => {
         if (s) setSection(s);
-        setNotice(gmailNotice ?? null);
+        setNotice(s && code ? { section: s, code } : null);
         setOpen(true);
       },
     }),
@@ -131,7 +131,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 </DialogPrimitive.Close>
               </div>
               <div className="relative grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
-                <Body section={current.id} notice={notice} clearNotice={() => setNotice(null)} />
+                <Body section={current.id} notice={notice?.section === current.id ? notice.code : null} clearNotice={() => setNotice(null)} />
                 {current.id === "account" && !joining && (
                   <p className="meta">
                     {DEMO ? "This is the demo: invented data, no Gmail, no AI calls." : "Thresholds and CSV export arrive in later steps."}
