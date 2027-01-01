@@ -36,6 +36,8 @@ def setup() -> None:
         log.addHandler(h)
         log.setLevel(logging.INFO)
         log.propagate = False
+    for library in ("requests_oauthlib", "oauthlib"):  # at DEBUG they write Google's whole answer, tokens included
+        logging.getLogger(library).setLevel(logging.INFO)
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _NoQueryString) for f in access.filters):
         access.addFilter(_NoQueryString())
