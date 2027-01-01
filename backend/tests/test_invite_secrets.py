@@ -4,9 +4,13 @@ download, in no error (brief: "The token and the invited address are in no log l
 They are looked for whole, in parts, and in other forms: see joining_support.assert_no_secret. Every logger is turned up to DEBUG, also Google's and urllib3's."""
 import json
 import logging
+import threading
 import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
+from postgrest import SyncPostgrestClient
 
 import recorded
 from accounts_support import ALEX, ANA, BEN, EVERYBODY, FRONT, seen_by
@@ -26,7 +30,7 @@ THIRD = "third.one@mail.example"
 @pytest.fixture
 def every_line(monkeypatch):
     """Everything that is logged by anybody at any level, with what stands behind it: the arguments, and the whole traceback with its messages. (httpx is the test's own
-    browser and, with Postgres, the client of the database. What requests_oauthlib says at DEBUG has a test of its own.)"""
+    browser and, with Postgres, the client of the database. That one, and what requests_oauthlib says at DEBUG, have tests of their own.)"""
     lines = []
 
     def keep(self, record):
@@ -165,6 +169,53 @@ def test_the_library_that_fetches_the_token_is_kept_quiet(m):
         ready(m)
     root.manager._clear_cache()
     assert_no_secret("\n".join(lines), *set(tokens(m)), where="the log of requests_oauthlib at DEBUG")
+
+
+def test_the_client_of_the_database_is_kept_quiet(monkeypatch):
+    """httpx writes the address of every request to the database at INFO, httpcore its parts at DEBUG, and the address holds what is looked for: somebody's e-mail address.
+    Here they do count: the kind of client the app uses, a server that answers, and the root logger as low as it goes."""
+    class Database(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+        def log_message(self, *args):
+            pass
+    lines, root, loud = [], logging.getLogger(), [logging.getLogger(n) for n in ("httpx", "httpcore")]
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            lines.append(f"{record.name} {record.getMessage()} {record.args!r}")
+
+    def look_for(address):
+        lines.clear()
+        client.table("users").select("id").eq("email", address).execute()
+        return "\n".join(lines)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Database)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = SyncPostgrestClient(f"http://127.0.0.1:{server.server_port}", http_client=httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", http2=False))
+        monkeypatch.setattr(root, "handlers", [Keep()])
+        monkeypatch.setattr(root, "level", logging.DEBUG)
+        for logger in loud:
+            monkeypatch.setattr(logger, "level", logging.NOTSET)
+        root.manager._clear_cache()
+        before = look_for(NEW)
+        assert "httpx HTTP Request" in before and "httpcore" in before, "these libraries say nothing any more: this test proves nothing"
+        with pytest.raises(AssertionError):
+            no_address(before, NEW)
+        logs.setup()
+        after = look_for(NEW)
+        assert "httpx" not in after and "httpcore" not in after
+        no_address(after, NEW, where="the log of the database client")
+    finally:
+        server.shutdown()
+        server.server_close()
+        monkeypatch.undo()
+        root.manager._clear_cache()
 
 
 def test_when_the_database_quotes_the_rows(mon, every_line):
