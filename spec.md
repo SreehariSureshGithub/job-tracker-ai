@@ -1,4 +1,4 @@
-# Job Tracker AI – Build Spec
+# ApplTrack – Build Spec
 
 ## 1. Overview
 A personal job-application tracker for an AI engineer's job search in the UAE. It reads the user's Gmail,
@@ -46,8 +46,9 @@ FOLLOW_UP_AFTER_DAYS=7
 Frontend `.env.local`: `NEXT_PUBLIC_API_URL=http://localhost:8000`; optional `NEXT_PUBLIC_CONTACT_EMAIL`, the address shown on `/privacy`
 
 Google OAuth: Cloud project is owned by the dev account; the consent screen is External / Testing, so every person
-who is to sign in must also be listed there as a test user. Scopes: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/gmail.readonly`.
-Both steps below come back to the one registered redirect URI; the server, never the browser, keeps which one was started
+who is to sign in must also be listed there as a test user, and so must the sending address. Scopes: `openid`, `email`, `profile`,
+`https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/gmail.send` (sending address only).
+All the steps below come back to the one registered redirect URI; the server, never the browser, keeps which one was started
 (with its state and PKCE verifier).
 - **Sign in** (`GET /auth/login?tz=<IANA zone>`): `openid`, `email`, `profile` only, no offline access. It creates the
   session and neither reads nor writes the Gmail connection. It gets in: a verified address on the People list that is not
@@ -61,13 +62,19 @@ Both steps below come back to the one registered redirect URI; the server, never
   person connects only their own mail: the Google account and address they sign in with (for the owner, the address
   connected before if there was one, and the same Google account). For any other, nothing is stored, and the permission is withdrawn unless that account
   belongs to somebody else on the list or is the mailbox the owner's connection names (withdrawing it would end their
-  connection). If Gmail access is not ticked, nothing
+  connection), or is the address that sends the invitations. If Gmail access is not ticked, nothing
   changes.
+- **Connect sending address** (`GET /auth/connect-sending`, owner only; a member goes to `/`): account chooser and permission
+  screen with `openid`, `email` and `gmail.send` only, offline, without `include_granted_scopes`. Any Google account may be
+  chosen. Its state begins with `send.`, which tells the callback which flow it was (`sign_ins` knows only login and connect);
+  the stored state decides, never the browser's. Ends at `/settings?sending=` connected, cancelled, not_granted, expired, failed or
+  no_refresh_token. Nothing is stored unless connected, and a refusal withdraws nothing. No other flow asks for `gmail.send`.
 - **Disconnect** (`POST /gmail/disconnect`): stops a running sync between two e-mails, deletes the stored token, records
   the date and withdraws the permission at Google (if Google cannot be reached the token is deleted anyway, and Settings says
   how to remove the access in the Google account). The account, applications and history stay.
 
-Testing-mode refresh tokens expire after ~7 days, so handle `invalid_grant` with a "Reconnect Gmail" prompt. Disconnected
+Testing-mode refresh tokens expire after ~7 days, so handle `invalid_grant` with a "Reconnect Gmail" prompt (for the sending
+address: "Sending has stopped. Connect the address again."). Disconnected
 on purpose is a different state from expired: no warning and no error.
 Tell the user exactly which redirect URIs to add in Google Cloud Console.
 
@@ -135,7 +142,9 @@ id, called_at, model, purpose, gmail_message_id, tokens_in, tokens_out, latency_
 Per person. Keys to use: `last_sync_at`, `last_history_id`, `gmail_refresh_token` (encrypted at rest with a key derived from
 `TOKEN_ENCRYPTION_KEY`; `{}` once disconnected), `gmail_connection` (the address connected, when, and if disconnected since
 when) and `gmail_caught_up` (the connection whose first sync has finished). The token and the connection are written in one
-statement.
+statement. The owner's rows also hold `invite_sender` (the sending address, its token encrypted the same way, when it was
+connected and, if Google no longer accepts it, when it stopped) and `invite_mail` (by person id what became of the last invitation
+e-mail, and the times of those of the last 24 hours; never an address).
 
 RLS is enabled on all tables with no policies: only the backend (secret key) can access. Keep it that way.
 Any schema change must be a new migration file in `supabase/migrations/`; never drop existing data.
@@ -271,9 +280,18 @@ calls made with it below (meter, 7-day chart); without a key: "Add a key to see 
 
 **Settings:** Gmail connection (status; Connect, Reconnect, Disconnect with a confirmation; "Gmail not connected since <date>"), AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export, time zone. For the owner also **People**: add an address,
 see invited / active / blocked, joined and last sign-in, block, unblock and remove (with everything about the person). It shows nothing of anybody's applications or
-mail. No e-mail is sent to the person added. The mailbox of the owner's own Gmail connection, connected or disconnected,
+mail. After Add the person gets the invitation e-mail if a sending address is connected (see below). The mailbox of the owner's own Gmail connection, connected or disconnected,
 cannot be added as another person, also when it is not the address the owner signs in with (409). For everybody: download
 my data, privacy. For invited people: import older mail (up to 365 days back), your Gemini key and the calls made with it, delete my account.
+
+**Invitation e-mails** (Settings, People; owner only): connect one Google account to send from, send a test e-mail to yourself,
+disconnect. The person is stored first; whatever happens to the e-mail they stay invited. Every person not joined shows "sent", "not
+sent" with the reason, or "not sure" when no answer came back, and "Send again". The app never repeats an e-mail by itself. Limits: one per
+person in 10 minutes (also after removing and adding the address again, kept in memory only), 50 in 24 hours with the test
+e-mail; what was certainly not sent does not count. Each try is noted before Google is asked, and nothing is sent if that fails.
+Google can end every permission of an account when one is withdrawn: the app warns before a disconnect or removal where the
+sending account is also somebody's Gmail. The sending permission is used for `messages.send` only. Without a sending address the
+owner copies the text.
 
 **Welcome** (`/welcome`, invited people only, until finished): about, Gmail, first import, done. Each step can be
 skipped; the step is kept on the server, so a closed tab comes back to it. After it the app offers once, in a pop-up, to add a Gemini key.
@@ -282,9 +300,12 @@ skipped; the step is kept on the server, so a closed tab comes back to it. After
 do with an application only the fact and the time are stored.
 
 ## 10. API (FastAPI)
-- `GET /auth/login?tz=`, `GET /auth/connect-gmail`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
+- `GET /auth/login?tz=`, `GET /auth/connect-gmail`, `GET /auth/connect-sending`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/me`
   (id, email, name, picture, role, time_zone), `PATCH /auth/me` (time_zone)
-- `GET /people`, `POST /people`, `POST /people/{id}/block`, `POST /people/{id}/unblock` (owner only; not in the demo)
+- `GET /people` (the people, each with `invitation` and `sends_invitations`; `sending`; `invitation_text`), `POST /people`,
+  `POST /people/{id}/block`, `POST /people/{id}/unblock`, `POST /people/{id}/invitation` (send again: 409 for somebody who has joined, is
+  blocked or is the owner, and without a sending address; 429 over a limit), `POST /people/sending/test`, `POST /people/sending/disconnect`
+  (owner only; not in the demo)
 - `GET /gmail/status` (connected, disconnected, not_connected, reconnect or unreachable), `POST /gmail/disconnect`
 - `POST /sync` (starts a background sync job), `GET /sync/status` (the job's progress, polled every 2 s; last error)
 - `GET /applications` (filters, search, pagination), `POST /applications`, `GET /applications/{code}`, `PATCH /applications/{code}`
@@ -306,7 +327,7 @@ tab shows the login page, until `/auth/me` has answered that it is still the sam
 
 ## 11. Security, demo mode, quality
 - Secrets only in env vars; secret key and Gemini key never reach the browser; CORS limited to FRONTEND_URL
-- Gmail scope read-only; store only the refresh token (encrypted) and summaries; disconnecting deletes the token and withdraws the permission
+- Gmail scope read-only, except for the owner's sending address, whose permission can only send; store only the refresh token (encrypted) and summaries; disconnecting deletes the token and withdraws the permission
 - **Demo mode:** a SEPARATE deployment (demo backend + demo frontend build) showing an invented seven-week UAE AI-engineer job search, so the app can be shown to recruiters safely. The real site's `/demo` only links to it.
   - **Switching it on:** the demo backend runs with `DEMO_MODE=true` in its own environment; the demo frontend is built with `NEXT_PUBLIC_DEMO=true` and points only at the demo backend. Demo mode is never a fallback: a real backend with missing Supabase settings fails to start.
   - **No way to real services:** a demo process never reads `backend/.env` and refuses to start if any real credential is set (Supabase, Gemini, Google client, `ALLOWED_EMAIL`, `SESSION_SECRET`, `OWN_NAME`). The data access returns an in-memory store; the real Supabase client, Gmail, Google sign-in, Gemini and URL fetching all raise in demo mode, and the real auth/Gmail/sync/AI/extraction routes are not mounted. A test runs every endpoint in demo mode with network connections and `supabase.create_client` blocked.

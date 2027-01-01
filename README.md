@@ -1,4 +1,4 @@
-# Job Tracker AI
+# ApplTrack
 
 **[Live demo](LIVE_DEMO_URL)** (invented data, no sign-in)
 
@@ -53,6 +53,7 @@ flowchart LR
   end
   DB[("Supabase Postgres<br/>applications · emails · review_items<br/>activity_log (trigger) · ai_usage")]
   GMAIL["Gmail API<br/>(read-only)"]
+  SEND["Gmail API<br/>(send only, the owner's<br/>sending address)"]
   GEMINI["Gemini<br/>(only when rules are unsure)"]
   CLAUDE["Claude<br/>(Supabase connector)"]
 
@@ -60,6 +61,7 @@ flowchart LR
   API --> SYNC
   SYNC -- "list + read mail" --> GMAIL
   SYNC -- "unsure e-mails" --> AI --> GEMINI
+  API -- "invitation e-mails" --> SEND
   API -- "updated_by + optimistic concurrency" --> DB
   CLAUDE -- "edits the same rows" --> DB
 
@@ -160,6 +162,25 @@ Nobody can see, change or guess at another person's data; in doubt the backend r
 - **Download my data** gives a zip; **Delete my account** (or the owner's Remove) ends the sessions, stops the sync,
   withdraws the Gmail permission and deletes every row in one database transaction.
 
+### Invitation e-mails
+The owner can connect one Google account that sends the invitations (**Settings → People → Connect sending address**). Any
+account will do; it need not be the owner's own.
+- **A permission of its own:** this flow asks for `openid`, `email` and `gmail.send` and nothing else. Signing in and
+  Connect Gmail never ask for `gmail.send`, and with the sending permission the app cannot read mail. Only the owner can connect, see, test
+  or disconnect the address. The token is stored encrypted and is in no answer, log or download.
+- **Adding a person** puts them on the list first and sends the e-mail then, through the Gmail API over HTTPS. Whatever
+  happens to the e-mail, the person stays invited, and the list says what became of it. The app repeats nothing by itself; **Send again** is there
+  until they have joined. The invited address is used to let them sign in and to send this e-mail; a copy stays in the Sent
+  folder of the sending account.
+- **Nobody gets two:** each try is written down before Google hears of it. If no answer comes back, the list says that
+  the e-mail may have gone out. One e-mail per person in 10 minutes, 50 in 24 hours, the test e-mail included.
+- **The e-mail** is HTML with a plain-text version, without images or tracking. It is read back before it goes out: one
+  recipient, exactly the address on the list.
+- **Without a sending address** nothing is sent, and the owner copies the text of the invitation.
+- **One account for two things:** Google can end every permission an account gave this app when one is withdrawn. If the
+  sending account is also somebody's Gmail here, the app warns before disconnecting either. When Google no longer accepts
+  the permission, Settings says "Sending has stopped. Connect the address again."
+
 ### Follow-up detection
 Sent mail has its own path and never counts as a reply. A follow-up is a message you sent in the original
 application's thread, on a later day than the application, before anyone else wrote in that thread. Forwards,
@@ -212,7 +233,7 @@ The public demo is a separate deployment of the same code, not a mode of the rea
 - The git history was rewritten early on so that no real names, companies or addresses appear in any commit.
 - A local-only test reads the real data at run time (never in CI) and fails if an invented demo name happens to
   match a real one; it stores nothing.
-- Gmail access is read-only and can be disconnected at any time; the refresh token is stored encrypted and deleted on
+- Access to people's Gmail is read-only and can be disconnected at any time; the refresh token is stored encrypted and deleted on
   disconnect; only summaries are kept, never full bodies.
 
 ## Metrics
@@ -238,9 +259,11 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
    holds data from the single-user version is moved with the script below instead.)
 2. **Google:** enable the Gmail API and create an OAuth client (type Web application) with the redirect URI
    `http://localhost:8000/auth/callback`. Consent screen: External, Testing, with your account as a test user;
-   scopes `openid`, `email`, `profile`, `gmail.readonly`. To invite somebody, add their address under Settings → People
-   **and** as a test user here, then send them the link (the app sends no e-mail). After signing in, connect Gmail in Settings. (Testing-mode
-   tokens expire after about 7 days, after which Settings shows "Reconnect Gmail".)
+   scopes `openid`, `email`, `profile`, `gmail.readonly`, and `gmail.send` for the address that sends the invitations. To
+   invite somebody, add their address as a test user here **and then** under Settings → People. The app sends them the
+   invitation if a sending address is connected there (that account has to be a test user too); otherwise copy the text and send it yourself.
+   After signing in, connect Gmail in Settings. (Testing-mode tokens expire after about 7 days, after which Settings shows
+   "Reconnect Gmail", or that sending has stopped.)
 3. **Backend:**
    ```bash
    cd backend
@@ -279,7 +302,7 @@ python -m scripts.migrate_accounts step2 --db-env DB_URL --host-confirm <host> -
 The old backend keeps working after step 1. Nobody can be invited before step 2. `step3`, run the same way before the
 backend with the welcome steps goes live, adds what joining, unread mail and deleting an account need; the backend before
 it keeps working on it. To go back use `back3`, `back2`, then `back1`; the last two refuse once anybody but the owner
-exists, and `back3` deletes the stored Gemini keys.
+exists, and `back3` deletes the stored Gemini keys, the sending address and the notes about invitation e-mails.
 
 ## Deploy (Render + Vercel)
 
@@ -391,7 +414,7 @@ menu restores the original data.
 - **Backups outlive a deleted account.** `scripts/export_backup.py` writes files; a person who deletes their account is
   still in the older ones until those are deleted by hand.
 - **Built for a small group** (about 20 people). Limits are held in memory, so it runs as one backend process.
-- **Gmail testing-mode tokens expire after about 7 days**, so Gmail needs reconnecting weekly until the Google app is
+- **Gmail testing-mode tokens expire after about 7 days**, so Gmail and the sending address need reconnecting weekly until the Google app is
   verified for production.
 - **Sign-in through the Vercel rewrite is verified only locally** (Next's own proxy). The first production deploy
   must confirm sign-in and a full sync through `/api` before the real data is used there.
