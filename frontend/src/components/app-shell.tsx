@@ -9,6 +9,7 @@ import { AccountChip, MobileAccountButton } from "@/components/account-menu";
 import { ActivityButton, ActivityPanel, type PanelPhase } from "@/components/activity-feed";
 import { AddApplicationProvider, useAddApplication } from "@/components/add-application";
 import { DemoBanner } from "@/components/demo-banner";
+import { Logo } from "@/components/logo";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { useSettings } from "@/components/settings-context";
 import { SettingsProvider } from "@/components/settings-dialog";
@@ -245,9 +246,8 @@ function Shell({ children }: { children: React.ReactNode }) {
           >
             <Menu className="size-[1.125rem]" />
           </button>
-          <span className={cn(LABEL(collapsed), "ml-1.5 flex items-center gap-2")}>
-            <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary text-[0.6875rem] font-bold text-primary-foreground">JT</span>
-            <span className="text-sm font-semibold tracking-tight">Job Tracker</span>
+          <span className={cn(LABEL(collapsed), "ml-1.5 flex items-center")}>
+            <Logo />
           </span>
         </div>
         <button
@@ -282,10 +282,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <DemoBanner />
         {/* Top bar: sync on the left; notifications, then activity, on the right; on phones also brand + avatar */}
         <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b bg-background/85 px-2 backdrop-blur-md md:h-12 md:px-4">
-          <span className="flex items-center gap-2 pl-2 md:hidden">
-            <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary text-[0.6875rem] font-bold text-primary-foreground">JT</span>
-            <span className="text-sm font-semibold tracking-tight">Job Tracker</span>
-          </span>
+          <Logo className="pl-2 md:hidden" />
           <div className="ml-auto flex items-center gap-0.5 md:ml-0 md:flex-1">
             <SyncStatus />
           </div>

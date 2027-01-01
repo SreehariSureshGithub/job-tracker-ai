@@ -10,7 +10,7 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
   return (
     <html lang="en">
       <body className="min-h-dvh bg-background text-foreground antialiased">
-        <title>Something went wrong · Job Tracker AI</title>
+        <title>Something went wrong · ApplTrack</title>
         <main className="mx-auto grid min-h-dvh w-full max-w-md content-center gap-4 px-4 text-center font-sans">
           <h1 className="text-2xl font-semibold tracking-tight">Something went wrong</h1>
           <p className="text-sm text-muted-foreground">The app couldn&apos;t load. Trying again usually works; your data is not affected.</p>

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { ErrorView } from "@/components/error-view";
 
-export const metadata: Metadata = { title: "Page not found · Job Tracker AI" };
+export const metadata: Metadata = { title: "Page not found · ApplTrack" };
 
 export default function NotFound() {
   return (
