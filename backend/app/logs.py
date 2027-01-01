@@ -38,6 +38,8 @@ def setup() -> None:
         log.propagate = False
     for library in ("requests_oauthlib", "oauthlib"):  # at DEBUG they write Google's whole answer, tokens included
         logging.getLogger(library).setLevel(logging.INFO)
+    for library in ("httpx", "httpcore"):  # the database client: its request addresses can hold somebody's address
+        logging.getLogger(library).setLevel(logging.WARNING)
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _NoQueryString) for f in access.filters):
         access.addFilter(_NoQueryString())
