@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import auth_sessions, crypto, gmail_link, oauth, people, welcome, zone
+from .. import auth_sessions, crypto, gmail_link, invite_sender, oauth, people, welcome, zone
 from ..auth import current_person, require_user
 from ..config import Settings, get_settings
 from ..db import user_db
@@ -74,16 +74,36 @@ def connect_gmail(request: Request, came_from: str | None = Query(default=None, 
     return _to_google(request, oauth.start_connect, s, purpose="connect", session=request.session.get("sid"))
 
 
+@router.get("/connect-sending")
+def connect_sending(request: Request):
+    """Give the owner Google's screen for the address that sends the invitations. Any Google account may be chosen."""
+    s = get_settings()
+    if s.auth_disabled:
+        return _to_frontend("/settings")
+    person = current_person(request)
+    if not person:
+        return _to_frontend("/login")
+    if not person.is_owner:
+        return _to_frontend("/")
+    _require_configured(s)
+    return _to_google(request, oauth.start_sending, s, purpose="connect", session=request.session.get("sid"))
+
+
 @router.get("/callback")
 def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
     s = get_settings()
     pending = auth_sessions.oauth_take(request.session.pop("oauth", None))
     back_to = "/welcome" if request.session.pop(CONNECT_FROM, None) == FROM_WELCOME else "/settings"
+    if pending and pending.purpose == "connect" and pending.state.startswith(oauth.SEND_STATE):
+        return _finish_sending(request, s, pending, code, state, error)
     if pending and pending.purpose == "connect":
         return _finish_connect(request, s, pending, code, state, error, back_to)
     # Signing in starts by ending the session, so whoever still has one was connecting Gmail, too long ago to say more.
     stale = not pending or not state or state != pending.state
-    if stale and current_person(request):
+    if stale and (person := current_person(request)):
+        # The browser's own state chooses between two notices here, and nothing else.
+        if person.is_owner and not pending and (state or "").startswith(oauth.SEND_STATE):
+            return _to_frontend("/settings", sending="expired")
         return _to_frontend(back_to, gmail="expired")
 
     if error:  # e.g. user pressed Cancel on the consent screen
@@ -148,8 +168,10 @@ def _finish_connect(
     if (not result.email_verified or theirs or people.email_key(result.email) != expected
             or (own and person.google_id and result.google_id != person.google_id)):
         token = result.refresh_token or result.access_token
-        # Somebody else's account is not withdrawn: that would end THEIR connection.
-        withdrawn = bool(token) and not theirs and oauth.revoke(token)
+        # Somebody else's account is not withdrawn: that would end THEIR connection. Nor is the one that sends the
+        # invitations: that would stop them.
+        kept = theirs or invite_sender.is_sending_account(result.email, result.google_id)
+        withdrawn = bool(token) and not kept and oauth.revoke(token)
         return answer("wrong_account" if withdrawn else "wrong_account_not_withdrawn")
     # Right account without the permission: not withdrawn, that would end a connection it may already have.
     if oauth.GMAIL_SCOPE not in result.granted_scopes:
@@ -162,6 +184,43 @@ def _finish_connect(
                 oauth.revoke(result.refresh_token)
             return _to_frontend("/login")
         gmail_link.connect(client, result.email, crypto.seal_token(result.refresh_token, s))
+    return answer("connected")
+
+
+def _finish_sending(
+    request: Request, s: Settings, pending: auth_sessions.Pending, code: str | None, state: str | None, error: str | None
+) -> RedirectResponse:
+    """Back from Google's screen for the sending address. Nothing is stored unless the answer is `connected`, and a refusal
+    withdraws nothing: that could end the Gmail connection of whoever has this account."""
+
+    def answer(outcome: str) -> RedirectResponse:
+        return _to_frontend("/settings", sending=outcome)
+
+    person = current_person(request)
+    if not person:
+        return _to_frontend("/login")
+    if not person.is_owner:
+        return _to_frontend("/")
+    if not auth_sessions.same_session(request.session.get("sid"), pending.session):
+        return answer("expired")
+    if error:
+        return answer("cancelled")
+    if not code or not state or state != pending.state:
+        return answer("expired")
+    try:
+        result = oauth.exchange_code(s, code, state, pending.verifier, scopes=oauth.SEND_SCOPES)
+    except Exception:
+        return answer("failed")
+    if not result.email_verified or not people.is_address(result.email):
+        return answer("failed")
+    if oauth.SEND_SCOPE not in result.granted_scopes:
+        return answer("not_granted")
+    if not result.refresh_token:
+        return answer("no_refresh_token")
+    now = current_person(request)  # signed out while Google was answering?
+    if not now or not now.is_owner:
+        return _to_frontend("/login")
+    invite_sender.connect(now, result.email, result.google_id, result.refresh_token, s)
     return answer("connected")
 
 

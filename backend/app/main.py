@@ -100,7 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     local = settings.is_local()
     # The interactive API docs list every endpoint: only on a developer's machine.
     app = FastAPI(
-        title="Job Tracker AI (demo)" if settings.demo_mode else "Job Tracker AI",
+        title="ApplTrack (demo)" if settings.demo_mode else "ApplTrack",
         docs_url="/docs" if local else None,
         redoc_url=None,
         openapi_url="/openapi.json" if local else None,
@@ -132,7 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.middleware("http")
         async def limit_sign_in(request: Request, call_next):
             path = request.url.path
-            sign_in = path in ("/auth/login", "/auth/connect-gmail", "/auth/callback")
+            sign_in = path in ("/auth/login", "/auth/connect-gmail", "/auth/connect-sending", "/auth/callback")
             rule = AUTH_LIMIT if sign_in else READY_LIMIT if path == "/health/ready" else None
             if rule:
                 ip = client_ip(request.headers, request.client.host if request.client else None)

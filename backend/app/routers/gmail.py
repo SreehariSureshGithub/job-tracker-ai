@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from .. import gmail, gmail_link
+from .. import gmail, gmail_link, invite_sender
 from ..auth import require_user
 from ..config import get_settings
 from ..db import user_db
@@ -11,8 +11,13 @@ router = APIRouter(prefix="/gmail", tags=["gmail"])
 
 @router.get("/status")
 def gmail_status(person: Person = Depends(require_user)) -> dict:
-    """Is Gmail connected, and is the stored token usable? (`reconnect_required` drives the Reconnect Gmail prompt.)"""
-    return gmail.status(user_db(person), get_settings(), person.email)
+    """Is Gmail connected, and is the stored token usable? (`reconnect_required` drives the Reconnect Gmail prompt.)
+    The owner also learns whether the same account sends the invitations: disconnecting Gmail can then stop those too."""
+    s = get_settings()
+    answer = gmail.status(user_db(person), s, person.email)
+    if person.is_owner and invite_sender.sends_from_own_gmail(person, s):
+        answer["also_sends"] = True
+    return answer
 
 
 @router.post("/disconnect")

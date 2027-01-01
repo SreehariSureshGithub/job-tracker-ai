@@ -1,4 +1,4 @@
-"""Encryption at rest for the Gmail refresh token and for people's own Gemini keys.
+"""Encryption at rest for the refresh tokens (reading Gmail, and sending the invitations) and for people's own Gemini keys.
 
 Stored as {"v": 2, "ciphertext": ...} with a key derived from TOKEN_ENCRYPTION_KEY. Version 1 records (key derived
 from SESSION_SECRET, the original scheme) can still be read, so an existing token keeps working; the next login

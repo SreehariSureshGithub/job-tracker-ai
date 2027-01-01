@@ -1,6 +1,8 @@
-"""Google OAuth (authorization-code flow with PKCE), in two separate steps: signing in asks who you are, connecting Gmail
-asks for read-only access to it. Both come back to the one registered callback address."""
+"""Google OAuth (authorization-code flow with PKCE), in separate steps: signing in asks who you are, connecting Gmail asks
+for read-only access to it, and connecting the address that sends the invitations (owner only) asks to send mail and nothing
+else. All come back to the one registered callback address."""
 import os
+import secrets
 from dataclasses import dataclass
 
 import requests
@@ -19,6 +21,9 @@ SIGN_IN_SCOPES = [
     "https://www.googleapis.com/auth/userinfo.profile",
 ]
 CONNECT_SCOPES = [*SIGN_IN_SCOPES, GMAIL_SCOPE]
+SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+SEND_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email", SEND_SCOPE]
+SEND_STATE = "send."  # how the state of a sending flow begins: sign_ins has no purpose of its own for it
 REVOKE_URI = "https://oauth2.googleapis.com/revoke"
 _ALREADY_REVOKED = ("invalid_token", "invalid_grant")
 
@@ -88,6 +93,18 @@ def start_connect(s: Settings) -> tuple[str, str, str]:
     return url, state, flow.code_verifier
 
 
+def start_sending(s: Settings) -> tuple[str, str, str]:
+    """Connect the sending address: any Google account. Return (authorization_url, state, code_verifier)."""
+    forbid_in_demo("Google sign-in")
+    flow = _flow(s, SEND_SCOPES)
+    url, state = flow.authorization_url(
+        access_type="offline",
+        prompt="select_account consent",
+        state=SEND_STATE + secrets.token_urlsafe(32),
+    )
+    return url, state, flow.code_verifier
+
+
 def _granted(creds) -> set[str]:
     """What Google granted, which may be less than what was asked for (`creds.scopes`). RFC 6749: an answer that names no
     scopes granted the ones asked for."""
@@ -95,9 +112,12 @@ def _granted(creds) -> set[str]:
     return set(value.split() if isinstance(value, str) else value)
 
 
-def exchange_code(s: Settings, code: str, state: str, code_verifier: str) -> OAuthResult:
+def exchange_code(
+    s: Settings, code: str, state: str, code_verifier: str, scopes: list[str] = CONNECT_SCOPES
+) -> OAuthResult:
+    """`scopes`: what this flow asked for."""
     forbid_in_demo("Google sign-in")
-    flow = _flow(s, CONNECT_SCOPES, state=state, code_verifier=code_verifier)
+    flow = _flow(s, scopes, state=state, code_verifier=code_verifier)
     flow.fetch_token(code=code)
     creds = flow.credentials
     claims = id_token.verify_oauth2_token(creds.id_token, GoogleRequest(), s.google_client_id)

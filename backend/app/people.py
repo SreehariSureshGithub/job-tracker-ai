@@ -127,10 +127,15 @@ def _is_owners_mailbox(address: str, owner_row: dict[str, Any]) -> bool:
     return bool(connected) and email_key(address) == email_key(connected)
 
 
+def with_account(address: str, google_id: str | None) -> set[str]:
+    """The ids of the people on the list who sign in with this Google account."""
+    rows = [_row("email_key", email_key(address)), _row("google_id", google_id) if google_id else None]
+    return {str(row["id"]) for row in rows if row}
+
+
 def belongs_to_another(address: str, google_id: str | None, user_id: str) -> bool:
     """Is this Google account somebody else's: of a person on the list, or the owner's connected mailbox?"""
-    rows = [_row("email_key", email_key(address)), _row("google_id", google_id) if google_id else None]
-    if any(row and str(row["id"]) != user_id for row in rows):
+    if with_account(address, google_id) - {user_id}:
         return True
     owner_row = _row("role", OWNER)
     return bool(owner_row) and str(owner_row["id"]) != user_id and _is_owners_mailbox(address, owner_row)
@@ -241,8 +246,9 @@ _changing = sync_gate.KeyedLocks()
 
 
 def changing(user_id: str):
-    """Held while this person is blocked, unblocked, deleted, or gets a Gmail connection: one after the other, so that a
-    deletion that fails does not undo a block made meanwhile, and no permission arrives for somebody who is gone."""
+    """Held while this person is blocked, unblocked, deleted, gets a Gmail connection or an invitation e-mail: one after
+    the other, so that a deletion that fails does not undo a block made meanwhile, no permission arrives for somebody who
+    is gone, and a double click sends one e-mail."""
     return _changing.get(str(user_id).lower())
 
 
@@ -265,6 +271,24 @@ def unblock(user_id: str) -> dict[str, Any]:
         status = ACTIVE if row.get("joined_at") else INVITED
         _users().update({"status": status}).eq("id", row["id"]).eq("status", BLOCKED).execute()
         return public(_row("id", row["id"]))
+
+
+def to_invite(user_id: str) -> dict[str, Any]:
+    """The entry of somebody who may get the invitation e-mail: on the list and not joined yet."""
+    try:
+        uuid.UUID(user_id)
+        row = _row("id", user_id)
+    except ValueError:
+        row = None
+    if row is None:
+        raise Refused(404, "Person not found.")
+    if row["role"] == OWNER:
+        raise Refused(409, "The owner needs no invitation.")
+    if row["status"] == BLOCKED:
+        raise Refused(409, "This person is blocked, so no e-mail was sent.")
+    if row["status"] != INVITED or row.get("joined_at"):
+        raise Refused(409, "This person has joined already, so no e-mail was sent.")
+    return public(row)
 
 
 def set_time_zone(user_id: str, name: str) -> None:
