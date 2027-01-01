@@ -31,8 +31,8 @@ MESSAGES = {
     LIMIT: f"{PER_DAY} invitation e-mails went out in the last 24 hours, which is the limit. Try again later.",
 }
 
-FROM_NAME = "Sreehari Suresh (ApplTrack)"
-SUBJECT = "Sreehari invited you to ApplTrack"
+FROM_NAME = "Sreehari Suresh"
+SUBJECT = "Your ApplTrack invitation"
 
 _notes = threading.Lock()  # one change of the row at a time; never held while Google is asked
 _salt = secrets.token_bytes(16)
@@ -43,62 +43,35 @@ _last: dict[bytes, datetime] = {}
 
 # ---- what it says ------------------------------------------------------------------------------------------------
 
-_INTRO = ("You're invited to use ApplTrack, a job application dashboard by Sreehari Suresh. It keeps all your job applications "
-          "in one place and can find employers' replies in your Gmail.")
-_ACCOUNT = "Sign in with this Google account:"
-_WARNING = ("Connecting Gmail is optional, and the app can only read it. Google will show a warning because this is a small "
-            "private app. The app explains what to do.")
-_IGNORE = "Not expecting this? You can ignore this e-mail."
+_INTRO = ("I've added you to ApplTrack, the job application tracker I built. It keeps your applications in one place, so you "
+          "can see where each one stands.")
+_ACCOUNT = "Use this address when you join:"
+_HELP = "If anything is unclear, just reply to this e-mail."
+_NAME = "Sreehari"
 
 
 def text(link: str, address: str = "{address}") -> str:
     """The plain text. Without an address it is the text the owner can copy, with a place for one."""
-    return "\n\n".join(("Hi,", _INTRO, f"Open ApplTrack: {link}", f"{_ACCOUNT} {address}", _WARNING, _IGNORE)) + "\n"
+    return "\n\n".join(("Hi,", _INTRO, f"Open ApplTrack: {link}", f"{_ACCOUNT} {address}", _HELP, _NAME)) + "\n"
 
 
-# Mail programs drop much of a page's CSS, so every element carries its own. The <style> only adds a dark version for the
-# programs that read it; the others show the light one, or turn its colours round themselves.
+# Little markup on purpose: a decorated letter looks like advertising to a spam filter. No colours but the button's, so that
+# a mail program shows the rest in its own, light or dark.
 _HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
 <title>{subject}</title>
-<style>
-@media (prefers-color-scheme: dark) {{
-  .page {{ background-color: #111118 !important; }}
-  .card {{ background-color: #1c1c26 !important; border-color: #34343f !important; }}
-  .strong {{ color: #f4f4f6 !important; }}
-  .text {{ color: #d6d6de !important; }}
-  .small {{ color: #a3a3b0 !important; }}
-  .brand {{ color: #a5b4fc !important; }}
-  .box {{ background-color: #272733 !important; }}
-}}
-</style>
 </head>
-<body class="page" style="margin:0;padding:0;background-color:#f4f4f7;">
-<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f7" style="background-color:#f4f4f7;">
-<tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;background-color:#ffffff;border:1px solid #e3e3ea;border-radius:12px;">
-<tr><td align="left" style="padding:28px 24px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;">
-<p class="brand" style="margin:0 0 20px;font-size:20px;line-height:28px;font-weight:700;color:#4f46e5;">ApplTrack</p>
-<p class="text" style="margin:0 0 16px;color:#33333d;">Hi,</p>
-<p class="text" style="margin:0 0 24px;color:#33333d;">{intro}</p>
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;">
-<tr><td align="center" bgcolor="#4f46e5" style="background-color:#4f46e5;border-radius:8px;"><a href="{link}" style="display:inline-block;padding:12px 24px;font-size:16px;line-height:24px;font-weight:600;color:#ffffff;text-decoration:none;">Open ApplTrack</a></td></tr>
-</table>
-<p class="small" style="margin:0 0 24px;font-size:14px;line-height:20px;color:#5c5c69;word-break:break-word;"><a href="{link}" class="brand" style="color:#4f46e5;text-decoration:underline;">{link}</a></p>
-<table role="presentation" class="box" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f1f8" style="margin:0 0 24px;background-color:#f1f1f8;border-radius:8px;">
-<tr><td class="text" style="padding:12px 16px;font-size:16px;line-height:24px;color:#33333d;">{account}<br><strong class="strong" style="color:#16161d;word-break:break-word;overflow-wrap:anywhere;">{address}</strong></td></tr>
-</table>
-<p class="text" style="margin:0 0 24px;color:#33333d;">{warning}</p>
-<p class="small" style="margin:0;font-size:13px;line-height:20px;color:#5c5c69;">{ignore}</p>
-</td></tr>
-</table>
-</td></tr>
-</table>
+<body style="font-family:Arial,sans-serif;font-size:16px;line-height:1.5;overflow-wrap:anywhere;">
+<p>Hi,</p>
+<p>{intro}</p>
+<p><a href="{link}" style="display:inline-block;padding:10px 20px;background-color:#4f46e5;color:#ffffff;border-radius:6px;text-decoration:none;">Open ApplTrack</a></p>
+<p>{account} {address}</p>
+<p>{help}</p>
+<p>{name}</p>
 </body>
 </html>
 """
@@ -106,8 +79,8 @@ _HTML = """<!DOCTYPE html>
 
 def html(link: str, address: str, subject: str = SUBJECT) -> str:
     return _HTML.format(**{name: escape(value, quote=True) for name, value in (
-        ("subject", subject), ("intro", _INTRO), ("link", link), ("account", _ACCOUNT), ("address", address),
-        ("warning", _WARNING), ("ignore", _IGNORE))})
+        ("subject", subject), ("intro", _INTRO), ("link", link), ("account", _ACCOUNT), ("address", address), ("help", _HELP),
+        ("name", _NAME))})
 
 
 class Unwritable(ValueError):

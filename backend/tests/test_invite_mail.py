@@ -16,11 +16,11 @@ from joining_support import rows_naming
 from people_db import PeopleQuery
 
 LINES = ["Hi,",
-         "You're invited to use ApplTrack, a job application dashboard by Sreehari Suresh. It keeps all your job applications in one place and can find employers' replies in "
-         "your Gmail.",
-         "Sign in with this Google account: {address}",
-         "Connecting Gmail is optional, and the app can only read it. Google will show a warning because this is a small private app. The app explains what to do.",
-         "Not expecting this? You can ignore this e-mail."]
+         "I've added you to ApplTrack, the job application tracker I built. It keeps your applications in one place, so you can see where each one stands.",
+         "Use this address when you join: {address}",
+         "If anything is unclear, just reply to this e-mail.",
+         "Sreehari"]
+GONE = ["Google", "warning", "Not expecting", "ignore", "Gmail"]
 
 
 def sending_of(world):
@@ -64,7 +64,7 @@ def test_who_it_is_from_and_what_it_is_called(on):
     letter, = on.google.outbox
     assert letter.sender == (FROM_NAME, SENDER) and letter.subject == SUBJECT and letter.to == NEW and letter.account == SENDER
     assert set(letter.headers()) <= {"from", "subject", "mime-version", "content-type", "content-transfer-encoding"}
-    assert re.search(rb'^From: "Sreehari Suresh \(ApplTrack\)" <', letter.blob, re.M), "without quotes the brackets are a comment"
+    assert re.search(rb'^From: "?Sreehari Suresh"? <', letter.blob, re.M)
     assert letter.msg.get_content_type() == "multipart/alternative"
     assert [p.get_content_type() for p in letter.parts()] == ["text/plain", "text/html"], "the last one is the one a mail program shows"
     assert not [p for p in letter.parts() if p.get_filename() or p.get("Content-Disposition")]
@@ -82,8 +82,11 @@ def test_the_words_of_the_brief_in_both_parts(on):
         places = [words.index(line.replace("{address}", NEW)) for line in LINES]
         assert places == sorted(places), "in another order"
         assert words.count(NEW) == 1
-        assert places[1] < words.index(FRONT) < places[4]
-    assert "Open ApplTrack" in shown and FRONT in shown, "a button and the plain link"
+        assert words.endswith("just reply to this e-mail. Sreehari") and words.count("Open ApplTrack") == 1
+        assert places[1] < words.index("Open ApplTrack") < places[2]
+        assert not [w for w in GONE if w.lower() in words.lower()]
+    assert text.count(FRONT) == 1, "the link once"
+    assert FRONT not in shown and letter.html.count(FRONT) == 1, "the button and no second link"
 
 
 @pytest.mark.parametrize("address", ["https://appltrack.example", "https://appltrack.example/"])
@@ -104,7 +107,7 @@ def test_nothing_from_outside_and_no_tracking(on):
     page = letter.html.lower()
     for word in ("<img", "<script", "<link", "<iframe", "<object", "<form", "<svg", "<video", "@import", "@font-face", "url(", "src=", "background=", "srcset", "data:", "cid:",
                  "utm_", "onclick", "onload", "track", "pixel"):
-        assert word not in page.replace("appltrack", ""), word
+        assert word not in page.replace("appltrack", "").replace("job application tracker", ""), word
     assert not [u for u in re.findall(r"https?://[^\s\"'<>)]+", letter.html) if "?" in u or "#" in u]
 
 
@@ -113,9 +116,12 @@ def test_it_is_built_for_phone_and_dark_mode(on):
     page = on.google.outbox[0].html
     assert re.match(r"\s*<!doctype html", page, re.I)
     assert re.search(r'<meta[^>]+name="color-scheme"[^>]+content="[^"]*light[^"]*dark', page, re.I) and re.search(r'<meta[^>]+name="viewport"', page, re.I)
-    assert "<table" in page and 'style="' in page
-    wide = [int(n) for n in re.findall(r'(?<!max-)(?<!-)width(?:="|:\s*)(\d+)(?:px)?[";]', page)]
-    assert all(n <= 600 or "%" in page for n in wide) and re.search(r"max-width:\s*5\d\dpx", page), wide
+    for word in ("<table", "<div", "<style", "class=", "border:", "width:"):
+        assert word not in page, f"more markup than a letter needs: {word}"
+    assert len(page) < 1500 and page.count("<a ") == 1
+    button = re.search(r"<a [^>]*>", page)[0]
+    assert "background-color:" in button and "color:#ffffff" in button
+    assert "color:" not in page.replace(button, ""), "the rest is in the colours of the mail program, light or dark"
 
 
 def test_the_text_to_copy_is_the_text_of_the_letter(on):
@@ -766,8 +772,8 @@ def test_an_odd_address_changes_nothing_but_the_address(on, what):
     assert odd.headers() == usual.headers(), "another header is different"
     assert [p.get_content_type() for p in odd.parts()] == ["text/plain", "text/html"] and not odd.msg.defects
     assert all(len(line) <= 998 for line in odd.blob.split(b"\n")), "a line longer than mail allows"
-    assert f"Sign in with this Google account: {address}" in " ".join(odd.text.split())
-    assert f"Sign in with this Google account: {address}" in odd.shown()
+    assert f"Use this address when you join: {address}" in " ".join(odd.text.split())
+    assert f"Use this address when you join: {address}" in odd.shown()
     # Everything around the address is the same letter, and in the HTML it stands escaped.
     forms = [address, html.escape(address), html.escape(address, quote=False), html.escape(address).replace("&#x27;", "&#39;")]
     page = odd.html

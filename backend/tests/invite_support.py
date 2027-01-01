@@ -49,8 +49,8 @@ NEW = "new.one@mail.example"
 SENDER_ROW, MAIL_ROW = "invite_sender", "invite_mail"
 REASONS = {"stopped", "unreachable", "refused", "limit", "too_soon", "address", None}
 OFF = {"state": "off", "email": None, "connected_at": None, "also_used_by": None}
-SUBJECT = "Sreehari invited you to ApplTrack"
-FROM_NAME = "Sreehari Suresh (ApplTrack)"
+SUBJECT = "Your ApplTrack invitation"
+FROM_NAME = "Sreehari Suresh"
 
 
 # ---- what goes wrong at Google ---------------------------------------------------------------------------------------
