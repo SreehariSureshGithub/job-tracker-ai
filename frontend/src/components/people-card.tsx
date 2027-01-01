@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 
 import { useJoining } from "@/components/auth-gate";
 import { ConfirmByAddress } from "@/components/confirm-by-address";
-import { type Invitation, type Result, type Sending, SendingCard, UNCLEAR, notSent } from "@/components/sending-card";
-import { Button } from "@/components/ui/button";
+import { type Invitation, type Sending, SendingLine, trouble } from "@/components/sending-line";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api";
@@ -37,30 +39,31 @@ const STATE: Record<Person["status"], { label: string; cls: string }> = {
   blocked: { label: "Blocked", cls: "bg-red-500/10 text-red-800 dark:text-red-300" },
 };
 
+/** The one line under the address: the dates that matter in this person's state. */
 function history(p: Person): string {
   const on = (ts: string) => formatDate(dayKey(ts));
-  const lines = [
-    p.joined_at ? `Joined ${on(p.joined_at)}` : p.invited_at ? `Invited ${on(p.invited_at)}, not signed in yet` : "Not signed in yet",
-  ];
+  const lines = [];
+  if (p.joined_at) lines.push(`Joined ${on(p.joined_at)}`);
+  else if (waiting(p) && p.invitation?.state === "sent") lines.push(`Invitation sent ${on(p.invitation.at)}`);
+  else if (p.invited_at) lines.push(`Invited ${on(p.invited_at)}`);
   if (p.last_sign_in_at) lines.push(`Last sign-in ${formatDateTime(p.last_sign_in_at)}`);
-  return lines.join(" · ");
-}
-
-/** The last try to send the invitation, for a person who has not joined. */
-function invitationLine(i: Invitation): string {
-  if (i.state === "sent") return `Invitation sent ${formatDate(dayKey(i.at))}`;
-  return i.state === "unclear" ? UNCLEAR : notSent(i);
+  return lines.join(" · ") || "Not signed in yet";
 }
 
 /** Invited, and neither joined nor blocked: only these can be sent the invitation. */
 const waiting = (p: Person) => p.role !== "owner" && p.status === "invited";
 
+const sentTo = (p: Person) => `Invitation sent to ${p.email}. Ask them to look in Spam too.`;
+
 /** What the form says once somebody is on the list. */
 function addedLine(p: Person): string {
-  if (!p.invitation) return `${p.email} is added. Now send them the link yourself.`;
-  if (p.invitation.state === "sent") return `${p.email} is added, and the invitation is sent.`;
-  return `${p.email} is added. ${invitationLine(p.invitation)}`;
+  if (p.invitation?.state === "sent") return sentTo(p);
+  if (p.invitation) return `${p.email} is invited. ${trouble(p.invitation)}`;
+  return `${p.email} is invited, but no e-mail was sent: invitation e-mails are off. Use “Copy invitation text” in their menu.`;
 }
+
+const menuId = (p: Person) => `person-menu-${p.id}`;
+const ITEM = "min-h-11 px-2 md:min-h-8";
 
 /** Settings, People: for the owner only (the server checks that itself). `notice`: what came of connecting the sending address. */
 export function PeopleSection({ notice, clearNotice }: { notice: string | null; clearNotice: () => void }) {
@@ -68,10 +71,9 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
   // undefined: a backend that cannot send e-mail. Everything here is then as it was before
   const [sending, setSending] = useState<Sending>();
   const [text, setText] = useState("");
-  const [result, setResult] = useState<Result | null>(null);
   const [added, setAdded] = useState<Person | null>(null);
   const [mailing, setMailing] = useState<string | null>(null);
-  /** `at`: a person's row by id, or "form" */
+  /** `at`: whose row, by id */
   const [error, setError] = useState<{ at: string; text: string } | null>(null);
   const changes = useRef(0); // a list asked for before the latest change is out of date
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -81,9 +83,9 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
   const [blocking, setBlocking] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
   const removable = useJoining();
-  // where the focus goes once a row is gone: the same button of the row next to it
-  const neighbour = useRef<HTMLElement | null>(null);
-  const removeButton = useRef<HTMLElement>(null);
+  // where the focus goes after a dialog: the person's menu, or the next one's once the row is gone
+  const back = useRef<string[]>([]);
+  const focusBack = () => back.current.map((id) => document.getElementById(id)).find(Boolean) ?? null;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -100,18 +102,14 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
     fetchList().catch((e: Error) => setLoadError(e.message));
   }, [fetchList]);
   useEffect(() => load(), [load]);
+  useEffect(() => {
+    if (notice !== "connected") return;
+    toast.success("Invitation e-mails are on.", { id: "sending-connected" });
+    clearNotice();
+  }, [notice, clearNotice]);
   /** What the sending address is to others, and whether it still works, can change with the list. */
   const refresh = () => {
     if (sending) fetchList().catch(() => {});
-  };
-
-  /**
-   * What the card of the sending address says about something earlier goes when something new is done. Once that has been
-   * answered, not at the press: the list moves up, and the second press of a double click would meet another button.
-   */
-  const quiet = () => {
-    clearNotice();
-    setResult(null);
   };
 
   const put = (p: Person) => {
@@ -138,7 +136,7 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
       const invalid = err instanceof ApiError && err.status === 422;
       setAddError(invalid ? "That does not look like an e-mail address." : (err as Error).message);
     } finally {
-      quiet();
+      clearNotice(); // not at the press: the list moves up
       setAdding(false);
     }
   }
@@ -148,7 +146,7 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
     changes.current++;
     setPeople((list) => (list ?? []).filter((x) => x.id !== p.id));
     setRemoving(null);
-    quiet();
+    clearNotice();
     if (added?.id === p.id) setAdded(null);
     refresh();
     toast.success("Removed, together with their data.");
@@ -162,27 +160,28 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
   async function sendAgain(p: Person) {
     if (mailing) return;
     setMailing(p.id);
-    // no line of this row goes before the answer: the buttons would move, and a double click would meet "Remove"
     try {
-      put(await api<Person>(`/people/${p.id}/invitation`, { method: "POST" }));
+      const now = await api<Person>(`/people/${p.id}/invitation`, { method: "POST" });
+      put(now);
       setError(null);
+      if (now.invitation?.state === "sent") toast.success(sentTo(now));
     } catch (e) {
       setError({ at: p.id, text: (e as Error).message });
     } finally {
-      quiet();
+      clearNotice();
       setAdded(null);
       setMailing(null);
       refresh();
     }
   }
 
-  async function copyText(p: Person, at: string) {
+  async function copyText(p: Person) {
     try {
       await navigator.clipboard.writeText(text.replaceAll("{address}", () => p.email));
       setError(null);
       toast.success("Invitation text copied. Send it to them yourself.");
     } catch {
-      setError({ at, text: "Could not copy the text. Allow this site to use the clipboard, then try again." });
+      setError({ at: p.id, text: "Could not copy the text. Allow this site to use the clipboard, then try again." });
     }
   }
 
@@ -209,35 +208,21 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
       </>
     );
   const on = sending?.state === "on";
-  // the text to send by hand, for whom no e-mail can go out
-  const copyButton = (p: Person, at = p.id) =>
-    sending &&
-    text &&
-    (!on || p.invitation?.reason === "address") && (
-      <Button variant="outline" aria-label={`Copy invitation text for ${p.email}`} onClick={() => void copyText(p, at)}>
-        Copy invitation text
-      </Button>
-    );
+  const openDialog = (p: Person, show: (p: Person) => void) => {
+    const others = (people ?? []).filter((x) => x.role !== "owner");
+    const i = others.indexOf(p);
+    back.current = [p, others[i + 1], others[i - 1]].filter(Boolean).map(menuId).concat("invite-email");
+    setFailure(null);
+    show(p);
+  };
   return (
     <>
-      {sending && (
-        <SendingCard
-          sending={sending}
-          setSending={(s) => {
-            changes.current++;
-            setSending(s);
-          }}
-          notice={notice}
-          clearNotice={clearNotice}
-          result={result}
-          setResult={setResult}
-        />
-      )}
       <section className="surface grid min-w-0 gap-3 p-4">
         <h3 className="section-title">
-          <label htmlFor="invite-email">Add a person</label>
+          <label htmlFor="invite-email">Invite a person</label>
         </h3>
-        <form onSubmit={add} noValidate className="flex min-w-0 flex-wrap items-center gap-2">
+        {sending && <SendingLine state={sending.state} notice={notice} />}
+        <form onSubmit={add} noValidate className="flex min-w-0 items-center gap-2">
           <Input
             id="invite-email"
             type="email"
@@ -251,10 +236,10 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
               setAddError(null);
               setAdded(null);
             }}
-            className="min-w-0 flex-1 basis-48"
+            className="min-w-0 flex-1"
           />
           <Button type="submit" className="data-disabled:opacity-50" disabled={adding || !email.trim()} focusableWhenDisabled>
-            {adding ? "Adding…" : "Add"}
+            {adding ? "Inviting…" : "Invite"}
           </Button>
         </form>
         {addError && (
@@ -266,20 +251,11 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
         <p role="status" className={cn("text-[0.8125rem] [overflow-wrap:anywhere]", !added && "absolute")}>
           {added && addedLine(added)}
         </p>
-        {added && copyButton(added) && <div>{copyButton(added, "form")}</div>}
-        {added && error?.at === "form" && (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-            {error.text}
+        {/* a backend that cannot send e-mail */}
+        {people && !sending && (
+          <p className="meta [overflow-wrap:anywhere]">
+            No e-mail is sent. Send them the link yourself: <span className="font-medium text-foreground">{window.location.origin}</span>
           </p>
-        )}
-        {on ? (
-          <p className="meta">They get an e-mail with the link.</p>
-        ) : (
-          people && (
-            <p className="meta [overflow-wrap:anywhere]">
-              No e-mail is sent. Send them the link yourself: <span className="font-medium text-foreground">{window.location.origin}</span>
-            </p>
-          )
         )}
       </section>
 
@@ -298,27 +274,19 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
         {people && (
           <ul className="grid min-w-0 divide-y">
             {people.map((p) => (
-              <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-1 last:pb-0">
-                <div className="grid min-w-0 flex-1 basis-56 gap-1">
-                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{p.email}</span>
-                  <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className={cn("rounded-full px-2 py-0.5 font-medium", STATE[p.status].cls)}>{STATE[p.status].label}</span>
-                    {p.role === "owner" && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">Owner</span>}
-                  </span>
-                  <span className="meta">{history(p)}</span>
-                  {waiting(p) && (
-                    <span
-                      role="status"
-                      className={cn(
-                        "text-xs [overflow-wrap:anywhere]",
-                        p.invitation?.state === "sent" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-300",
-                        !p.invitation && "absolute", // empty: takes no room
-                      )}
-                    >
-                      {p.invitation && invitationLine(p.invitation)}
-                      {mailing === p.id && <span className="sr-only">Sending the e-mail…</span>}
-                    </span>
-                  )}
+              <li key={p.id} className="flex min-w-0 items-start gap-2 py-3 first:pt-1 last:pb-0">
+                <div className="grid min-w-0 flex-1 gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{p.email}</span>
+                    <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATE[p.status].cls)}>{STATE[p.status].label}</span>
+                    {p.role === "owner" && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Owner</span>}
+                  </div>
+                  <div role={waiting(p) ? "status" : undefined} className="grid gap-1">
+                    <span className="meta">{mailing === p.id ? "Sending the e-mail…" : history(p)}</span>
+                    {waiting(p) && trouble(p.invitation) && (
+                      <span className="text-xs text-amber-800 [overflow-wrap:anywhere] dark:text-amber-300">{trouble(p.invitation)}</span>
+                    )}
+                  </div>
                   {error?.at === p.id && (
                     <span role="alert" className="text-xs text-red-700 dark:text-red-300">
                       {error.text}
@@ -326,56 +294,49 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
                   )}
                 </div>
                 {p.role !== "owner" && (
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-                    {waiting(p) && sending && sending.state !== "off" && (
-                      <Button
-                        variant="outline"
-                        className="min-w-24 data-disabled:opacity-50"
-                        disabled={busy || mailing !== null}
-                        focusableWhenDisabled
-                        aria-label={`${p.invitation ? "Send again" : "Send e-mail"} to ${p.email}`}
-                        onClick={() => void sendAgain(p)}
-                      >
-                        {mailing === p.id ? "Sending…" : p.invitation ? "Send again" : "Send e-mail"}
-                      </Button>
-                    )}
-                    {waiting(p) && copyButton(p)}
-                    <Button
-                      variant="outline"
-                      className="min-w-24"
-                      disabled={busy}
-                      focusableWhenDisabled
-                      aria-label={`${p.status === "blocked" ? "Unblock" : "Block"} ${p.email}`}
-                      onClick={() => {
-                        setFailure(null);
-                        if (p.status === "blocked") void change(p, "unblock");
-                        else setBlocking(p);
-                      }}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      id={menuId(p)}
+                      aria-label={`Actions for ${p.email}`}
+                      className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "-mr-2 -mt-2.5 text-muted-foreground md:-mt-1")}
                     >
-                      {p.status === "blocked" ? "Unblock" : "Block"}
-                    </Button>
-                    {removable && (
-                      <Button variant="ghost" className="text-destructive" disabled={busy} aria-label={`Remove ${p.email}`} onClick={(e) => {
-                          const row = e.currentTarget.closest("li");
-                          const near = [row?.nextElementSibling, row?.previousElementSibling].map((r) => r?.querySelector<HTMLElement>('[aria-label^="Remove "]'));
-                          neighbour.current = near.find(Boolean) ?? null;
-                          removeButton.current = e.currentTarget;
-                          setRemoving(p);
-                        }}
+                      <MoreHorizontal aria-hidden />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-auto min-w-48">
+                      {waiting(p) && on && (
+                        <DropdownMenuItem className={ITEM} disabled={mailing !== null} onClick={() => void sendAgain(p)}>
+                          {p.invitation ? "Send again" : "Send invitation"}
+                        </DropdownMenuItem>
+                      )}
+                      {waiting(p) && sending && text && (
+                        <DropdownMenuItem className={ITEM} onClick={() => void copyText(p)}>
+                          Copy invitation text
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem
+                        className={ITEM}
+                        disabled={busy}
+                        onClick={() => (p.status === "blocked" ? void change(p, "unblock") : openDialog(p, setBlocking))}
                       >
-                        Remove
-                      </Button>
-                    )}
-                  </div>
+                        {p.status === "blocked" ? "Unblock" : "Block"}
+                      </DropdownMenuItem>
+                      {removable && (
+                        <DropdownMenuItem variant="destructive" className={ITEM} onClick={() => openDialog(p, setRemoving)}>
+                          Remove
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
               </li>
             ))}
           </ul>
         )}
+        {people?.every((p) => p.role === "owner") && <p className="meta">Nobody is invited yet.</p>}
       </section>
 
       <Dialog open={blocking !== null} onOpenChange={(next) => !next && !busy && setBlocking(null)}>
-        <DialogContent showCloseButton={false} overlayProps={{ forceRender: true }}>
+        <DialogContent showCloseButton={false} overlayProps={{ forceRender: true }} finalFocus={focusBack}>
           <DialogHeader>
             <DialogTitle>Block this person?</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere]">
@@ -417,8 +378,7 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
         address={removing?.email ?? ""}
         action="Remove"
         busyLabel="Removing…"
-        // once removed, the row and its button are gone
-        finalFocus={() => (removeButton.current?.isConnected ? removeButton.current : neighbour.current)}
+        finalFocus={focusBack}
         onConfirm={(typed) => (removing ? remove(removing, typed) : Promise.resolve())}
       />
     </>
