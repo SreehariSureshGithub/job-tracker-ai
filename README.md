@@ -163,8 +163,8 @@ Nobody can see, change or guess at another person's data; in doubt the backend r
   withdraws the Gmail permission and deletes every row in one database transaction.
 
 ### Invitation e-mails
-The owner can connect one Google account that sends the invitations (**Settings → People → Connect sending address**). Any
-account will do; it need not be the owner's own.
+The owner can connect one Google account that sends the invitations (**Settings → People → Connect**). Any
+account will do; it need not be the owner's own. While it works, People shows nothing about it.
 - **A permission of its own:** this flow asks for `openid`, `email` and `gmail.send` and nothing else. Signing in and
   Connect Gmail never ask for `gmail.send`, and with the sending permission the app cannot read mail. Only the owner can connect, see, test
   or disconnect the address. The token is stored encrypted and is in no answer, log or download.
@@ -174,14 +174,16 @@ account will do; it need not be the owner's own.
   folder of the sending account.
 - **Nobody gets two:** each try is written down before Google hears of it. If no answer comes back, the list says that
   the e-mail may have gone out. One e-mail per person in 10 minutes, 50 in 24 hours, the test e-mail included.
-- **The e-mail** is HTML with a plain-text version, without images or tracking. It is read back before it goes out: one
+- **The e-mail** is a short letter in plain HTML with a text version: one button, no images, no tracking. Replies go to the
+  sending account. It is read back before it goes out: one
   recipient, exactly the address on the list.
-- **Without a sending address** nothing is sent, and the owner copies the text of the invitation.
+- **Without a sending address** nothing is sent. The owner can always copy the text of the invitation from the person's menu.
 - **One account for two things:** Google can end every permission an account gave this app when one is withdrawn. If the
-  sending account is also somebody's Gmail here, the app warns before disconnecting either. When Google no longer accepts
-  the permission, the next e-mail is not sent, and from then on Settings says "Sending has stopped. Connect the address again."
+  sending account is also somebody's Gmail here, the app warns before that Gmail is disconnected or that person removed. When Google no longer accepts
+  the permission, the next e-mail is not sent, and from then on People says "Invitation e-mails have stopped." with "Connect again".
 - **If the sending account belongs to a person who is removed or deletes their account,** the sending address is
-  disconnected with them: the app forgets it and withdraws its permission at Google.
+  disconnected with them: the app forgets it and withdraws its permission at Google. Otherwise the permission ends in that
+  Google account (myaccount.google.com/permissions); People has no button for it.
 
 ### Follow-up detection
 Sent mail has its own path and never counts as a reply. A follow-up is a message you sent in the original

@@ -280,20 +280,21 @@ calls made with it below (meter, 7-day chart); without a key: "Add a key to see 
 
 **Settings:** Gmail connection (status; Connect, Reconnect, Disconnect with a confirmation; "Gmail not connected since <date>"), AI usage meter ("47/200 today, resets in 6h"), 7-day usage chart, thresholds, demo mode toggle, CSV export, time zone. For the owner also **People**: add an address,
 see invited / active / blocked, joined and last sign-in, block, unblock and remove (with everything about the person). It shows nothing of anybody's applications or
-mail. After Add the person gets the invitation e-mail if a sending address is connected (see below). The mailbox of the owner's own Gmail connection, connected or disconnected,
+mail. After Invite the person gets the invitation e-mail if a sending address is connected (see below). The mailbox of the owner's own Gmail connection, connected or disconnected,
 cannot be added as another person, also when it is not the address the owner signs in with (409). For everybody: download
 my data, privacy. For invited people: import older mail (up to 365 days back), your Gemini key and the calls made with it, delete my account.
 
-**Invitation e-mails** (Settings, People; owner only): connect one Google account to send from, send a test e-mail to yourself,
-disconnect. The person is stored first; whatever happens to the e-mail they stay invited. Every person not joined shows "sent", "not
-sent" with the reason, or "not sure" when no answer came back, and "Send again". The app never repeats an e-mail by itself. Limits: one per
+**Invitation e-mails** (Settings, People; owner only): connect one Google account to send from. People shows something
+about it only while it is not connected ("Invitation e-mails are off.", Connect) or has stopped ("Invitation e-mails have stopped.", Connect
+again); a test e-mail and a disconnect exist as routes only. Each person is one row with a menu: Send again and Copy invitation text
+(until they have joined), Block or Unblock, Remove. The person is stored first; whatever happens to the e-mail they stay invited. The row of every person not joined shows "sent", "not
+sent" with the reason, or "not sure" when no answer came back. The app never repeats an e-mail by itself. Limits: one per
 person in 10 minutes (also after removing and adding the address again, kept in memory only), 50 in 24 hours with the test
 e-mail; what was certainly not sent does not count. Each try is noted before Google is asked, and nothing is sent if that fails.
-Google can end every permission of an account when one is withdrawn: the app warns before a disconnect or removal where the
-sending account is also somebody's Gmail. When a person whose Google account is the sending address is removed or deletes their
+Google can end every permission of an account when one is withdrawn: the app warns before the owner's Gmail is disconnected or a person
+removed whose account also sends. When a person whose Google account is the sending address is removed or deletes their
 account, the address is disconnected too, after their rows are gone: the row goes and the permission is withdrawn. If Google does not
-confirm it, the deletion stands and the answer says that a permission may remain. The sending permission is used for `messages.send` only. Without a sending address the
-owner copies the text.
+confirm it, the deletion stands and the answer says that a permission may remain. The sending permission is used for `messages.send` only. The owner can copy the text at any time.
 
 **Welcome** (`/welcome`, invited people only, until finished): about, Gmail, first import, done. Each step can be
 skipped; the step is kept on the server, so a closed tab comes back to it. After it the app offers once, in a pop-up, to add a Gemini key.
