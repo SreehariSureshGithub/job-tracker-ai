@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { useJoining } from "@/components/auth-gate";
 import { ConfirmByAddress } from "@/components/confirm-by-address";
-import { type Invitation, type Sending, SendingCard, UNCLEAR, notSent } from "@/components/sending-card";
+import { type Invitation, type Result, type Sending, SendingCard, UNCLEAR, notSent } from "@/components/sending-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -68,6 +68,7 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
   // undefined: a backend that cannot send e-mail. Everything here is then as it was before
   const [sending, setSending] = useState<Sending>();
   const [text, setText] = useState("");
+  const [result, setResult] = useState<Result | null>(null);
   const [added, setAdded] = useState<Person | null>(null);
   const [mailing, setMailing] = useState<string | null>(null);
   /** `at`: a person's row by id, or "form" */
@@ -104,6 +105,15 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
     if (sending) fetchList().catch(() => {});
   };
 
+  /**
+   * What the card of the sending address says about something earlier goes when something new is done. Once that has been
+   * answered, not at the press: the list moves up, and the second press of a double click would meet another button.
+   */
+  const quiet = () => {
+    clearNotice();
+    setResult(null);
+  };
+
   const put = (p: Person) => {
     changes.current++;
     setPeople((list) => (list ?? []).map((x) => (x.id === p.id ? p : x)));
@@ -128,6 +138,7 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
       const invalid = err instanceof ApiError && err.status === 422;
       setAddError(invalid ? "That does not look like an e-mail address." : (err as Error).message);
     } finally {
+      quiet();
       setAdding(false);
     }
   }
@@ -137,6 +148,7 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
     changes.current++;
     setPeople((list) => (list ?? []).filter((x) => x.id !== p.id));
     setRemoving(null);
+    quiet();
     if (added?.id === p.id) setAdded(null);
     refresh();
     toast.success("Removed, together with their data.");
@@ -151,12 +163,13 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
     if (mailing) return;
     setMailing(p.id);
     setError(null);
-    setAdded(null);
     try {
       put(await api<Person>(`/people/${p.id}/invitation`, { method: "POST" }));
     } catch (e) {
       setError({ at: p.id, text: (e as Error).message });
     } finally {
+      quiet();
+      setAdded(null);
       setMailing(null);
       refresh();
     }
@@ -206,7 +219,19 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
     );
   return (
     <>
-      {sending && <SendingCard sending={sending} setSending={setSending} notice={notice} clearNotice={clearNotice} />}
+      {sending && (
+        <SendingCard
+          sending={sending}
+          setSending={(s) => {
+            changes.current++;
+            setSending(s);
+          }}
+          notice={notice}
+          clearNotice={clearNotice}
+          result={result}
+          setResult={setResult}
+        />
+      )}
       <section className="surface grid min-w-0 gap-3 p-4">
         <h3 className="section-title">
           <label htmlFor="invite-email">Add a person</label>

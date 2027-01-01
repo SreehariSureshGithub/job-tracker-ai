@@ -61,7 +61,8 @@ function noticeText(code: string): React.ReactNode {
   }
 }
 
-type Result = { text: React.ReactNode; bad?: boolean };
+/** What came of a test or a disconnect. `state`: of the sending address then; once that changes, it is out of date. */
+export type Result = { text: React.ReactNode; bad?: boolean; state: Sending["state"] };
 
 /** Settings, People: which Google account the invitations are sent from. Only for a backend that can send them. */
 export function SendingCard({
@@ -69,18 +70,24 @@ export function SendingCard({
   setSending,
   notice,
   clearNotice,
+  result: last,
+  setResult,
 }: {
   sending: Sending;
   setSending: (s: Sending) => void;
   notice: string | null;
   clearNotice: () => void;
+  /** kept by the section, which drops it when something else is done there */
+  result: Result | null;
+  setResult: (r: Result | null) => void;
 }) {
   const user = useUser();
+  const [stateAtFirst] = useState(sending.state); // the one that the notice is about
+  const result = last?.state === sending.state ? last : null;
   const [testing, setTesting] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
   const disconnectRef = useRef<HTMLButtonElement>(null);
   const connectRef = useRef<HTMLAnchorElement>(null);
 
@@ -94,12 +101,13 @@ export function SendingCard({
       setSending(r.sending);
       // the button just used is gone then. One frame later than the Settings window, which takes the lost focus itself
       if (r.sending.state !== "on") requestAnimationFrame(() => requestAnimationFrame(() => connectRef.current?.focus()));
-      if (r.invitation.state === "sent") setResult({ text: `Test e-mail sent to ${user?.email}.` });
-      else if (r.invitation.state === "unclear") setResult({ text: UNCLEAR });
+      const state = r.sending.state;
+      if (r.invitation.state === "sent") setResult({ state, text: `Test e-mail sent to ${user?.email}.` });
+      else if (r.invitation.state === "unclear") setResult({ state, text: UNCLEAR });
       // that sending has stopped is what the card itself says then
-      else setResult({ bad: true, text: r.invitation.reason === "stopped" ? "The test e-mail was not sent." : notSent(r.invitation) });
+      else setResult({ state, bad: true, text: r.invitation.reason === "stopped" ? "The test e-mail was not sent." : notSent(r.invitation) });
     } catch (e) {
-      setResult({ bad: true, text: (e as Error).message });
+      setResult({ state: sending.state, bad: true, text: (e as Error).message });
     } finally {
       setTesting(false);
     }
@@ -113,6 +121,7 @@ export function SendingCard({
       clearNotice();
       if (sending.also_used_by === "you") void loadGmail(0); // Google may have ended that connection with it
       setResult({
+        state: r.sending.state,
         text: r.withdrawn ? (
           "Disconnected. ApplTrack sends no more invitation e-mails."
         ) : (
@@ -160,7 +169,7 @@ export function SendingCard({
   return (
     <section className="surface grid min-w-0 gap-3 p-4">
       <h3 className="section-title">Invitation e-mails</h3>
-      {notice && (
+      {notice && sending.state === stateAtFirst && (
         <div role="status" className="rounded-md bg-muted p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
           {noticeText(notice)}
         </div>
