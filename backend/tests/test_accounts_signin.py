@@ -622,7 +622,7 @@ def test_when_the_owners_record_names_a_members_address_neither_reaches_the_othe
 
 # ---- the list of people ----------------------------------------------------------------------------------------------
 
-FIELDS = {"id", "email", "role", "status", "invited_at", "joined_at", "last_sign_in_at"}
+FIELDS = {"id", "email", "role", "status", "invited_at", "joined_at", "last_sign_in_at", "invitation", "sends_invitations"}
 
 
 def test_the_list_shows_who_there_is_and_nothing_of_what_they_have(three):
@@ -630,7 +630,7 @@ def test_the_list_shows_who_there_is_and_nothing_of_what_they_have(three):
     invite(three, "new.one@mail.example")
     r = alex.http.get("/people")
     people = r.json()["people"]
-    assert set(r.json()) == {"people"} and all(set(p) == FIELDS for p in people)
+    assert set(r.json()) == {"people", "sending", "invitation_text"} and all(set(p) == FIELDS for p in people)
     assert people[0]["id"] == ALEX.id and [p["role"] for p in people] == ["owner", "member", "member", "member"]
     assert {p["email"]: p["status"] for p in people} == {ALEX.email: "active", ANA.email: "active", BEN.email: "active", "new.one@mail.example": "invited"}
     text = seen_by(r).lower()

@@ -307,7 +307,7 @@ def test_without_a_token_there_are_no_credentials(world):  # noqa: F811
 
 # ---- every page works ------------------------------------------------------------------------------------------------
 
-NOT_PAGES = {"/auth/login", "/auth/callback", "/auth/connect-gmail"}
+NOT_PAGES = {"/auth/login", "/auth/callback", "/auth/connect-gmail", "/auth/connect-sending"}
 DATA_ROUTES = {"/applications", "/applications/{app_code}", "/applications/{app_code}/timeline", "/stats/overview", "/stats/charts", "/stats/actions",
                "/stats/insight", "/notifications", "/activity", "/review", "/review/count", "/review/{item_id}/email", "/sync/status", "/gmail/status"}
 

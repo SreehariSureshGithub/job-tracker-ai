@@ -165,6 +165,12 @@ CASES = {
     "POST /ai/key/remove": lambda _w: Case([("/ai/key/remove", None, None)]),
     "POST /review/{}/answer": answer_cases,
     "GET /account/export": lambda _w: Case([("/account/export", None, None)]),
+    # Connecting a sending address has its own file too: test_invite_sender.py. Here none is connected, and Ana has joined.
+    "GET /auth/connect-sending": lambda _w: Case(door="anybody"),
+    "POST /people/{}/invitation": lambda _w: Case([(f"/people/{ANA.id}/invitation", None, None)],
+                                                  [((f"/people/{ANA.id}/invitation", None, None), (f"/people/{NOBODY}/invitation", None, None))], door="owner"),
+    "POST /people/sending/test": lambda _w: Case([("/people/sending/test", None, None)], door="owner"),
+    "POST /people/sending/disconnect": lambda _w: Case([("/people/sending/disconnect", None, None)], door="owner"),
     # The last two take people away, so they stay the last ones.
     "POST /people/{}/remove": lambda _w: Case([(f"/people/{ANA.id}/remove", {"confirm": ANA.email}, None)],
                                               [((f"/people/{ANA.id}/remove", {"confirm": c}, None), (f"/people/{NOBODY}/remove", {"confirm": c}, None)) for c in ("", "x")],
@@ -264,7 +270,9 @@ def test_what_he_does_to_his_own_leaves_hers_alone(three, route):
                 three.finish(ben) if route in ("POST /sync", "POST /import") else None
             assert r.status_code < 300, (call, r.status_code, r.text)
             assert_nothing_of(OTHERS, r)
-            whose = {p for s in made if s.table in recorded.PERSONAL for p in s.people}
+            # Whoever leaves is also taken out of the owner's notes about invitation e-mails: one row of his state, and nothing else of his.
+            leaving = route == "POST /account/delete"
+            whose = {p for s in made if s.table in recorded.PERSONAL for p in s.people if not (leaving and p == ALEX.id and s.table == "sync_state" and "key" in s.filters)}
             assert whose <= {BEN.id}, f"{call} touches rows of {whose - {BEN.id}}"
             assert all(s.filters for s in made if s.table == "users" and s.op == "select" and "/health" not in call[0]), "it reads the list of people"
 
@@ -428,7 +436,7 @@ def test_the_doors_that_stand_open_say_nothing(three, who):
     """Signing in, coming back from Google and signing out answer anybody. They name nobody and let nobody in."""
     tab = who(three)
     mine = {t: three.whose(ALEX.id)[t] for t in recorded.PERSONAL}
-    answers = [("GET", "/auth/connect-gmail", f"{FRONT}/login"), ("GET", "/auth/callback", f"{FRONT}/login?error=state"),
+    answers = [("GET", "/auth/connect-gmail", f"{FRONT}/login"), ("GET", "/auth/connect-sending", f"{FRONT}/login"), ("GET", "/auth/callback", f"{FRONT}/login?error=state"),
                ("GET", "/auth/callback?code=x&state=y", f"{FRONT}/login?error=state"), ("GET", "/auth/login", None), ("POST", "/auth/logout", None),
                ("GET", "/health", None), ("GET", "/health/ready", None)]
     for method, path, where in answers:
@@ -523,7 +531,7 @@ def test_the_demo_has_no_people_and_reaches_no_account(demo):  # noqa: F811
     from app import db
 
     there = routes_of(demo)
-    assert not [r for r in there if any(word in r for word in ("/people", "/welcome", "/import", "/ai/key", "/account", "/answer")) or r in ("PATCH /auth/me", "GET /auth/callback", "GET /auth/connect-gmail")]
+    assert not [r for r in there if any(word in r for word in ("/people", "/welcome", "/import", "/ai/key", "/account", "/answer")) or r in ("PATCH /auth/me", "GET /auth/callback", "GET /auth/connect-gmail", "GET /auth/connect-sending")]
     c = visitor(demo)
     for method, path in (("GET", "/people"), ("POST", "/people"), ("POST", f"/people/{ANA.id}/block"), ("POST", f"/people/{ANA.id}/unblock")):
         assert c.request(method, path).status_code == 404
