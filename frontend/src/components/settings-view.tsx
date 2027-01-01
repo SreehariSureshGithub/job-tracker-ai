@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Avatar, ThemeSwitch } from "@/components/account-menu";
 import { useDemoReset } from "@/components/demo-banner";
 import { useJoining, useSignOut, useUser } from "@/components/auth-gate";
+import { GoogleWarning } from "@/components/google-warning";
 import { ImportCard } from "@/components/import-card";
 import { PrivacyLink } from "@/components/privacy-link";
 import { useSync } from "@/components/sync-provider";
@@ -22,7 +23,7 @@ import { cn } from "@/lib/utils";
 const PERMISSIONS_URL = "https://myaccount.google.com/permissions";
 
 /** What `/settings?gmail=<code>` says after the round trip to Google. */
-export function noticeText(code: string, expected: string | undefined): React.ReactNode {
+export function noticeText(code: string, expected: string | undefined, owner = false): React.ReactNode {
   const account = expected ?? "the expected address";
   switch (code) {
     case "connected":
@@ -38,6 +39,7 @@ export function noticeText(code: string, expected: string | undefined): React.Re
         <>
           That was a different account. Connect {account}. Nothing was saved, but Google did not confirm that the
           permission was removed. You can remove it in that account.
+          {owner && " But keep it if that account is your sending address: without it no invitation e-mails go out."}
           <PermissionsLink />
         </>
       );
@@ -55,7 +57,7 @@ export function noticeText(code: string, expected: string | undefined): React.Re
   }
 }
 
-function PermissionsLink() {
+export function PermissionsLink() {
   return (
     <a href={PERMISSIONS_URL} target="_blank" rel="noreferrer" className="flex min-h-11 w-fit items-center font-medium underline underline-offset-2 md:min-h-0">
       Google account permissions
@@ -103,7 +105,8 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
   const [failure, setFailure] = useState<string | null>(null);
   const disconnectRef = useRef<HTMLButtonElement>(null);
   const joining = useJoining();
-  const member = useUser()?.role === "member";
+  const role = useUser()?.role;
+  const member = role === "member";
   const connectRef = useRef<HTMLElement>(null);
 
   useEffect(() => void loadGmail(0), []);
@@ -140,7 +143,7 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
         <h3 className="section-title">Connection</h3>
         {notice && (
           <div role="status" className="rounded-md bg-muted p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
-            {noticeText(notice, status?.expected_email)}
+            {noticeText(notice, status?.expected_email, role === "owner")}
           </div>
         )}
         {error && (
@@ -185,6 +188,7 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
                 <PermissionsLink />
               </div>
             )}
+            {!DEMO && <GoogleWarning />}
             <ConnectGmail ref={connectRef} label="Connect Gmail" onConnected={focusDisconnect} />
           </>
         )}
@@ -197,6 +201,7 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
                 revoked. <span className="opacity-75">({status.reason})</span>
               </span>
             </p>
+            {!DEMO && <GoogleWarning />}
             <div className="flex flex-wrap gap-2">
               <ConnectGmail ref={connectRef} label="Reconnect Gmail" onConnected={focusDisconnect} />
               {disconnectButton}
@@ -232,6 +237,12 @@ export function GmailCard({ notice, clearNotice }: { notice?: string | null; cle
                 at any time.
               </DialogDescription>
             </DialogHeader>
+            {status?.also_sends && (
+              <p>
+                <strong>This is also your sending address.</strong> Disconnecting can stop the invitation e-mails as well. You would then
+                have to connect the address again in People.
+              </p>
+            )}
             {failure && (
               <p role="alert" className="text-sm text-red-700 dark:text-red-300">
                 Could not disconnect: {failure}

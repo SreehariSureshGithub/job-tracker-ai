@@ -23,6 +23,8 @@ export type GmailStatus = {
   since?: string | null;
   withdrawn?: boolean | null;
   reminders_paused_on?: string | null;
+  /** to the owner only: the same account sends the invitation e-mails */
+  also_sends?: boolean;
 };
 
 type Store = { status: GmailStatus | null; error: string | null; link: GmailLink | null };

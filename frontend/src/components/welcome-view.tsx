@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 
 import { useUser } from "@/components/auth-gate";
+import { GoogleWarning } from "@/components/google-warning";
 import { ImportCard } from "@/components/import-card";
+import { Logo } from "@/components/logo";
 import { PrivacyLink } from "@/components/privacy-link";
 import { noticeText } from "@/components/settings-view";
 import { useSync } from "@/components/sync-provider";
@@ -69,17 +71,9 @@ function Gmail({ info, notice, go, busy }: { info: Welcome; notice: string | nul
       ) : (
         <>
           <p className="[overflow-wrap:anywhere]">
-            Choose <strong>{expected_email}</strong> on Google&apos;s screen and allow reading your mail. ApplTrack cannot send or delete
-            anything.
+            Choose <strong>{expected_email}</strong> on Google&apos;s screen and allow reading your mail.
           </p>
-          <div className="grid gap-1.5 rounded-md border p-3 text-[0.8125rem]">
-            <p className="font-medium">Google may say &ldquo;Google hasn&apos;t verified this app&rdquo;</p>
-            <p>
-              This is a small private app, so Google has not reviewed it. First check that the address is the one of the app you were
-              invited to. If it is, press &ldquo;Advanced&rdquo; and then &ldquo;Go to … (unsafe)&rdquo;. If you are not sure, stop and
-              ask the person who invited you.
-            </p>
-          </div>
+          <GoogleWarning />
         </>
       )}
       <Actions>
@@ -94,10 +88,11 @@ function Gmail({ info, notice, go, busy }: { info: Welcome; notice: string | nul
         )}
         {!connected && (
           <Button variant="ghost" disabled={busy} onClick={() => go("import")}>
-            Skip
+            Continue without Gmail
           </Button>
         )}
       </Actions>
+      {!connected && <p className="meta">Without Gmail you add your applications by hand. You can connect it later in Settings.</p>}
     </>
   );
 }
@@ -256,6 +251,7 @@ export function WelcomeView() {
   const props = { go: (next: WelcomeStep) => void go(next), busy };
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-xl content-start gap-4 px-4 py-6 md:py-12">
+      <Logo large />
       <div className="flex min-h-11 items-center justify-between gap-3">
         <p className="meta tabular-nums">{info ? `Step ${at + 1} of ${STEPS.length}` : "Loading…"}</p>
         {/* a plain button: it leaves the steps unfinished, so they can be continued from Settings */}
