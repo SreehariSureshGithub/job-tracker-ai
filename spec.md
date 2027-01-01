@@ -74,7 +74,7 @@ All the steps below come back to the one registered redirect URI; the server, ne
   how to remove the access in the Google account). The account, applications and history stay.
 
 Testing-mode refresh tokens expire after ~7 days, so handle `invalid_grant` with a "Reconnect Gmail" prompt (for the sending
-address: "Sending has stopped. Connect the address again."). Disconnected
+address: "Sending has stopped. Connect the address again.", which shows only once the next e-mail has been tried). Disconnected
 on purpose is a different state from expired: no warning and no error.
 Tell the user exactly which redirect URIs to add in Google Cloud Console.
 
@@ -290,7 +290,9 @@ sent" with the reason, or "not sure" when no answer came back, and "Send again".
 person in 10 minutes (also after removing and adding the address again, kept in memory only), 50 in 24 hours with the test
 e-mail; what was certainly not sent does not count. Each try is noted before Google is asked, and nothing is sent if that fails.
 Google can end every permission of an account when one is withdrawn: the app warns before a disconnect or removal where the
-sending account is also somebody's Gmail. The sending permission is used for `messages.send` only. Without a sending address the
+sending account is also somebody's Gmail. When a person whose Google account is the sending address is removed or deletes their
+account, the address is disconnected too, after their rows are gone: the row goes and the permission is withdrawn. If Google does not
+confirm it, the deletion stands and the answer says that a permission may remain. The sending permission is used for `messages.send` only. Without a sending address the
 owner copies the text.
 
 **Welcome** (`/welcome`, invited people only, until finished): about, Gmail, first import, done. Each step can be

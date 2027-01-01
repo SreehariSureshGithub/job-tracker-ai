@@ -179,7 +179,9 @@ account will do; it need not be the owner's own.
 - **Without a sending address** nothing is sent, and the owner copies the text of the invitation.
 - **One account for two things:** Google can end every permission an account gave this app when one is withdrawn. If the
   sending account is also somebody's Gmail here, the app warns before disconnecting either. When Google no longer accepts
-  the permission, Settings says "Sending has stopped. Connect the address again."
+  the permission, the next e-mail is not sent, and from then on Settings says "Sending has stopped. Connect the address again."
+- **If the sending account belongs to a person who is removed or deletes their account,** the sending address is
+  disconnected with them: the app forgets it and withdraws its permission at Google.
 
 ### Follow-up detection
 Sent mail has its own path and never counts as a reply. A follow-up is a message you sent in the original
@@ -263,7 +265,7 @@ You need a Supabase project, a Google Cloud project and (optionally) a Gemini AP
    invite somebody, add their address as a test user here **and then** under Settings → People. The app sends them the
    invitation if a sending address is connected there (that account has to be a test user too); otherwise copy the text and send it yourself.
    After signing in, connect Gmail in Settings. (Testing-mode tokens expire after about 7 days, after which Settings shows
-   "Reconnect Gmail", or that sending has stopped.)
+   "Reconnect Gmail". That the sending address has stopped shows only once the next e-mail is tried.)
 3. **Backend:**
    ```bash
    cd backend
