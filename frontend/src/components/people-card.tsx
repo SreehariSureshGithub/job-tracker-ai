@@ -162,9 +162,10 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
   async function sendAgain(p: Person) {
     if (mailing) return;
     setMailing(p.id);
-    setError(null);
+    // no line of this row goes before the answer: the buttons would move, and a double click would meet "Remove"
     try {
       put(await api<Person>(`/people/${p.id}/invitation`, { method: "POST" }));
+      setError(null);
     } catch (e) {
       setError({ at: p.id, text: (e as Error).message });
     } finally {
@@ -310,11 +311,12 @@ export function PeopleSection({ notice, clearNotice }: { notice: string | null; 
                       role="status"
                       className={cn(
                         "text-xs [overflow-wrap:anywhere]",
-                        mailing === p.id || p.invitation?.state === "sent" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-300",
-                        !p.invitation && mailing !== p.id && "absolute", // empty: takes no room
+                        p.invitation?.state === "sent" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-300",
+                        !p.invitation && "absolute", // empty: takes no room
                       )}
                     >
-                      {mailing === p.id ? "Sending the e-mail…" : p.invitation && invitationLine(p.invitation)}
+                      {p.invitation && invitationLine(p.invitation)}
+                      {mailing === p.id && <span className="sr-only">Sending the e-mail…</span>}
                     </span>
                   )}
                   {error?.at === p.id && (
