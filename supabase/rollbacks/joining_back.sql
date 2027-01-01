@@ -1,6 +1,7 @@
 -- Way back from step 3 (20261231010000_joining.sql): the state after accounts step 2 again. Run it through
 -- backend/scripts/migrate_accounts.py (back3), as ONE transaction, with the backend from before step 3 already running.
--- People's own Gemini keys are deleted, since that backend cannot remove them. Mail that could not be read becomes an
+-- People's own Gemini keys are deleted, since that backend cannot remove them, and so are the sending address of the
+-- invitation e-mails with its permission and the notes about those e-mails. Mail that could not be read becomes an
 -- ordinary question about an e-mail without an application.
 
 set local lock_timeout = '5s';
@@ -17,7 +18,7 @@ end $$;
 lock table public.users, public.review_items, public.sync_state in access exclusive mode;
 
 drop function public.delete_person(uuid);
-delete from public.sync_state where key in ('gemini_key', 'key_offer', 'first_import', 'welcome');
+delete from public.sync_state where key in ('gemini_key', 'key_offer', 'first_import', 'welcome', 'invite_sender', 'invite_mail');
 
 -- only one open question of a kind per e-mail
 update public.review_items u set status = 'dismissed', resolved_at = now()

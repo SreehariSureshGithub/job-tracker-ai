@@ -29,7 +29,8 @@ REPO = Path(__file__).resolve().parents[2]
 PERSONAL = ("applications", "activity_log", "emails", "review_items", "sync_state", "ai_usage")  # in locking order
 ADDED = ("users", "app_code_counters", "sessions", "sign_ins")
 OLD_SESSIONS, OLD_SIGN_INS = "auth_sessions", "oauth_pending"  # keys in sync_state until step 2
-STEP_3_KEYS = ("gemini_key", "key_offer", "first_import", "welcome")  # keys in sync_state that only step 3's backend knows
+# keys in sync_state that only step 3's backend knows
+STEP_3_KEYS = ("gemini_key", "key_offer", "first_import", "welcome", "invite_sender", "invite_mail")
 
 # The state of a database: 0 before the accounts, 1 after step 1, 2 after step 2, 3 after step 3.
 NEEDS = {"step1": 0, "step2": 1, "step3": 2, "back3": 3, "back2": 2, "back1": 1}
@@ -133,7 +134,7 @@ def check(conn, step: str, before: dict, after: dict, numbers: int | None) -> No
         _require(left == 0, "somebody who is set up already would see the welcome steps")
     if step == "back3":
         left = conn.execute("select count(*) from sync_state where key = any(%s)", [list(STEP_3_KEYS)]).fetchone()[0]
-        _require(left == 0, "a Gemini key or a row of the welcome steps is still there")
+        _require(left == 0, "a Gemini key, a row of the welcome steps or one about the invitation e-mails is still there")
     if step == "back1":
         _require(sequence_position(conn) == numbers, "the code sequence does not stand where the owner's counter stood")
 

@@ -3,7 +3,8 @@
     cd backend && python -m scripts.export_backup ["E:\\Job Tracker Backups"]
 
 Writes <folder>/<UTC timestamp>-api/<table>.json plus manifest.json (row counts). It only reads. The folder must be
-outside the repository: the export holds real data, everybody's. The Gmail tokens in sync_state stay encrypted.
+outside the repository: the export holds real data, everybody's. The tokens in sync_state (reading Gmail, sending the
+invitations) stay encrypted.
 Works on the schema before the accounts migration too, since a release starts with a backup.
 
 `sessions` and `sign_ins` are left out on purpose: they are sign-ins that are live or under way (PKCE verifiers
